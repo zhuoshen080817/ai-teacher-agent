@@ -77,7 +77,7 @@ def _get_fast_timeout() -> float:
 
 
 def _resolve_fast_provider_name(explicit_provider: str | None) -> str:
-    """实时交互快速路由：优先保证 <20s 响应，Gemini 高延迟/503 时自动切 DeepSeek。"""
+    """实时交互快速路由：保证 2-3 秒级响应，未配独立快模型时优先走低延迟 DeepSeek。"""
     if explicit_provider and explicit_provider.strip():
         return explicit_provider.strip().lower()
 
@@ -92,13 +92,15 @@ def _resolve_fast_provider_name(explicit_provider: str | None) -> str:
         return configured
 
     base = get_active_provider_name()
-    if (
-        base == "gemini"
-        and _is_fallback_enabled()
-        and _has_deepseek_key()
-        and _is_gemini_in_fast_cooldown()
-    ):
-        return "deepseek"
+    if base == "gemini" and _is_fallback_enabled() and _has_deepseek_key():
+        if _is_gemini_in_fast_cooldown():
+            return "deepseek"
+        custom_fast_model = (
+            os.getenv("GEMINI_FAST_MODEL", settings.GEMINI_FAST_MODEL).strip()
+        )
+        # gemini-4-hydrogen 属于带思考的深度模型，默认开启且未指定轻模型时直切最快通道
+        if not custom_fast_model or "hydrogen" in custom_fast_model.lower():
+            return "deepseek"
     return base
 
 
@@ -965,29 +967,41 @@ def llm_stream(
         if not yielded_any:
             raise RuntimeError(f"{primary.name} 流式返回内容为空")
         return
-    except Exception as primary_exc:  # noqa: BLE001 首片前允许降级
-        if (
-            not yielded_any
-            and primary.name == "gemini"
-            and _is_fallback_enabled()
-            and _has_deepseek_key()
-        ):
-            if fast:
-                _mark_gemini_fast_cooldown(str(primary_exc)[:80])
-            logger.warning(
-                "[LLM] Gemini 流式调用失败（scene=%s, err=%s），自动降级到 DeepSeek",
-                scene,
-                primary_exc,
-            )
-            fallback = DeepSeekProvider()
-            yield from fallback.stream(
-                normalized_messages,
-                system_prompt=system_prompt,
-                temperature=temperature,
-                max_tokens=max_tokens,
-                timeout=max(12.0, resolved_timeout),
-            )
-            return
+    except Exception as primary_exc:  # noqa: BLE001 首片前允许双通道互为降级
+        if not yielded_any and _is_fallback_enabled():
+            if primary.name == "gemini" and _has_deepseek_key():
+                if fast:
+                    _mark_gemini_fast_cooldown(str(primary_exc)[:80])
+                logger.warning(
+                    "[LLM] Gemini 流式调用失败（scene=%s, err=%s），自动降级到 DeepSeek",
+                    scene,
+                    primary_exc,
+                )
+                fallback = DeepSeekProvider()
+                yield from fallback.stream(
+                    normalized_messages,
+                    system_prompt=system_prompt,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                    timeout=max(12.0, resolved_timeout),
+                )
+                return
+            if primary.name == "deepseek" and _has_gemini_key():
+                logger.warning(
+                    "[LLM] DeepSeek 流式调用失败（scene=%s, err=%s），自动降级到 Gemini",
+                    scene,
+                    primary_exc,
+                )
+                fallback_gemini = GeminiProvider()
+                yield from fallback_gemini.stream(
+                    normalized_messages,
+                    system_prompt=system_prompt,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                    timeout=max(12.0, resolved_timeout),
+                    model_override=_get_gemini_fast_model(),
+                )
+                return
         raise
 
 

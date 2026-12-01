@@ -2,7 +2,7 @@
 
 import json
 import logging
-from datetime import datetime
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from sqlalchemy import select
@@ -18,6 +18,18 @@ logger = logging.getLogger(__name__)
 router = APIRouter(tags=["task"])
 
 MOCK_DATA_PATH = settings.BASE_DIR.parent / "mock_data.json"
+
+
+def _format_utc_iso(dt: datetime | None) -> str:
+    """将数据库时间标准化为带时区的 UTC ISO 字符串，兼容旧版无时区行。"""
+    if dt is None:
+        return datetime.now(timezone.utc).isoformat(timespec="seconds")
+    normalized = (
+        dt.replace(tzinfo=timezone.utc)
+        if dt.tzinfo is None
+        else dt.astimezone(timezone.utc)
+    )
+    return normalized.isoformat(timespec="seconds")
 
 
 def _parse_storyboard(raw: str | None) -> list[dict[str, object]]:
@@ -71,7 +83,7 @@ def get_mock_task() -> dict[str, object]:
         "status": "completed",
         "result": data.get("result", ""),
         "storyboard": storyboard,
-        "created_at": datetime.now().isoformat(timespec="seconds"),
+        "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
 
 
@@ -93,7 +105,7 @@ def list_tasks(
             "task_id": task.id,
             "filename": task.filename,
             "status": task.status,
-            "created_at": task.created_at.isoformat(),
+            "created_at": _format_utc_iso(task.created_at),
         }
         for task in tasks
     ]
@@ -134,7 +146,7 @@ def get_task(task_id: int, db: Session = Depends(get_db)) -> dict[str, object]:
         "asr_summary": _parse_asr_summary(task.asr_chunks),
         "result": task.result,
         "storyboard": _parse_storyboard(task.storyboard),
-        "created_at": task.created_at.isoformat(),
+        "created_at": _format_utc_iso(task.created_at),
     }
 
 

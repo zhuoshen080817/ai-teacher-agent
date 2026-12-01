@@ -2,7 +2,7 @@
 
 import json
 import logging
-from datetime import datetime
+from datetime import datetime, timezone
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -126,7 +126,7 @@ def create_favorite(
         else ""
     )
 
-    saved_at = datetime.now().isoformat(timespec="seconds")
+    saved_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
     favorite_id = f"{task.id}-{uuid4().hex[:12]}"
 
     # 同一屏重复收藏时只更新快照，避免列表里出现完全相同的两条
@@ -274,7 +274,7 @@ def record_wrong_question(
         "topic": payload.topic.strip()[:120],
         "segment_id": payload.segment_id,
         "subject": subject,
-        "created_at": datetime.now().isoformat(timespec="seconds"),
+        "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
 
     if existing is not None:

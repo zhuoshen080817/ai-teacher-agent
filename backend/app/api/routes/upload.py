@@ -6,7 +6,7 @@ import math
 import re
 import shutil
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
@@ -489,7 +489,7 @@ def init_chunk_upload(payload: ChunkInitRequest) -> dict[str, object]:
         "chunk_size": UPLOAD_CHUNK_SIZE,
         "total_chunks": total_chunks,
         "completed": False,
-        "created_at": datetime.now().isoformat(timespec="seconds"),
+        "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
     _write_meta(upload_id, meta)
 
@@ -643,7 +643,9 @@ async def complete_chunk_upload(upload_id: str) -> dict[str, object]:
     meta["completed"] = True
     meta["stored_path"] = relative_path
     meta["stored_name"] = stored_name
-    meta["completed_at"] = datetime.now().isoformat(timespec="seconds")
+    meta["completed_at"] = datetime.now(timezone.utc).isoformat(
+        timespec="seconds"
+    )
     _write_meta(upload_id, meta)
 
     print(

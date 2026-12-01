@@ -356,7 +356,7 @@ def explain_again(
         system_prompt,
         user_parts,
         temperature=0.85,
-        max_tokens=220,
+        max_tokens=160,
         fast=True,
     )
 
@@ -374,7 +374,7 @@ def stream_explain_again(
         prompt="\n\n".join(user_parts),
         system_prompt=system_prompt,
         temperature=0.85,
-        max_tokens=220,
+        max_tokens=160,
         scene="explain_again_stream",
         fast=True,
     )
@@ -438,7 +438,7 @@ def quiz_feedback(
         system_prompt,
         user_parts,
         temperature=0.85,
-        max_tokens=180,
+        max_tokens=160,
         fast=True,
     )
 
@@ -459,7 +459,7 @@ def stream_quiz_feedback(
         prompt="\n\n".join(user_parts),
         system_prompt=system_prompt,
         temperature=0.85,
-        max_tokens=180,
+        max_tokens=160,
         scene="quiz_feedback_stream",
         fast=True,
     )

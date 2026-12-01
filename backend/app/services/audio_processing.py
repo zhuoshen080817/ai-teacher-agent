@@ -14,7 +14,7 @@ import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import ExitStack
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 import dashscope
@@ -107,13 +107,13 @@ def _asr_error_detail(exc: Exception) -> str:
     if status_code:
         parts.append(f"http={status_code}")
     return "，".join(parts)
-STORYBOARD_SEGMENT_LIMIT = 12
-STORYBOARD_MIN_SEGMENTS = 8
-STORYBOARD_MAX_SEGMENTS = 10
-STORYBOARD_MIN_CHARS = 1500
-STORYBOARD_TARGET_CHARS = (1600, 2600)
+STORYBOARD_SEGMENT_LIMIT = 5
+STORYBOARD_MIN_SEGMENTS = 3
+STORYBOARD_MAX_SEGMENTS = 5
+STORYBOARD_MIN_CHARS = 300
+STORYBOARD_TARGET_CHARS = (450, 1000)
 STORYBOARD_TIMEOUT = 180.0
-STORYBOARD_MAX_TOKENS = 8192
+STORYBOARD_MAX_TOKENS = 4096
 CODE_BLOCK_PATTERN = re.compile(r"```([A-Za-z0-9_+-]*)\n(.*?)```", re.DOTALL)
 SCRIPT_TAG_PATTERN = re.compile(
     r"<script\b[^>]*>[\s\S]*?</script>", re.IGNORECASE
@@ -213,11 +213,11 @@ def _build_prompt(
         f"这是 PPT 内容：{ppt_text}。\n"
         f"这是学生上传的补充图片内容：{image_text}。\n"
         f"这是老师上课的录音转写：{transcribed_text}。\n"
-        "请结合这些信息进行讲解：PPT 用于把握课程大纲，"
-        "图片用于补充黑板、练习题和图表细节，录音用于还原课堂原话。\n"
-        "推测录音中“这里”、“这个函数”等代词的具体含义。"
-        "去除无意义的语气词，提炼核心知识点，以 Markdown 输出层级分明的 "
-        f"{subject} 复习笔记（注意保留该学科的专业专有名词）。"
+        "请结合这些信息整理「重质不重量」的精华复习笔记：\n"
+        "1. 自动丢弃录音中的闲聊、点名、喝水打岔、课堂纪律等无关段落；\n"
+        "2. 只提炼本节课最核心的 3 到 5 个知识点，推测“这里”“这个函数”等代词的真实含义；\n"
+        "3. 直接切入核心概念、关键公式、核心代码和易错点，禁止编写纯标题目录页、废话或过多比喻；\n"
+        f"4. 去除无意义语气词，以 Markdown 输出层级分明的 {subject} 干货笔记（保留学科专有名词）。\n"
         "排版要求：尽量使用有序或无序列表代替复杂表格，保持版面简洁；"
         "如果确实需要表格，请使用标准 GFM 表格语法，确保表头与分隔行完整。"
     )
@@ -438,7 +438,7 @@ def _persist_asr_checkpoint(
         "total_chunks": total_chunks,
         "done_chunks": done_count,
         "failed_chunks": failed_count,
-        "updated_at": datetime.now().isoformat(timespec="seconds"),
+        "updated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "chunks": chunks_map,
     }
 
@@ -899,7 +899,7 @@ def _transcribe_files(
                 "status": "pending",
                 "text": "",
                 "error": "",
-                "updated_at": datetime.now().isoformat(timespec="seconds"),
+                "updated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             }
             pending_specs.append(
                 (seq, chunk_key, file_index, chunk_index, filename, chunk_path)
@@ -950,7 +950,7 @@ def _transcribe_files(
                     future
                 ]
                 processed_count += 1
-                now_iso = datetime.now().isoformat(timespec="seconds")
+                now_iso = datetime.now(timezone.utc).isoformat(timespec="seconds")
 
                 try:
                     text = future.result()
@@ -1075,15 +1075,47 @@ def _strip_markdown(markdown: str) -> str:
 SPEECH_MIN_MEANINGFUL_CHARS = 8
 MEANINGFUL_CHAR_PATTERN = re.compile(r"[0-9A-Za-z\u4e00-\u9fff]")
 TITLE_ONLY_PATTERN = re.compile(
-    r"^(?:[A-Za-z0-9\u4e00-\u9fff·\-—\s]{0,24})?"
+    r"^(?:"
+    r"第[一二三四五六七八九十百零0-9]+[章节讲课部分节].{0,24}"
+    r"|(?:[A-Za-z0-9\u4e00-\u9fff·\-—\s]{0,24})?"
     r"(?:复习笔记|课堂笔记|学习笔记|课程总结|课堂总结|内容总结|本节小结|本章小结|"
-    r"课程介绍|章节介绍|知识框架|学习目标|目录|大纲)"
-    r"(?:[：:\-—\s]*[A-Za-z0-9\u4e00-\u9fff·\-—\s]{0,24})?$"
+    r"课程介绍|章节介绍|知识框架|学习目标|课程导学|今日主题|目录|大纲)"
+    r"(?:[：:\-—\s]*[A-Za-z0-9\u4e00-\u9fff·\-—\s]{0,24})?"
+    r")$"
+)
+PURE_TOPIC_TITLE_PATTERN = re.compile(
+    r"^(?:第[一二三四五六七八九十百0-9]+[章节讲课]\s*[:：\-—·]?\s*)?"
+    r"[A-Za-z0-9\u4e00-\u9fff·\s]{2,18}$"
+)
+BOARD_FACT_SIGNAL_PATTERN = re.compile(
+    r"[=:：+\-*/<>→⇒↔(){}\[\];]|"
+    r"(?:定义|公式|定理|结论|注意|易错|步骤|本质|原理|条件|时间复杂度|空间复杂度|返回值)"
 )
 META_ONLY_PATTERN = re.compile(
     r"^.{0,8}(?:整理自|整理于|来源[:：]|本文档由|本笔记由|"
     r"根据.{0,6}录音).{0,50}$"
 )
+
+
+def _is_title_only_board(board_plain: str) -> bool:
+    """判断板书片段是否仅为纯章节标题或空洞主题词，不含公式/代码/定义。"""
+    compact = re.sub(r"\s+", "", board_plain or "").strip("`#*-—_·:：")
+    if not compact:
+        return True
+    if TITLE_ONLY_PATTERN.match(compact) or META_ONLY_PATTERN.match(compact):
+        return True
+    if (
+        len(compact) <= 14
+        and not BOARD_FACT_SIGNAL_PATTERN.search(board_plain or "")
+        and re.match(
+            r"^(?:第[一二三四五六七八九十百0-9]+[章节讲课]|"
+            r"[\u4e00-\u9fffA-Za-z0-9]+(?:与|和|及|的)"
+            r"[\u4e00-\u9fffA-Za-z0-9]+)$",
+            compact,
+        )
+    ):
+        return True
+    return False
 
 
 def _is_meaningful_speech(text: str) -> bool:
@@ -1099,13 +1131,19 @@ def _is_meaningful_speech(text: str) -> bool:
     if not probe:
         return False
 
-    return not (
-        TITLE_ONLY_PATTERN.match(probe) or META_ONLY_PATTERN.match(probe)
-    )
+    if TITLE_ONLY_PATTERN.match(probe) or META_ONLY_PATTERN.match(probe):
+        return False
+    if (
+        len(probe) <= 18
+        and PURE_TOPIC_TITLE_PATTERN.match(probe)
+        and not re.search(r"[，。！？；=]", text or "")
+    ):
+        return False
+    return True
 
 
 def _fallback_storyboard(note_markdown: str) -> list[dict[str, object]]:
-    """分镜生成失败时，按笔记自然段切分兜底，保证直播仍可播放。"""
+    """分镜生成失败时，按笔记自然段切分兜底并附带关键字节拍，保证直播仍可播放。"""
     raw_segments = [
         segment.strip()
         for segment in re.split(r"\n{2,}", note_markdown.strip())
@@ -1113,26 +1151,31 @@ def _fallback_storyboard(note_markdown: str) -> list[dict[str, object]]:
     ]
 
     storyboard: list[dict[str, object]] = []
-    for segment in raw_segments[:STORYBOARD_SEGMENT_LIMIT]:
+    for segment in raw_segments:
+        if segment.lstrip().startswith("#") and "\n" not in segment:
+            continue
         speech_text = _strip_markdown(segment)
         if not speech_text or not _is_meaningful_speech(speech_text):
             continue
+        beats = _synthesize_beats_from_legacy(speech_text, segment)
+        html_code = _render_beats_to_html(beats, "reveal-beat") if beats else ""
         storyboard.append(
             {
                 "segment_id": len(storyboard) + 1,
-                "speech_text": "",
-                "board_content": segment,
+                "speech_intro": speech_text[:800],
+                "html_code": html_code,
+                "animation_trigger": "reveal-beat",
+                "beats": beats,
+                "ppt_page": None,
                 "highlight_lines": [],
-                "step_by_step": [
-                    {
-                        "board_highlight": "",
-                        "highlight_lines": [],
-                        "speech_text": speech_text,
-                    }
-                ],
+                "actions": _build_segment_actions(
+                    speech_text[:800], "reveal-beat", [], None
+                ),
                 "quiz": None,
             }
         )
+        if len(storyboard) >= STORYBOARD_SEGMENT_LIMIT:
+            break
     return storyboard
 
 
@@ -1178,96 +1221,36 @@ def _build_storyboard_prompt(
 
     return (
         f"{TEACHER_AUTHOR}\n\n"
-        "你是耐心的李老师。直接讲知识点，不要念章节标题。"
-        "每次回答换开场白，严禁重复「这个问题问得不错」。\n"
-        f"现在为大学 {subject} 准备 1v1 直播授课。"
-        "请把下面的课堂笔记改写成一套「启发式步步为营」教学分镜，"
-        "用于李老师边讲边板书，并支持学生随时喊停确认。\n"
+        "你是高效率、直击本质的李老师。坚持「重质不重量」，"
+        "只讲本节课最核心的 3 到 5 个知识点，宁缺毋滥，速度优先。\n"
+        f"现在为大学 {subject} 准备 1v1 精华教学分镜（用于边讲边凭关键词瞬间出板书）。\n"
         f"{retry_part}"
-        "教学模式必须严格遵循：讲概念 → 出例题 → 一步步推导，"
-        "绝对不要直接罗列知识点或一次性给出全部答案。"
-        "如果学生补充图片里有黑板题、练习题或图表，"
-        "优先围绕这些题目和图表信息设计讲解与例题，"
-        "把题干、已知条件和图形关系讲清楚，不要把图片当装饰。\n"
-        "输出要求：\n"
-        "1. 只输出一个 JSON 数组，不要输出解释文字，"
-        "不要使用 ```json 代码围栏。\n"
-        f"2. 数组包含 {STORYBOARD_MIN_SEGMENTS} 到 "
-        f"{STORYBOARD_MAX_SEGMENTS} 个分镜，按讲解顺序排列；"
-        "所有 speech_intro 加起来必须达到 "
-        f"{STORYBOARD_TARGET_CHARS[0]} 到 "
-        f"{STORYBOARD_TARGET_CHARS[1]} 个中文字符。\n"
-        "3. 每个分镜是一个对象，只包含以下字段：\n"
+        "【硬性过滤与质量红线（违反即废稿）】\n"
+        "1. 绝对禁止生成纯标题页或章节封面页（如「第一章」「函数与递归」「本节大纲」「今日主题」），第 1 个分镜必须直接切入第一个核心知识点！\n"
+        "2. 绝对禁止在板书里写废话、寒暄、闲聊或过多比喻！板书只能写干货公式、核心代码与精准定义（如「指针 = 内存地址」「int *p = &a;」）。\n"
+        "3. 长录音切片后自动丢弃闲聊、喝水打岔、点名寒暄等无关段落，只提炼最关键的 3 到 5 个核心知识点。\n"
+        "4. 若学生补充图片里有黑板题、练习题或图表，优先围绕题目已知条件和关键公式设计分镜。\n\n"
+        "【输出 JSON 格式（不需要手写大段 CSS，系统会自动渲染板书）】\n"
+        "1. 只输出一个 JSON 数组，不要输出解释文字，不要使用 ```json 代码围栏。\n"
+        f"2. 数组严格包含 {STORYBOARD_MIN_SEGMENTS} 到 "
+        f"{STORYBOARD_MAX_SEGMENTS} 个核心分镜；所有 speech_intro 合计控制在 "
+        f"{STORYBOARD_TARGET_CHARS[0]} 到 {STORYBOARD_TARGET_CHARS[1]} 个中文字符，简练直接不拖泥带水。\n"
+        "3. 每个分镜只包含以下字段：\n"
         '   - "segment_id"：整数，从 1 开始递增；\n'
-        '   - "speech_intro"：李老师这一步的口播，150 到 300 个中文字符。'
-        "用自然过渡开场，直接讲知识点、推导或题目，不要念标题；"
-        "每段开头必须不一样，严禁「这个问题问得不错」；"
-        "不要出现 Markdown、代码符号、LaTeX、括号注释和表情；\n"
-        '   - "html_code"：这一屏的动态板书，一段自包含的 HTML+CSS 字符串，'
-        "具体要求见第 5 条；\n"
-        '   - "animation_trigger"：一个 CSS 类名，只允许字母、数字和连字符，'
-        "例如 reveal-line-1。它必须出现在 html_code 中；\n"
-        '   - "beats"：【核心·基于关键字触发的动态板书数组】把本分镜拆成 3 到 6 个知识点节拍，'
-        "做到「老师一说到这个词，对应极简板书瞬间生长出来」；每条是一个对象：\n"
-        '       · "speech_text"：对应这一步的口播原话（18 到 55 个中文字符，纯口语，无 Markdown/括号）；\n'
-        '       · "board_html"：极简瞬时板书 HTML 片段（只用大字、高亮 <mark>、<code>、<strong>，'
-        '绝不写 <style> 或复杂大段代码），例如 "<div class=\'board-item\'>指针 = <mark>内存地址</mark></div>"；\n'
-        '       · "trigger_keywords"：2 到 4 个触发关键词或同义词数组（必须在 speech_text 中真实出现！），'
-        '例如 ["指针", "内存地址", "本质"]。同一分镜内不同 beat 的 trigger_keywords 必须彼此区分，'
-        "确保听到哪句的关键词才触发哪块板书；\n"
-        '       · "kind"：类型标签，只能是 "concept"、"formula"、"code"、"warning"、"step" 之一；\n'
-        '   - "ppt_page"：可选整数，若 PPT 大纲中包含「## 第 N 页」且本分镜对应其中某页，'
-        "填写对应正整数页码（如 3），无对应 PPT 时填 null；\n"
-        '   - "highlight_lines"：可选整数数组，若 html_code 包含代码行，'
-        "填写本步重点讲解的 1-based 代码行号（如 [2, 3]），并为代码行元素加上 "
-        'data-line="1"、data-line="2" 属性；无代码时填 []；\n'
-        '   - "quiz"：可选，每 2 到 3 个分镜配一道随堂小测，'
-        "必须是对象，字段如下：\n"
-        '       · "question"：紧扣本分镜的单选题，30 到 120 个字（保留 *、& 等代码符号）；\n'
-        '       · "options"：4 个互不相同的选项纯文本数组，不要带 A、B、C、D 前缀（保留 *、& 等代码符号）；\n'
-        '       · "correct_answer"：正确选项字母，只能是 "A"、"B"、"C"、"D"；\n'
-        '       · "explanation_correct"：答对时的表扬与原理说明，60 到 150 字；\n'
-        '       · "explanation_wrong"：答错时的安慰与重讲，80 到 180 字；\n'
-        '       · "explanation_guess"：蒙对时的幽默回应，60 到 150 字。\n'
-        "4. 教学节奏必须「先说话，后写字」：speech_intro 是口播，"
-        "html_code 是这句话播完后才出现的板书。每个分镜只讲一个推导动作，"
-        "不要提前展示后续步骤，也不要把整页内容一次性铺满。\n"
-        "5. html_code 的视觉与动画要求（重要）：\n"
-        "   - 深色极简风：背景 #0f1114 或透明，正文 #e4e4e7，"
-        "强调色 #f3c969，代码使用 Cascadia Code 或 monospace；"
-        "禁止紫色、蓝色霓虹发光。\n"
-        "   - 用 grid 或 flex 做成 16:9 的三尺讲台：左边代码或公式，"
-        "右边要点，或居中推导；字号不小于 18px，留白充足。\n"
-        "   - 所有本步内容初始隐藏（opacity: 0、transform、clip-path 均可），"
-        "目标元素加上 animation_trigger 指定的类；"
-        "CSS 中写 .trigger.is-active 的动画，并使用 forwards 保持终态。"
-        "必须把 trigger 类加在每一行代码、每一条要点上（多个元素共用同一个类），"
-        "用 --i 或 transition-delay: calc(var(--i) * 100ms) 让它们逐行写出；"
-        "严禁只给覆盖整屏的大容器加 trigger 类，否则整页会同时出现。\n"
-        "   - 结构图的连接线用 stroke-dasharray 与 stroke-dashoffset 在 "
-        ".trigger.is-active 时画出来（必须写 stroke-dashoffset: 0），"
-        "形成「线段动画」；"
-        "重点词用黄色左侧竖线、下划线或淡黄底色标出。\n"
-        "   - 输出前必须自查：animation_trigger 同时出现在元素 class 和 "
-        ".trigger.is-active 规则中；缺少 is-active 规则会导致板书永远不出现。\n"
-        "   - 代码高亮用不同颜色的 span，重点用左侧竖线、下划线或淡黄底色；"
-        "不要使用刺眼的霓虹色。\n"
-        "   - 只允许内联 CSS 和内联 SVG；禁止 script、iframe、外链、"
-        "图片 URL、Google Fonts；HTML 控制在 50 行以内，CSS 精简。\n"
-        "   - 板上文字要精简，不要把 speech_intro 全文抄上去；"
-        "只放关键词、公式、代码、箭头和结论。\n"
-        "6. 严禁出现大标题、章节名、课程名、目录、课堂总结或"
-        "「整理自课堂录音」这类说明文字；如果笔记里有，直接跳过。\n"
-        "7. 每段开场白必须自然且彼此不同，可以参考「好，我们来看下一个核心概念」"
-        "「大家注意，这里有个易错点」「来，咱们接着看这段代码」，"
-        "但不要每段都用同一种句式。\n"
-        "8. 每道 quiz 必须能只靠本分镜讲过的内容解答，"
-        "错误选项要设计成学生容易混淆的典型错误，不要出现多个正确答案。\n"
-        "9. 至少 2 个分镜用内联 SVG 或 CSS 结构图梳理关系；"
-        "涉及代码时至少 2 个分镜展示带高亮的代码，"
-        "并用动画让代码行依次出现。\n"
-        "10. 如果某段内容只有标题、符号或空话，不要为它生成分镜；"
-        "宁可少一段，也不要凑数。\n\n"
+        '   - "speech_intro"：本分镜精炼口播（80 到 200 字），直接讲定义、公式、代码推导或易错点，禁止念章节标题，禁止重复「这个问题问得不错」，无 Markdown/LaTeX/括号；\n'
+        '   - "beats"：【核心必填·关键字触发板书数组】把本分镜拆成 2 到 4 个干货节拍（口播说到某个词，对应干货板书瞬间写到黑板上），每条对象含：\n'
+        '       · "speech_text"：该节拍口播原话（18 到 55 字纯口语，无 Markdown）；\n'
+        '       · "board_html"：极简干货板书 HTML 片段（只放定义/公式/核心代码，可用 <mark>、<code>、<strong>，严禁废话、严禁纯标题、严禁 <style>），例如 "<div class=\'board-item\'>指针 = <mark>内存地址</mark></div>"；\n'
+        '       · "trigger_keywords"：2 到 4 个触发关键词或同义词数组（至少 1 个词必须在上面 speech_text 中原样出现！），例如 ["指针", "内存地址", "本质"]。同一分镜内不同 beat 的 trigger_keywords 必须互不重叠；\n'
+        '       · "kind"：只能是 "concept"、"formula"、"code"、"warning"、"step" 之一；\n'
+        '   - "ppt_page"：可选整数，对应 PPT「## 第 N 页」则填页码，否则填 null；\n'
+        '   - "quiz"：可选，全课共配 1 到 2 道紧扣核心考点的单选题（其余分镜填 null），格式为：\n'
+        '       · "question"：题干，25 到 100 字（保留 *、& 等代码符号）；\n'
+        '       · "options"：4 个纯文本选项数组（不带 A/B/C/D 前缀，保留 *、& 等代码符号）；\n'
+        '       · "correct_answer"："A"、"B"、"C"、"D" 之一；\n'
+        '       · "explanation_correct"：答对简评，40 到 80 字；\n'
+        '       · "explanation_wrong"：答错大白话点破错因，50 到 85 字；\n'
+        '       · "explanation_guess"：蒙对幽默简评，40 到 80 字。\n\n'
         f"{weak_text}"
         f"## 课堂笔记\n{note_text}\n\n"
         f"## PPT 大纲\n{ppt_text}\n\n"
@@ -1435,13 +1418,13 @@ def _normalize_trigger_keywords(
     board_text: str,
     speech_text: str,
 ) -> list[str]:
-    """清洗关键词/同义词数组，缺失时自动回退关键词提取。"""
+    """清洗关键词/同义词数组，并确保至少有一个词真实出现在口播中。"""
     keywords: list[str] = []
     seen: set[str] = set()
     if isinstance(raw, list):
         for item in raw:
             kw = str(item or "").strip()
-            if not kw or len(kw) > 24:
+            if not kw or len(kw) > 24 or kw in STOP_KEYWORDS:
                 continue
             low = kw.lower()
             if low in seen:
@@ -1451,13 +1434,82 @@ def _normalize_trigger_keywords(
             if len(keywords) >= 6:
                 break
 
-    if keywords:
-        return keywords
-    return _extract_fallback_keywords(board_text, speech_text)
+    speech_lower = (speech_text or "").lower()
+    has_direct_hit = bool(
+        speech_lower and any(kw.lower() in speech_lower for kw in keywords)
+    )
+    if not keywords or not has_direct_hit:
+        for fallback_kw in _extract_fallback_keywords(speech_text, board_text):
+            low = fallback_kw.lower()
+            if low in seen:
+                continue
+            seen.add(low)
+            keywords.append(fallback_kw)
+            if speech_lower and low in speech_lower:
+                break
+            if len(keywords) >= 6:
+                break
+
+    return keywords or _extract_fallback_keywords(board_text, speech_text)
+
+
+def _synthesize_beats_from_legacy(
+    speech_text: str,
+    board_source: str,
+) -> list[dict[str, object]]:
+    """当模型未输出 beats 时，把旧版口播与板书拆成带真实触发关键词的节拍数组。"""
+    clean_speech = _strip_markdown(
+        HTML_TAG_PATTERN.sub(" ", speech_text or "")
+    ).strip()
+    plain_board = _clean_quiz_display_text(
+        HTML_TAG_PATTERN.sub("\n", board_source or "")
+    )
+    board_lines = [
+        line.strip(" \t•·-*#")
+        for line in re.split(r"[\n;；]+", plain_board)
+        if line.strip(" \t•·-*#")
+        and not _is_title_only_board(line.strip(" \t•·-*#"))
+    ][:4]
+    speech_parts = [
+        part.strip()
+        for part in re.split(r"(?<=[。！？!?；;])", clean_speech)
+        if part.strip()
+    ]
+
+    if not board_lines and clean_speech:
+        fallback_line = clean_speech[:48]
+        if not _is_title_only_board(fallback_line):
+            board_lines = [fallback_line]
+
+    beats: list[dict[str, object]] = []
+    for idx, line in enumerate(board_lines):
+        if idx < len(speech_parts):
+            beat_speech = speech_parts[idx]
+        elif clean_speech:
+            beat_speech = clean_speech[:120]
+        else:
+            beat_speech = line
+        keywords = _normalize_trigger_keywords([], line, beat_speech)
+        if not keywords and not beat_speech:
+            continue
+        beats.append(
+            {
+                "id": f"beat-{len(beats) + 1}",
+                "speech_text": beat_speech[:220],
+                "speech": beat_speech[:220],
+                "board_html": _sanitize_board_item_html(line),
+                "board": line[:100],
+                "trigger_keywords": keywords,
+                "kind": "code"
+                if re.search(r"[=;{}()]", line)
+                else "concept",
+            }
+        )
+    return beats
 
 
 def _normalize_beats(raw_beats: object) -> list[dict[str, object]]:
-    """清洗基于关键字触发的板书节拍数组，兼容新旧字段格式。"""
+    """清洗基于关键字触发的板书节拍数组，过滤纯标题与废话条目。"""
     if not isinstance(raw_beats, list):
         return []
 
@@ -1481,7 +1533,7 @@ def _normalize_beats(raw_beats: object) -> list[dict[str, object]]:
         )[:100]
         if not board_plain:
             board_plain = _clean_quiz_display_text(raw_board)[:100]
-        if not board_plain:
+        if not board_plain or _is_title_only_board(board_plain):
             continue
 
         trigger_keywords = _normalize_trigger_keywords(
@@ -1489,7 +1541,6 @@ def _normalize_beats(raw_beats: object) -> list[dict[str, object]]:
             board_plain,
             speech_text,
         )
-        # 既没有独立口播也没有触发关键词的空条目跳过
         if not speech_text and not trigger_keywords:
             continue
 
@@ -1509,7 +1560,7 @@ def _normalize_beats(raw_beats: object) -> list[dict[str, object]]:
                 "kind": kind,
             }
         )
-        if len(beats) >= 10:
+        if len(beats) >= 6:
             break
     return beats
 
@@ -1742,10 +1793,20 @@ def _normalize_storyboard(items: list[object]) -> list[dict[str, object]]:
             )
 
         html_code = _sanitize_board_html(str(item.get("html_code") or ""))
+        if (
+            not beats
+            and speech_intro
+            and _is_meaningful_speech(speech_intro)
+            and html_code
+        ):
+            beats = _synthesize_beats_from_legacy(speech_intro, html_code)
+
         if beats and not html_code:
             html_code = _render_beats_to_html(beats, "reveal-beat")
 
         if (html_code or beats) and speech_intro and _is_meaningful_speech(speech_intro):
+            if not beats:
+                continue
             trigger = _normalize_trigger(
                 item.get("animation_trigger"), html_code
             )
@@ -1803,22 +1864,50 @@ def _normalize_storyboard(items: list[object]) -> list[dict[str, object]]:
             ]
             opening = ""
 
-        storyboard.append(
-            {
-                "segment_id": len(storyboard) + 1,
-                "speech_intro": "",
-                "html_code": "",
-                "animation_trigger": "",
-                "ppt_page": _parse_ppt_page(item.get("ppt_page")),
-                "speech_text": opening[:800],
-                "board_content": board_content[:2000],
-                "highlight_lines": _parse_highlight_lines(
-                    item.get("highlight_lines")
-                ),
-                "step_by_step": steps,
-                "quiz": _normalize_quiz(item.get("quiz")),
-            }
+        legacy_speech = opening or "".join(
+            str(step.get("speech_text") or "") for step in steps
         )
+        legacy_beats = _synthesize_beats_from_legacy(legacy_speech, board_content)
+        if legacy_beats and legacy_speech:
+            storyboard.append(
+                {
+                    "segment_id": len(storyboard) + 1,
+                    "speech_intro": legacy_speech[:800],
+                    "html_code": _render_beats_to_html(
+                        legacy_beats, "reveal-beat"
+                    ),
+                    "animation_trigger": "reveal-beat",
+                    "beats": legacy_beats,
+                    "ppt_page": _parse_ppt_page(item.get("ppt_page")),
+                    "highlight_lines": _parse_highlight_lines(
+                        item.get("highlight_lines")
+                    ),
+                    "actions": _build_segment_actions(
+                        legacy_speech[:800],
+                        "reveal-beat",
+                        _parse_highlight_lines(item.get("highlight_lines")),
+                        _parse_ppt_page(item.get("ppt_page")),
+                    ),
+                    "quiz": _normalize_quiz(item.get("quiz")),
+                }
+            )
+        else:
+            storyboard.append(
+                {
+                    "segment_id": len(storyboard) + 1,
+                    "speech_intro": "",
+                    "html_code": "",
+                    "animation_trigger": "",
+                    "ppt_page": _parse_ppt_page(item.get("ppt_page")),
+                    "speech_text": opening[:800],
+                    "board_content": board_content[:2000],
+                    "highlight_lines": _parse_highlight_lines(
+                        item.get("highlight_lines")
+                    ),
+                    "step_by_step": steps,
+                    "quiz": _normalize_quiz(item.get("quiz")),
+                }
+            )
         if len(storyboard) >= STORYBOARD_SEGMENT_LIMIT:
             break
 
@@ -1973,13 +2062,13 @@ def _generate_storyboard(
 
         last_storyboard = storyboard
         retry_note = (
-            f"注意：上一次只生成了 {total_chars} 个中文字符，远低于要求的 "
+            f"注意：上一次只生成了 {total_chars} 个中文字符，低于要求的 "
             f"{STORYBOARD_TARGET_CHARS[0]}-{STORYBOARD_TARGET_CHARS[1]} 字。"
-            f"请严格重新生成 {STORYBOARD_MIN_SEGMENTS} 到 "
-            f"{STORYBOARD_MAX_SEGMENTS} 个分镜，每个分镜都包含 "
-            "speech_intro、html_code、animation_trigger，"
-            "把推导过程拆碎讲透，确保 speech_intro 总字数不少于 "
-            f"{STORYBOARD_TARGET_CHARS[0]} 字。"
+            f"请保持只输出 {STORYBOARD_MIN_SEGMENTS} 到 "
+            f"{STORYBOARD_MAX_SEGMENTS} 个核心分镜，每个分镜都包含 "
+            "speech_intro 和带 trigger_keywords 的 beats，"
+            "严禁凑数或输出标题页，确保总口播达到 "
+            f"{STORYBOARD_TARGET_CHARS[0]} 字以上。"
         )
 
     if last_storyboard is not None:
