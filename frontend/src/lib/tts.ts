@@ -2,6 +2,7 @@ const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? 'http://127.0.0.1:8080
 const CACHE_LIMIT = 60
 const MIN_SPEED = 0.5
 const MAX_SPEED = 2.0
+const TTS_FETCH_MAX_RETRIES = 2
 
 const SPEAKABLE_PATTERN = /[\p{L}\p{N}]/gu
 
@@ -50,21 +51,56 @@ function requestTtsBlob(
   const cached = blobCache.get(key)
   if (cached) return cached
 
-  const request = fetch(`${API_BASE_URL}/api/tts`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({ text, speed }),
-  }).then(async (response) => {
-    // 后端判断文本无需朗读时返回 204，前端直接跳过播放
-    if (response.status === 204) return null
-    if (!response.ok) {
-      const detail = await readErrorDetail(response)
-      throw new Error(detail || `语音合成失败（HTTP ${response.status}）`)
+  const fetchWithRetry = async (): Promise<Blob | null> => {
+    let lastError: unknown = null
+    for (let attempt = 0; attempt <= TTS_FETCH_MAX_RETRIES; attempt += 1) {
+      if (attempt > 0) {
+        await new Promise((resolve) =>
+          window.setTimeout(resolve, 350 * attempt),
+        )
+      }
+      try {
+        const response = await fetch(`${API_BASE_URL}/api/tts`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ text, speed }),
+        })
+        // 后端判断文本无需朗读时返回 204，前端直接跳过播放
+        if (response.status === 204) return null
+        if (!response.ok) {
+          const detail = await readErrorDetail(response)
+          const err = new Error(
+            detail || `语音合成失败（HTTP ${response.status}）`,
+          )
+          const retryableStatus =
+            response.status === 502 ||
+            response.status === 503 ||
+            response.status === 504
+          if (retryableStatus && attempt < TTS_FETCH_MAX_RETRIES) {
+            lastError = err
+            continue
+          }
+          throw err
+        }
+        return await response.blob()
+      } catch (error) {
+        lastError = error
+        const message =
+          error instanceof Error ? error.message.toLowerCase() : ''
+        const isClientReject =
+          message.includes('400') || message.includes('不能为空')
+        if (!isClientReject && attempt < TTS_FETCH_MAX_RETRIES) {
+          continue
+        }
+        throw error
+      }
     }
-    return response.blob()
-  })
+    throw lastError instanceof Error ? lastError : new Error('语音合成请求失败')
+  }
+
+  const request = fetchWithRetry()
 
   blobCache.set(key, request)
   if (blobCache.size > CACHE_LIMIT) {
@@ -84,8 +120,8 @@ export function prefetchTts(text: string, speed?: number) {
 }
 
 export interface TtsPlayback {
-  /** 音频真正开始播放时 resolve */
-  started: Promise<void>
+  /** 音频真正开始播放时 resolve(true)，失败或取消时 resolve(false) */
+  started: Promise<boolean>
   finished: Promise<void>
   stop: () => void
 }
@@ -113,13 +149,13 @@ export function playTts(text: string, options: PlayTtsOptions = {}): TtsPlayback
   let resolveFinished: () => void = () => {}
   let rejectFinished: (reason: unknown) => void = () => {}
   let resolvedStarted = false
-  let resolveStarted: () => void = () => {}
+  let resolveStarted: (didStart: boolean) => void = () => {}
 
-  const started = new Promise<void>((resolve) => {
-    resolveStarted = () => {
+  const started = new Promise<boolean>((resolve) => {
+    resolveStarted = (didStart: boolean) => {
       if (resolvedStarted) return
       resolvedStarted = true
-      resolve()
+      resolve(didStart)
     }
   })
 
@@ -179,7 +215,7 @@ export function playTts(text: string, options: PlayTtsOptions = {}): TtsPlayback
     if (stopped) return
     emitProgress(1)
     stopped = true
-    resolveStarted()
+    resolveStarted(true)
     cleanup()
     resolveFinished()
   }
@@ -187,7 +223,7 @@ export function playTts(text: string, options: PlayTtsOptions = {}): TtsPlayback
   function fail(error: unknown) {
     if (stopped) return
     stopped = true
-    resolveStarted()
+    resolveStarted(false)
     cleanup()
     rejectFinished(error)
   }
@@ -195,7 +231,7 @@ export function playTts(text: string, options: PlayTtsOptions = {}): TtsPlayback
   function stop() {
     if (stopped) return
     stopped = true
-    resolveStarted()
+    resolveStarted(false)
     cleanup()
     resolveFinished()
   }
@@ -226,7 +262,7 @@ export function playTts(text: string, options: PlayTtsOptions = {}): TtsPlayback
         cleanup()
         return
       }
-      resolveStarted()
+      resolveStarted(true)
       emitProgress(0.02)
       if (options.onProgress) {
         rafId = window.requestAnimationFrame(tickProgress)

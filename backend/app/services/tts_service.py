@@ -4,7 +4,10 @@ import hashlib
 import logging
 import os
 import re
+import socket
+import ssl
 import threading
+import time
 from collections import OrderedDict
 
 import dashscope
@@ -38,9 +41,61 @@ TTS_MIN_MEANINGFUL_CHARS = 2
 TTS_CACHE_LIMIT = 40
 TTS_SPEED_MIN = 0.5
 TTS_SPEED_MAX = 2.0
+TTS_WS_CONNECT_TIMEOUT = 15
+TTS_WS_CALL_TIMEOUT_MS = 30000
+TTS_MAX_RETRIES = 3
+TTS_WARMUP_COOLDOWN_SECONDS = 120.0
+DASHSCOPE_WS_HOST = "dashscope.aliyuncs.com"
 
 _cache: OrderedDict[str, bytes] = OrderedDict()
 _cache_lock = threading.Lock()
+_inflight: dict[str, threading.Event] = {}
+_inflight_lock = threading.Lock()
+_warmup_lock = threading.Lock()
+_last_warmup_ts = 0.0
+
+
+def _ensure_dashscope_no_proxy() -> None:
+    """将阿里云域名追加到 NO_PROXY/no_proxy，避免国内语音 WebSocket 误绕海外代理产生冷启动超时。"""
+    targets = (DASHSCOPE_WS_HOST, ".aliyuncs.com")
+    for env_key in ("NO_PROXY", "no_proxy"):
+        raw = os.environ.get(env_key, "")
+        existing = [item.strip() for item in raw.split(",") if item.strip()]
+        lower_set = {item.lower() for item in existing}
+        changed = False
+        for host in targets:
+            if host.lower() not in lower_set:
+                existing.append(host)
+                lower_set.add(host.lower())
+                changed = True
+        if changed:
+            os.environ[env_key] = ",".join(existing)
+
+
+_ensure_dashscope_no_proxy()
+
+
+def warmup_tts_connection_async(force: bool = False) -> None:
+    """零计费后台预热：仅完成 DNS、系统 TLS 根证书加载与 443 TCP/TLS 握手，不发起任何 API 调用。"""
+    global _last_warmup_ts
+    now = time.monotonic()
+    with _warmup_lock:
+        if not force and _last_warmup_ts > 0 and (now - _last_warmup_ts) < TTS_WARMUP_COOLDOWN_SECONDS:
+            return
+        _last_warmup_ts = now
+
+    def _run_warmup() -> None:
+        _ensure_dashscope_no_proxy()
+        try:
+            ctx = ssl.create_default_context()
+            with socket.create_connection((DASHSCOPE_WS_HOST, 443), timeout=8) as raw_sock:
+                with ctx.wrap_socket(raw_sock, server_hostname=DASHSCOPE_WS_HOST):
+                    pass
+            logger.info("[TTS] 零计费 TLS 预热完成：%s:443", DASHSCOPE_WS_HOST)
+        except Exception as exc:  # noqa: BLE001 预热失败仅记录日志，不影响主流程
+            logger.debug("[TTS] TLS 预热跳过或失败：%s", exc)
+
+    threading.Thread(target=_run_warmup, name="tts-tls-warmup", daemon=True).start()
 
 CODE_FENCE_PATTERN = re.compile(r"```[\s\S]*?```")
 BLOCK_MATH_PATTERN = re.compile(r"\$\$[\s\S]*?\$\$")
@@ -170,6 +225,7 @@ def _call_cosyvoice(
     api_key: str,
     speed: float = 1.0,
 ) -> bytes:
+    _ensure_dashscope_no_proxy()
     dashscope.api_key = api_key
     synthesizer = SpeechSynthesizer(
         model=model,
@@ -177,7 +233,28 @@ def _call_cosyvoice(
         format=TTS_FORMAT,
         speech_rate=speed,
     )
-    return synthesizer.call(text)
+    try:
+        # 突破 SDK 默认 5s WebSocket 握手硬限制，冷启动给予 15s 宽限期
+        connect_fn = getattr(synthesizer, "_SpeechSynthesizer__connect", None)
+        if callable(connect_fn):
+            connect_fn(timeout_seconds=TTS_WS_CONNECT_TIMEOUT)
+        return synthesizer.call(text, timeout_millis=TTS_WS_CALL_TIMEOUT_MS)
+    except Exception:
+        try:
+            synthesizer.close()
+        except Exception:  # noqa: BLE001 清理连接异常无需外抛
+            pass
+        raise
+
+
+def _is_transient_tts_error(exc: Exception) -> bool:
+    message = str(exc).lower()
+    if "418" in message or "invalidparameter" in message:
+        return False
+    if isinstance(exc, (TimeoutError, ConnectionError, OSError)):
+        return True
+    keywords = ("websocket", "timed out", "timeout", "connection", "closed", "eof")
+    return any(word in message for word in keywords)
 
 
 def _friendly_error(model: str, voice: str, error: Exception) -> str:
@@ -193,12 +270,70 @@ def _friendly_error(model: str, voice: str, error: Exception) -> str:
     )
 
 
+def _synthesize_with_retry(
+    model: str,
+    selected_voice: str,
+    normalized: str,
+    api_key: str,
+    speech_rate: float,
+) -> bytes:
+    last_exc: Exception | None = None
+    for attempt in range(1, TTS_MAX_RETRIES + 1):
+        try:
+            audio = _call_cosyvoice(
+                model, selected_voice, normalized, api_key, speech_rate
+            )
+            if audio:
+                return _patch_wav_header(audio)
+            last_exc = RuntimeError(
+                f"CosyVoice 未返回音频数据（model={model}, voice={selected_voice}）"
+            )
+        except Exception as exc:  # noqa: BLE001 瞬态连接异常自动重试
+            last_exc = exc
+            if attempt < TTS_MAX_RETRIES and _is_transient_tts_error(exc):
+                backoff = 0.35 * attempt
+                logger.warning(
+                    "[TTS] 第 %d/%d 次合成遇瞬态连接异常，%.2fs 后重试：%s",
+                    attempt,
+                    TTS_MAX_RETRIES,
+                    backoff,
+                    exc,
+                )
+                time.sleep(backoff)
+                continue
+            break
+
+        if attempt < TTS_MAX_RETRIES:
+            backoff = 0.35 * attempt
+            logger.warning(
+                "[TTS] 第 %d/%d 次合成返回空音频，%.2fs 后重试",
+                attempt,
+                TTS_MAX_RETRIES,
+                backoff,
+            )
+            time.sleep(backoff)
+
+    assert last_exc is not None
+    logger.warning(
+        "[TTS] CosyVoice 合成失败：model=%s, voice=%s, chars=%s, error=%s",
+        model,
+        selected_voice,
+        len(normalized),
+        last_exc,
+    )
+    print(
+        f"[TTS] 合成失败：model={model}, voice={selected_voice}, "
+        f"error={last_exc}"
+    )
+    raise RuntimeError(_friendly_error(model, selected_voice, last_exc)) from last_exc
+
+
 def synthesize_speech(
     text: str,
     voice: str | None = None,
     speed: float = 1.0,
 ) -> bytes:
-    """把文本合成为 16kHz 单声道 WAV，支持原生语速，并在进程内做 LRU 缓存。"""
+    """把文本合成为 16kHz 单声道 WAV，支持原生语速、单飞去重与瞬态重试。"""
     api_key = os.getenv("DASHSCOPE_API_KEY")
     if not api_key:
         raise RuntimeError(
@@ -227,47 +362,42 @@ def synthesize_speech(
         print(f"[TTS] 命中缓存：{len(normalized)} 个字符")
         return cached
 
-    print(
-        f"[TTS] 开始合成：model={model}, voice={selected_voice}, "
-        f"speed={speech_rate:.2f}, chars={len(normalized)}（原始 {len(text)}）"
-    )
+    # 单飞锁：相同文本并发请求只执行一次合成，其余请求等待复用缓存
+    owner = False
+    with _inflight_lock:
+        event = _inflight.get(cache_key)
+        if event is None:
+            event = threading.Event()
+            _inflight[cache_key] = event
+            owner = True
+
+    if not owner:
+        event.wait(timeout=45)
+        cached = _get_cache(cache_key)
+        if cached is not None:
+            return cached
 
     try:
-        audio = _call_cosyvoice(
+        cached = _get_cache(cache_key)
+        if cached is not None:
+            return cached
+
+        print(
+            f"[TTS] 开始合成：model={model}, voice={selected_voice}, "
+            f"speed={speech_rate:.2f}, chars={len(normalized)}（原始 {len(text)}）"
+        )
+        audio = _synthesize_with_retry(
             model, selected_voice, normalized, api_key, speech_rate
         )
-    except Exception as exc:  # noqa: BLE001 固定 v3 合成失败直接报错，不再回退 v2
-        logger.warning(
-            "[TTS] CosyVoice 合成失败：model=%s, voice=%s, chars=%s, error=%s",
-            model,
-            selected_voice,
-            len(normalized),
-            exc,
-        )
+        _set_cache(cache_key, audio)
         print(
-            f"[TTS] 合成失败：model={model}, voice={selected_voice}, "
-            f"error={exc}"
+            f"[TTS] 合成完成：model={model}, voice={selected_voice}, "
+            f"{len(audio)} 字节"
         )
-        raise RuntimeError(
-            _friendly_error(model, selected_voice, exc)
-        ) from exc
-
-    if not audio:
-        logger.error(
-            "[TTS] CosyVoice 未返回音频：model=%s, voice=%s, chars=%s",
-            model,
-            selected_voice,
-            len(normalized),
-        )
-        raise RuntimeError(
-            f"CosyVoice 未返回音频数据（model={model}, voice={selected_voice}）"
-        )
-
-    audio = _patch_wav_header(audio)
-    _set_cache(cache_key, audio)
-
-    print(
-        f"[TTS] 合成完成：model={model}, voice={selected_voice}, "
-        f"{len(audio)} 字节"
-    )
-    return audio
+        return audio
+    finally:
+        if owner:
+            with _inflight_lock:
+                done_event = _inflight.pop(cache_key, None)
+            if done_event is not None:
+                done_event.set()

@@ -1552,12 +1552,15 @@ function App() {
 
     for (let i = 0; i < sentences.length; i += 1) {
       if (liveSessionRef.current !== session) return
-      if (i + 1 < sentences.length) {
-        prefetchTts(sentences[i + 1], ttsSpeedRef.current)
-      }
       await speakSingleSentence(sentences[i], session, {
         messageId,
-        onSentenceStart: () => onSentenceStart?.(i, sentences.length),
+        onSentenceStart: () => {
+          // 错峰预取：当前句真正出声后再后台预取下一句，避免首次开讲并发抢网
+          if (i + 1 < sentences.length && liveSessionRef.current === session) {
+            prefetchTts(sentences[i + 1], ttsSpeedRef.current)
+          }
+          onSentenceStart?.(i, sentences.length)
+        },
         keywordItems,
       })
     }
@@ -1594,26 +1597,42 @@ function App() {
             segment.speech_intro,
             htmlToPlainText(segment.html_code),
           )
-    try {
-      if (beats.length > 0) {
-        // 严格基于关键字触发：口播未说到 trigger_keywords 时板书保持隐藏，说到对应词才瞬间浮现
-        const fullSpeech =
-          beats
+    const segmentSpeech =
+      beats.length > 0
+        ? beats
             .map((beat) => (beat.speech_text || beat.speech || '').trim())
             .filter(Boolean)
             .join('') || segment.speech_intro
+        : segment.speech_intro
 
-        await speakWithTts(fullSpeech, session, null, undefined, beats)
+    try {
+      if (beats.length > 0) {
+        // 严格基于关键字触发：口播未说到 trigger_keywords 时板书保持隐藏，说到对应词才瞬间浮现
+        await speakWithTts(segmentSpeech, session, null, undefined, beats)
         if (liveSessionRef.current !== session) return
       } else {
-        await speakWithTts(segment.speech_intro, session, null)
+        await speakWithTts(segmentSpeech, session, null)
         if (liveSessionRef.current !== session) return
       }
     } catch (error) {
       if (liveSessionRef.current !== session) return
+      setIsPreparing(false)
+      // 语音通道异常降级：完整展示本页讲稿字幕并触发板书要点，绝不残留半个字或空白黑板
+      if (beats.length > 0) {
+        checkAndTriggerBoardKeywords(segmentSpeech, beats, session)
+      }
+      const fallbackCaption =
+        splitSentences(segmentSpeech)[0] || segmentSpeech.slice(0, 80)
+      if (fallbackCaption) {
+        dispatchLive({
+          type: 'SET_CAPTION_SYNC',
+          sentence: fallbackCaption,
+          progress: 1,
+        })
+      }
       const detail = error instanceof Error ? error.message : '语音播放失败'
       setLiveError(
-        `语音通道刚刚卡了一下（${detail}），当前黑板要点已为你保留，可直接阅读、点「没听懂，再讲讲」重试或按 Enter 进入下一段。`,
+        `语音通道刚刚卡了一下（${detail}），当前黑板要点已为你保留，可点右侧「重试本段语音」重播，或按 Enter 进入下一段。`,
       )
       setLiveState('waiting')
       appendMessage('assistant', pickLine(TTS_ERROR_LINES), 'system')
@@ -1624,9 +1643,6 @@ function App() {
     if (liveIndexRef.current !== segmentIndex) return
 
     if (segment.quiz) {
-      prefetchTts(segment.quiz.explanation_correct)
-      prefetchTts(segment.quiz.explanation_wrong)
-      prefetchTts(segment.quiz.explanation_guess)
       setQuizChoice(null)
       setQuizVerdict(null)
       setLiveState('quiz')
@@ -2132,9 +2148,19 @@ function App() {
       await speakWithTts(step.speech_text, session)
     } catch (error) {
       if (liveSessionRef.current !== session) return
+      setIsPreparing(false)
+      const fallbackCaption =
+        splitSentences(step.speech_text)[0] || step.speech_text.slice(0, 80)
+      if (fallbackCaption) {
+        dispatchLive({
+          type: 'SET_CAPTION_SYNC',
+          sentence: fallbackCaption,
+          progress: 1,
+        })
+      }
       const detail = error instanceof Error ? error.message : '语音播放失败'
       setLiveError(
-        `语音通道刚刚卡了一下（${detail}），当前黑板要点已为你保留，可直接阅读、点「没听懂，再讲讲」重试或按 Enter 进入下一段。`,
+        `语音通道刚刚卡了一下（${detail}），当前黑板要点已为你保留，可点右侧「重试本段语音」重播，或按 Enter 进入下一段。`,
       )
       setLiveState('waiting')
       appendMessage('assistant', pickLine(TTS_ERROR_LINES), 'system')
@@ -2149,9 +2175,6 @@ function App() {
       setQuizChoice(null)
       setQuizVerdict(null)
       setLiveState('quiz')
-      prefetchTts(segment.quiz.explanation_correct)
-      prefetchTts(segment.quiz.explanation_wrong)
-      prefetchTts(segment.quiz.explanation_guess)
       return
     }
 
@@ -2214,6 +2237,21 @@ function App() {
     prepareStartedAtRef.current = Date.now()
     dispatchLive({ type: 'START_CLASS', prepareLine: pickLine(PREPARE_LINES) })
     void playSegmentIntro(startIndex, session)
+  }
+
+  function replayCurrentSegment() {
+    if (!liveStoryboard.length) return
+    const session = liveSessionRef.current + 1
+    liveSessionRef.current = session
+    const targetIndex = liveIndexRef.current
+    clearBoardAnimWaiter()
+    audioBus.stopAll()
+    recognitionRef.current?.abort()
+    recognitionRef.current = null
+    setLiveError('')
+    prepareStartedAtRef.current = Date.now()
+    dispatchLive({ type: 'START_CLASS', prepareLine: pickLine(PREPARE_LINES) })
+    void playSegmentIntro(targetIndex, session)
   }
 
   function advanceAfterQuiz(segmentIndex: number, session: number) {
@@ -5168,14 +5206,23 @@ function App() {
 
                     {liveError && (
                       <div className="relative mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300/25 bg-amber-400/10 px-3.5 py-2 text-xs text-amber-100">
-                        <span>{liveError}</span>
-                        <button
-                          type="button"
-                          onClick={() => setLiveError('')}
-                          className="shrink-0 text-[11px] text-amber-200/80 hover:text-white"
-                        >
-                          知道了
-                        </button>
+                        <span className="min-w-0 flex-1">{liveError}</span>
+                        <div className="flex shrink-0 items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={replayCurrentSegment}
+                            className="rounded-full bg-[#f3c969] px-3 py-1 text-[11px] font-semibold text-slate-900 transition hover:bg-[#f7d47d]"
+                          >
+                            重试本段语音
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setLiveError('')}
+                            className="text-[11px] text-amber-200/80 hover:text-white"
+                          >
+                            知道了
+                          </button>
+                        </div>
                       </div>
                     )}
 

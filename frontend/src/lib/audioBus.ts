@@ -110,11 +110,12 @@ export class AudioBus {
     this.speakingMessageId = options.messageId ?? null
     this.emit()
 
-    void playback.started.then(() => {
+    void playback.started.then((didStart) => {
       if (this.generation !== token) {
         playback.stop()
         return
       }
+      if (!didStart) return
       options.onStarted?.()
     })
 

@@ -10,6 +10,7 @@ from app.services.tts_service import (
     get_tts_info,
     is_tts_text_usable,
     synthesize_speech,
+    warmup_tts_connection_async,
 )
 
 logger = logging.getLogger(__name__)
@@ -25,7 +26,8 @@ class TtsRequest(BaseModel):
 
 @router.get("/tts/info")
 def tts_info() -> dict[str, str]:
-    """返回当前实际使用的模型、音色与显示名，供前端展示。"""
+    """返回当前实际使用的模型、音色与显示名，并在首次访问时做零计费 TLS 预热。"""
+    warmup_tts_connection_async()
     return get_tts_info()
 
 
