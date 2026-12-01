@@ -1,4 +1,5 @@
 import type { BoardTrigger } from '../components/DynamicBoard'
+import type { TeachingBeat } from '../components/ChalkBoard'
 
 export type LiveState =
   | 'idle'
@@ -21,6 +22,7 @@ export interface RemedialSegment {
   speech_intro: string
   html_code: string
   animation_trigger: string
+  beats?: TeachingBeat[]
 }
 
 /** 伴读子智能体与主讲李老师之间的结构化系统指令。 */
@@ -40,6 +42,9 @@ export interface LiveMachineState {
   liveIndex: number
   liveStepIndex: number
   liveCaption: string
+  captionProgress: number | null
+  revealedBeatCount: number
+  activeBeatIndex: number
   liveError: string
   liveFocus: string
   liveHighlightLines: number[]
@@ -64,6 +69,9 @@ export const initialLiveState: LiveMachineState = {
   liveIndex: 0,
   liveStepIndex: -1,
   liveCaption: '',
+  captionProgress: null,
+  revealedBeatCount: 0,
+  activeBeatIndex: -1,
   liveError: '',
   liveFocus: '',
   liveHighlightLines: [],
@@ -87,6 +95,8 @@ export type LiveAction =
   | { type: 'SET_STATE'; liveState: LiveState }
   | { type: 'SET_POSITION'; index: number; step: number }
   | { type: 'SET_CAPTION'; caption: string }
+  | { type: 'SET_CAPTION_SYNC'; sentence: string; progress: number | null }
+  | { type: 'SET_BOARD_BEAT'; revealedCount: number; activeIndex: number }
   | { type: 'SET_ERROR'; error: string }
   | { type: 'SET_FOCUS'; focus: string }
   | { type: 'SET_HIGHLIGHT_LINES'; lines: number[] }
@@ -154,13 +164,33 @@ export function liveReducer(
             : false,
       }
     case 'SET_POSITION':
+      // 换页（分镜切换）时强制清空上一页板书状态，确保页面彻底擦除
       return {
         ...state,
         liveIndex: action.index,
         liveStepIndex: action.step,
+        ...(action.index !== state.liveIndex
+          ? {
+              revealedBeatCount: 0,
+              activeBeatIndex: -1,
+              captionProgress: null,
+            }
+          : {}),
       }
     case 'SET_CAPTION':
-      return { ...state, liveCaption: action.caption }
+      return { ...state, liveCaption: action.caption, captionProgress: null }
+    case 'SET_CAPTION_SYNC':
+      return {
+        ...state,
+        liveCaption: action.sentence,
+        captionProgress: action.progress,
+      }
+    case 'SET_BOARD_BEAT':
+      return {
+        ...state,
+        revealedBeatCount: action.revealedCount,
+        activeBeatIndex: action.activeIndex,
+      }
     case 'SET_ERROR':
       return { ...state, liveError: action.error }
     case 'SET_FOCUS':
@@ -243,6 +273,9 @@ export function liveReducer(
         remedialBoard: action.segment,
         remedialActive: true,
         remedialKey: state.remedialKey + 1,
+        revealedBeatCount: 0,
+        activeBeatIndex: -1,
+        captionProgress: null,
       }
     case 'END_ESCALATION_LOADING':
       return {
@@ -269,6 +302,9 @@ export function liveReducer(
         companionRaised: false,
         companionFocus: '',
         boardTrigger: null,
+        revealedBeatCount: 0,
+        activeBeatIndex: -1,
+        captionProgress: null,
         quizChoice: null,
         quizVerdict: null,
         showInterruptInput: false,
@@ -292,6 +328,9 @@ export function liveReducer(
         ...state,
         isPreparing: false,
         boardTrigger: null,
+        revealedBeatCount: 0,
+        activeBeatIndex: -1,
+        captionProgress: null,
         showInterruptInput: false,
         isEscalating: false,
         remedialMode: 'companion',

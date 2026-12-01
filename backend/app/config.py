@@ -50,6 +50,15 @@ class Settings:
     LLM_STORYBOARD_TIMEOUT: float = float(
         os.getenv("LLM_STORYBOARD_TIMEOUT", "240")
     )
+    # 实时交互极速路由配置（没听懂 / 错题反馈 / 举手打断等，确保 20s 内响应）
+    FAST_LLM_PROVIDER: str = (
+        os.getenv("FAST_LLM_PROVIDER", "auto").strip().lower() or "auto"
+    )
+    GEMINI_FAST_MODEL: str = os.getenv("GEMINI_FAST_MODEL", "").strip()
+    FAST_LLM_TIMEOUT: float = float(os.getenv("FAST_LLM_TIMEOUT", "10"))
+    FAST_LLM_COOLDOWN_SECONDS: float = float(
+        os.getenv("FAST_LLM_COOLDOWN_SECONDS", "300")
+    )
 
     # 长音频 ASR 并发分片池配置（默认 8 路并发，每片失败自动重试）
     ASR_MAX_WORKERS: int = max(1, int(os.getenv("ASR_MAX_WORKERS", "8")))
@@ -57,8 +66,10 @@ class Settings:
         1, int(os.getenv("ASR_CHUNK_MAX_RETRIES", "2"))
     )
 
-    # 前端 Vite 开发服务器默认端口为 5173
+    # 前端 Vite 开发服务器允许跨域的 Origin（兼容 4000 与 5173 端口）
     CORS_ORIGINS: list[str] = [
+        "http://localhost:4000",
+        "http://127.0.0.1:4000",
         "http://localhost:5173",
         "http://127.0.0.1:5173",
     ]

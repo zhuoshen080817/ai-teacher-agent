@@ -90,17 +90,25 @@ export interface TtsPlayback {
   stop: () => void
 }
 
-interface PlayTtsOptions {
-  speed?: number
+export interface TtsProgress {
+  currentTime: number
+  duration: number
+  ratio: number
 }
 
-/** 请求 /api/tts 并用 Audio 播放，返回可中止的播放句柄。 */
+interface PlayTtsOptions {
+  speed?: number
+  onProgress?: (progress: TtsProgress) => void
+}
+
+/** 请求 /api/tts 并用 Audio 播放，返回可中止的播放句柄并持续回调播放进度。 */
 export function playTts(text: string, options: PlayTtsOptions = {}): TtsPlayback {
   const speed = clampTtsSpeed(options.speed ?? defaultSpeed)
 
   let stopped = false
   let audio: HTMLAudioElement | null = null
   let objectUrl: string | null = null
+  let rafId = 0
 
   let resolveFinished: () => void = () => {}
   let rejectFinished: (reason: unknown) => void = () => {}
@@ -120,10 +128,43 @@ export function playTts(text: string, options: PlayTtsOptions = {}): TtsPlayback
     rejectFinished = reject
   })
 
+  function emitProgress(forceRatio?: number) {
+    if (!options.onProgress) return
+    if (typeof forceRatio === 'number') {
+      options.onProgress({
+        currentTime: audio?.currentTime ?? 0,
+        duration: audio && Number.isFinite(audio.duration) ? audio.duration : 0,
+        ratio: Math.max(0, Math.min(1, forceRatio)),
+      })
+      return
+    }
+    if (!audio) return
+    const duration = Number.isFinite(audio.duration) ? audio.duration : 0
+    const currentTime = Number.isFinite(audio.currentTime)
+      ? audio.currentTime
+      : 0
+    const ratio =
+      duration > 0 ? Math.max(0, Math.min(1, currentTime / duration)) : 0
+    options.onProgress({ currentTime, duration, ratio })
+  }
+
+  function tickProgress() {
+    if (stopped || !audio) return
+    emitProgress()
+    if (!audio.paused && !audio.ended) {
+      rafId = window.requestAnimationFrame(tickProgress)
+    }
+  }
+
   function cleanup() {
+    if (rafId) {
+      window.cancelAnimationFrame(rafId)
+      rafId = 0
+    }
     if (audio) {
       audio.onended = null
       audio.onerror = null
+      audio.ontimeupdate = null
       audio.pause()
       audio.src = ''
     }
@@ -136,6 +177,7 @@ export function playTts(text: string, options: PlayTtsOptions = {}): TtsPlayback
 
   function complete() {
     if (stopped) return
+    emitProgress(1)
     stopped = true
     resolveStarted()
     cleanup()
@@ -177,9 +219,18 @@ export function playTts(text: string, options: PlayTtsOptions = {}): TtsPlayback
       audio.preload = 'auto'
       audio.onended = complete
       audio.onerror = () => fail(new Error('音频播放失败'))
+      audio.ontimeupdate = () => emitProgress()
 
       await audio.play()
+      if (stopped) {
+        cleanup()
+        return
+      }
       resolveStarted()
+      emitProgress(0.02)
+      if (options.onProgress) {
+        rafId = window.requestAnimationFrame(tickProgress)
+      }
     })
     .catch(fail)
 

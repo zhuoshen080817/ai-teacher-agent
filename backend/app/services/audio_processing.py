@@ -1,5 +1,6 @@
 """音频处理任务：ffmpeg 转码切片 → 分段 ASR → 合并 → 大模型生成知识框架与分镜。"""
 
+import base64
 import html
 import json
 import logging
@@ -17,6 +18,7 @@ from datetime import datetime
 from pathlib import Path
 
 import dashscope
+import requests
 from sqlalchemy import select
 
 from app.config import settings
@@ -35,7 +37,10 @@ FFMPEG_CANDIDATES = [
     APP_DIR / ".." / "bin" / "ffmpeg.exe",
 ]
 
-ASR_MODEL = "paraformer-realtime-v2"
+ASR_MODEL = (os.getenv("ASR_MODEL") or "paraformer-v2").strip()
+ASR_USE_BATCH = "realtime" not in ASR_MODEL.lower()
+ASR_BATCH_TIMEOUT = 600.0
+ASR_RESULT_FETCH_TIMEOUT = 60.0
 TARGET_SAMPLE_RATE = 16000
 CHUNK_SECONDS = 5 * 60  # 每段 5 分钟
 FFMPEG_TIMEOUT = 30 * 60  # 单个文件转码切片最长 30 分钟
@@ -46,6 +51,62 @@ _ASR_POOL_LOCK = threading.Lock()
 _ASR_POOL: ThreadPoolExecutor | None = None
 _ASR_DB_LOCK = threading.Lock()
 DEFAULT_SUBJECT = "通用课程"
+
+
+class ASRFatalError(RuntimeError):
+    """ASR 额度用尽或鉴权失败等不可重试错误。"""
+
+
+ASR_FATAL_KEYWORDS = (
+    "arrearage",
+    "insufficient",
+    "insufficientbalance",
+    "balance",
+    "quota",
+    "allocationquota",
+    "accessdenied",
+    "invalidapikey",
+    "unauthorized",
+    "forbidden",
+    "欠费",
+    "余额不足",
+    "额度用尽",
+    "免费额度",
+    "鉴权失败",
+)
+
+
+def _is_fatal_asr_error(exc: Exception) -> bool:
+    """判断 DashScope 异常是否属于额度/鉴权类不可重试错误。"""
+    status_code = getattr(exc, "status_code", None)
+    try:
+        if int(status_code) in (401, 403):  # type: ignore[arg-type]
+            return True
+    except (TypeError, ValueError):
+        pass
+
+    code = str(getattr(exc, "code", "") or "").lower()
+    message = str(exc).lower()
+    combined = f"{code} {message}"
+    return any(keyword in combined for keyword in ASR_FATAL_KEYWORDS)
+
+
+def _report_fatal_asr(message: str) -> None:
+    """在日志与终端打印醒目的红色警告。"""
+    line = f"[ASR][FATAL] {message}"
+    logger.error(line)
+    print(f"\033[91m{line}\033[0m", flush=True)
+
+
+def _asr_error_detail(exc: Exception) -> str:
+    code = str(getattr(exc, "code", "") or "").strip()
+    status_code = getattr(exc, "status_code", None)
+    parts = [str(exc)]
+    if code:
+        parts.append(f"code={code}")
+    if status_code:
+        parts.append(f"http={status_code}")
+    return "，".join(parts)
 STORYBOARD_SEGMENT_LIMIT = 12
 STORYBOARD_MIN_SEGMENTS = 8
 STORYBOARD_MAX_SEGMENTS = 10
@@ -401,48 +462,218 @@ def _persist_asr_checkpoint(
     return merged_text
 
 
+def _collect_transcript_texts(payload: object) -> list[str]:
+    """从离线识别结果 JSON 中收集所有 transcript 文本。"""
+    if not isinstance(payload, dict):
+        return []
+
+    entries = payload.get("transcripts")
+    if not isinstance(entries, list):
+        return []
+
+    texts: list[str] = []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        text = str(entry.get("text") or "").strip()
+        if text:
+            texts.append(text)
+            continue
+        for sentence in entry.get("sentences") or []:
+            if not isinstance(sentence, dict):
+                continue
+            sentence_text = str(sentence.get("text") or "").strip()
+            if sentence_text:
+                texts.append(sentence_text)
+    return texts
+
+
+def _fetch_transcription_text(url: str) -> list[str]:
+    """下载离线识别结果 JSON 并提取文本。"""
+    response = requests.get(
+        url,
+        timeout=ASR_RESULT_FETCH_TIMEOUT,
+        headers={"Accept": "application/json"},
+    )
+    response.raise_for_status()
+    return _collect_transcript_texts(response.json())
+
+
+def _extract_batch_transcript(output: object) -> str:
+    """兼容 results 内联结果与 transcription_url 两种返回结构。"""
+    if not isinstance(output, dict):
+        try:
+            output = dict(output)  # type: ignore[arg-type]
+        except (TypeError, ValueError):
+            return ""
+
+    results = output.get("results")
+    if not isinstance(results, list):
+        return ""
+
+    texts: list[str] = []
+    seen: set[str] = set()
+
+    def add(values: list[str]) -> None:
+        for value in values:
+            cleaned = value.strip()
+            if cleaned and cleaned not in seen:
+                seen.add(cleaned)
+                texts.append(cleaned)
+
+    for item in results:
+        if not isinstance(item, dict):
+            continue
+
+        inner = item.get("output")
+        if not isinstance(inner, dict):
+            inner = item
+
+        direct = _collect_transcript_texts(inner)
+        if direct:
+            add(direct)
+            continue
+
+        sub_texts: list[str] = []
+        for sub in inner.get("results") or []:
+            if isinstance(sub, dict):
+                sub_texts.extend(_collect_transcript_texts(sub))
+        if sub_texts:
+            add(sub_texts)
+            continue
+
+        url = inner.get("transcription_url") or item.get(
+            "transcription_url"
+        )
+        if url:
+            add(_fetch_transcription_text(str(url)))
+
+    return " ".join(texts)
+
+
+def _recognize_batch_chunk(
+    chunk_path: Path,
+    api_key: str,
+    index: int,
+    total: int,
+) -> str:
+    """用 paraformer-v2 离线接口识别单个短 WAV 切片。
+
+    离线接口要求 HTTP/HTTPS URL，无法直接读取本地路径；
+    这里把本地切片转成 data URI 提交，服务端会自动落盘识别。
+    """
+    raw = chunk_path.read_bytes()
+    if not raw:
+        return ""
+
+    data_uri = "data:audio/wav;base64," + base64.b64encode(raw).decode(
+        "ascii"
+    )
+    size_mb = len(raw) / (1024 * 1024)
+    print(
+        f"[ASR] 第 {index}/{total} 段提交离线识别（{size_mb:.1f}MB）："
+        f"{chunk_path.name}"
+    )
+
+    client = dashscope.Client(api_key=api_key)
+    job = client.audio.asr.transcribe(
+        model=ASR_MODEL,
+        file_urls=[data_uri],
+        parameters={"language_hints": ["zh", "en"]},
+        timeout=ASR_BATCH_TIMEOUT,
+    )
+
+    status = str(getattr(job, "status", "") or "")
+    if status.upper() != "SUCCEEDED":
+        code = str(getattr(job, "code", "") or "")
+        message = str(getattr(job, "message", "") or "")
+        raise RuntimeError(
+            f"离线识别任务状态 {status or 'UNKNOWN'}："
+            f"{message or '未返回错误信息'}"
+            f"（code={code or 'unknown'}）"
+        )
+
+    output = getattr(job, "output", None) or {}
+    return _extract_batch_transcript(output)
+
+
+def _recognize_realtime_chunk(
+    chunk_path: Path,
+    api_key: str,
+) -> str:
+    """兼容旧配置：使用实时 WebSocket 接口识别本地切片。"""
+    client = dashscope.Client(api_key=api_key)
+    sentences: list[str] = []
+    last_partial = ""
+
+    for event in client.audio.asr.recognize_file(
+        str(chunk_path.resolve()),
+        model=ASR_MODEL,
+        format="wav",
+        sample_rate=TARGET_SAMPLE_RATE,
+        parameters={"language_hints": ["zh", "en"]},
+    ):
+        payload = event.get("payload") or {}
+        sentence = (payload.get("output") or {}).get("sentence") or {}
+
+        text = (sentence.get("text") or "").strip()
+        if not text or sentence.get("heartbeat"):
+            continue
+
+        if sentence.get("sentence_end"):
+            sentences.append(text)
+            last_partial = ""
+        else:
+            last_partial = text
+
+    if not sentences and last_partial:
+        sentences.append(last_partial)
+    return " ".join(sentences).strip()
+
+
 def _transcribe_chunk(
     chunk_path: Path,
     api_key: str,
     index: int,
     total: int,
 ) -> str:
-    """对单个 16kHz WAV 切片调用 paraformer-realtime-v2，失败自动退避重试。"""
+    """识别单个 16kHz WAV 切片；额度/鉴权错误立即停止，不做无意义重试。"""
     attempts = max(1, ASR_CHUNK_MAX_RETRIES)
     last_exc: Exception | None = None
 
     for attempt in range(1, attempts + 1):
         print(
-            f"[ASR] 第 {index}/{total} 段开始识别（第 {attempt}/{attempts} 次）："
-            f"{chunk_path.name}"
+            f"[ASR] 第 {index}/{total} 段开始识别（第 {attempt}/{attempts} 次，"
+            f"model={ASR_MODEL}）：{chunk_path.name}"
         )
 
-        client = dashscope.Client(api_key=api_key)
-        sentences: list[str] = []
-        last_partial = ""
-
         try:
-            for event in client.audio.asr.recognize_file(
-                str(chunk_path.resolve()),
-                model=ASR_MODEL,
-                format="wav",
-                sample_rate=TARGET_SAMPLE_RATE,
-                parameters={"language_hints": ["zh", "en"]},
-            ):
-                payload = event.get("payload") or {}
-                sentence = (payload.get("output") or {}).get("sentence") or {}
-
-                text = (sentence.get("text") or "").strip()
-                if not text or sentence.get("heartbeat"):
-                    continue
-
-                if sentence.get("sentence_end"):
-                    sentences.append(text)
-                    last_partial = ""
-                else:
-                    last_partial = text
+            if ASR_USE_BATCH:
+                transcribed_text = _recognize_batch_chunk(
+                    chunk_path,
+                    api_key,
+                    index,
+                    total,
+                )
+            else:
+                transcribed_text = _recognize_realtime_chunk(
+                    chunk_path,
+                    api_key,
+                )
+        except ASRFatalError:
+            raise
         except Exception as exc:  # noqa: BLE001 瞬时错误按次数重试
             last_exc = exc
+
+            if _is_fatal_asr_error(exc):
+                detail = _asr_error_detail(exc)
+                message = (
+                    f"ASR 额度或鉴权异常：{detail}。"
+                    "请检查阿里云百炼账户余额/免费额度与 "
+                    "DASHSCOPE_API_KEY 后重试。"
+                )
+                raise ASRFatalError(message) from exc
+
             if attempt < attempts:
                 delay = min(4.0, 1.0 * (2 ** (attempt - 1)))
                 logger.warning(
@@ -458,10 +689,7 @@ def _transcribe_chunk(
                 f"第 {index}/{total} 段语音识别失败：{exc}"
             ) from exc
 
-        if not sentences and last_partial:
-            sentences.append(last_partial)
-
-        transcribed_text = " ".join(sentences).strip()
+        transcribed_text = (transcribed_text or "").strip()
         if not transcribed_text:
             print(f"[ASR] 第 {index}/{total} 段未识别到有效文本，跳过")
             return ""
@@ -513,6 +741,8 @@ def _transcribe_chunks(
             on_progress(done, total)
         try:
             text = future.result()
+        except ASRFatalError:
+            raise
         except Exception as exc:  # noqa: BLE001 单段失败不影响其他片段
             logger.exception("[ASR] 第 %s/%s 段识别失败，已跳过", index, total)
             print(f"[ASR] 第 {index}/{total} 段识别失败，已跳过：{exc}")
@@ -583,7 +813,11 @@ def _transcribe_files(
 
     total_files = len(audio_paths)
     errors: list[str] = []
-    print(f"[BATCH] 任务 {task_id} 开始处理，共 {total_files} 个音频文件")
+    print(
+        f"[BATCH] 任务 {task_id} 开始处理，共 {total_files} 个音频文件；"
+        f"ASR 模型={ASR_MODEL}"
+        f"（{'离线文件识别' if ASR_USE_BATCH else '实时流式识别'}）"
+    )
 
     with ExitStack() as stack:
         # 先对所有音频完成切片，再统一投入全局 8 路分片池实现跨文件并发
@@ -740,6 +974,8 @@ def _transcribe_files(
                             "error": "",
                             "updated_at": now_iso,
                         }
+                except ASRFatalError:
+                    raise
                 except Exception as exc:  # noqa: BLE001 单片失败落库标记，保留断点
                     errors.append(str(exc))
                     logger.exception(
@@ -972,6 +1208,12 @@ def _build_storyboard_prompt(
         '   - "animation_trigger"：一个 CSS 类名，只允许字母、数字和连字符，'
         "例如 reveal-line-1。它必须出现在 html_code 中；"
         "前端会在 speech_intro 播完后给这个类加上 is-active；\n"
+        '   - "beats"：【重要·按句动态板书数组】把本分镜拆成 4 到 6 个极细颗粒度教学节拍，'
+        "做到「说一句，黑板同步浮现一条极简重点」；每条是一个对象：\n"
+        '       · "speech"：这一句口播（18 到 55 个中文字符，纯口语，无 Markdown/括号）；\n'
+        '       · "board"：同步浮现的极简关键词板书（4 到 22 个字！绝不抄长句！'
+        "如「指针 = 内存地址」「&a → 取变量地址」「*p → 解引用取值」）；\n"
+        '       · "kind"：类型标签，只能是 "concept"、"formula"、"code"、"warning"、"step" 之一；\n'
         '   - "ppt_page"：可选整数，若 PPT 大纲中包含「## 第 N 页」且本分镜对应其中某页，'
         "填写对应正整数页码（如 3），无对应 PPT 时填 null；\n"
         '   - "highlight_lines"：可选整数数组，若 html_code 包含代码行，'
@@ -979,8 +1221,8 @@ def _build_storyboard_prompt(
         'data-line="1"、data-line="2" 属性；无代码时填 []；\n'
         '   - "quiz"：可选，每 2 到 3 个分镜配一道随堂小测，'
         "必须是对象，字段如下：\n"
-        '       · "question"：紧扣本分镜的单选题，30 到 120 个字；\n'
-        '       · "options"：4 个选项的纯文本数组，不要带 A、B、C、D 前缀；\n'
+        '       · "question"：紧扣本分镜的单选题，30 到 120 个字（保留 *、& 等代码符号）；\n'
+        '       · "options"：4 个互不相同的选项纯文本数组，不要带 A、B、C、D 前缀（保留 *、& 等代码符号）；\n'
         '       · "correct_answer"：正确选项字母，只能是 "A"、"B"、"C"、"D"；\n'
         '       · "explanation_correct"：答对时的表扬与原理说明，60 到 150 字；\n'
         '       · "explanation_wrong"：答错时的安慰与重讲，80 到 180 字；\n'
@@ -1099,12 +1341,98 @@ def _normalize_steps(raw_steps: object) -> list[dict[str, object]]:
     return steps
 
 
+BEAT_KINDS = {"concept", "formula", "code", "warning", "step"}
+
+
+def _clean_quiz_display_text(raw: object) -> str:
+    """清洗题干与选项文本：完整保留 *、&、->、[]、{} 等代码与数学符号。"""
+    text = str(raw or "").strip()
+    if not text:
+        return ""
+    text = re.sub(r"^```[A-Za-z0-9_+-]*\s*", "", text)
+    text = re.sub(r"\s*```$", "", text)
+    # 仅移除外层 HTML 标签，绝不破坏 *p、&a、a->b 等代码符号
+    text = re.sub(r"</?(?:div|p|span|br|b|strong|i|em|code)\b[^>]*>", " ", text, flags=re.IGNORECASE)
+    text = re.sub(r"\s+", " ", text).strip()
+    return text
+
+
+def _normalize_beats(raw_beats: object) -> list[dict[str, str]]:
+    """清洗按句拆分的教学节拍数组：每句口播严格对应一条极简关键词板书。"""
+    if not isinstance(raw_beats, list):
+        return []
+
+    beats: list[dict[str, str]] = []
+    for item in raw_beats:
+        if not isinstance(item, dict):
+            continue
+        speech_raw = HTML_TAG_PATTERN.sub(" ", str(item.get("speech") or ""))
+        speech = _strip_markdown(speech_raw)
+        board = _clean_quiz_display_text(item.get("board"))
+        if not speech or not board:
+            continue
+        kind = str(item.get("kind") or "concept").strip().lower()
+        if kind not in BEAT_KINDS:
+            kind = "concept"
+        beats.append(
+            {
+                "speech": speech[:180],
+                "board": board[:80],
+                "kind": kind,
+            }
+        )
+        if len(beats) >= 10:
+            break
+    return beats
+
+
+def _render_beats_to_html(
+    beats: list[dict[str, str]],
+    trigger: str = "reveal-beat",
+) -> str:
+    """将极简 beats 渲染为干净疏朗的自包含 HTML 快照（兼顾收藏回放与零语法错误）。"""
+    safe_trigger = TRIGGER_UNSAFE_PATTERN.sub("", trigger or "reveal-beat") or "reveal-beat"
+    kind_badges = {
+        "concept": "核心概念",
+        "formula": "关键公式",
+        "code": "代码示例",
+        "warning": "易错避坑",
+        "step": "推导步骤",
+    }
+    cards: list[str] = []
+    for idx, beat in enumerate(beats):
+        kind = beat.get("kind", "concept")
+        badge = kind_badges.get(kind, "重点")
+        text = html.escape(beat.get("board", ""))
+        is_code = kind in {"code", "formula"}
+        border = "#f3c969" if kind in {"warning", "concept", "formula"} else "rgba(255,255,255,0.18)"
+        font_family = "Cascadia Code,Consolas,monospace" if is_code else "inherit"
+        cards.append(
+            f'<div class="{safe_trigger}" style="--i:{idx};opacity:0;'
+            f'border-left:3px solid {border};background:rgba(255,255,255,0.03);'
+            f'padding:14px 18px;border-radius:10px;">'
+            f'<div style="font-size:12px;color:#94a3b8;margin-bottom:6px;letter-spacing:0.08em;">'
+            f'{html.escape(badge)}</div>'
+            f'<div style="font-size:20px;line-height:1.5;color:#f4f4f5;font-family:{font_family};">'
+            f'{text}</div></div>'
+        )
+    return (
+        f'<style>.{safe_trigger}{{opacity:0;transform:translateY(8px);}}'
+        f'.{safe_trigger}.is-active{{animation:beatIn .45s ease forwards;'
+        f'animation-delay:calc(var(--i) * 110ms);}}'
+        f'@keyframes beatIn{{from{{opacity:0;transform:translateY(8px);}}'
+        f'to{{opacity:1;transform:none;}}}}</style>'
+        f'<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));'
+        f'gap:18px;padding:12px 4px;">{"".join(cards)}</div>'
+    )
+
+
 def _normalize_quiz(raw: object) -> dict[str, object] | None:
-    """清洗随堂测验，缺少题目或选项时返回 None。"""
+    """清洗随堂测验，完整保留 *、& 等代码符号，缺少题目或有效选项时返回 None。"""
     if not isinstance(raw, dict):
         return None
 
-    question = _strip_markdown(str(raw.get("question") or ""))
+    question = _clean_quiz_display_text(raw.get("question"))
     if not question:
         return None
 
@@ -1113,11 +1441,17 @@ def _normalize_quiz(raw: object) -> dict[str, object] | None:
         return None
 
     options: list[str] = []
+    seen_lower: set[str] = set()
     for option in raw_options:
-        text = _strip_markdown(str(option or ""))
-        text = re.sub(r"^[A-Da-d]\s*[\.\、\):：]\s*", "", text)
-        if text:
-            options.append(text[:160])
+        text = _clean_quiz_display_text(option)
+        text = re.sub(r"^[A-Da-d]\s*[\.\、\):：]\s*", "", text).strip()
+        if not text:
+            continue
+        dedup_key = text.lower()
+        if dedup_key in seen_lower:
+            continue
+        seen_lower.add(dedup_key)
+        options.append(text[:160])
         if len(options) >= 4:
             break
 
@@ -1270,9 +1604,15 @@ def _normalize_storyboard(items: list[object]) -> list[dict[str, object]]:
             " ", str(item.get("speech_intro") or "")
         )
         speech_intro = _strip_markdown(speech_source)
-        html_code = _sanitize_board_html(str(item.get("html_code") or ""))
+        beats = _normalize_beats(item.get("beats"))
+        if beats and not speech_intro:
+            speech_intro = "".join(beat["speech"] for beat in beats)
 
-        if html_code and speech_intro and _is_meaningful_speech(speech_intro):
+        html_code = _sanitize_board_html(str(item.get("html_code") or ""))
+        if beats and not html_code:
+            html_code = _render_beats_to_html(beats, "reveal-beat")
+
+        if (html_code or beats) and speech_intro and _is_meaningful_speech(speech_intro):
             trigger = _normalize_trigger(
                 item.get("animation_trigger"), html_code
             )
@@ -1287,6 +1627,7 @@ def _normalize_storyboard(items: list[object]) -> list[dict[str, object]]:
                     "speech_intro": trimmed_speech,
                     "html_code": html_code,
                     "animation_trigger": trigger,
+                    "beats": beats,
                     "ppt_page": ppt_page,
                     "highlight_lines": highlight_lines,
                     "actions": _build_segment_actions(
@@ -1543,64 +1884,25 @@ def _build_remedial_prompt(
 ) -> str:
     retry_part = f"\n{retry_note}\n" if retry_note else ""
     if source == "quiz":
-        scene = (
-            "学生刚做错了一道随堂小测，心里可能有点受挫。请先安抚，"
-            "再用比刚才更耐心、更拆解的方式，把这道题从头讲一遍。"
-        )
-        question_title = "## 学生做错的题目"
-        speech_lead = (
-            "先用一句轻松的话安抚学生，明确告诉他这道题确实有坑，"
-            "再一步步拆开，不要责备"
-        )
+        scene = "学生刚选错了随堂小测，请先一句安慰，再用最直白的大白话拆解错因和正确答案。"
     else:
-        scene = (
-            "伴读小助手把学生的问题递给你了，学生在这个点上卡住了。"
-            "请暂停原来的进度，专门补一页动态板书，"
-            "用更基础、更具体的方式把这个薄弱点讲透。"
-        )
-        question_title = "## 学生的问题"
-        speech_lead = (
-            "自然承接伴读的举手，例如「好，伴读把这个点递给我了，"
-            "咱们单独捋一遍」"
-        )
+        scene = "伴读把学生卡壳的问题递给你了，请用最直白的大白话和生活比喻讲透这一个点。"
 
     return (
         f"{TEACHER_AUTHOR}\n\n"
         f"你正在 1v1 直播讲授 {subject}。{scene}\n"
-        "教学模式：先用一句生活化类比或具体例子破题，再一步步拆开，"
-        "最后点出易错点；不要直接堆结论。\n"
+        "【极速极简重讲要求】\n"
+        "1. 速度优先！总口播严格控制在 80 到 120 个汉字以内，只拆成 3 到 4 个短句节拍。\n"
+        "2. 每条节拍的 board 必须是 4 到 20 字的极简关键词/公式/代码（保留 *、& 等符号），绝不写长句！\n"
         f"{retry_part}"
-        "只输出一个 JSON 对象，不要输出解释文字，不要使用代码围栏，"
-        "格式如下：\n"
-        '{"speech_intro": "这一页的口播", "html_code": "这一页的 HTML+CSS", '
-        '"animation_trigger": "触发动画的类名"}\n'
-        "字段要求：\n"
-        '1. "speech_intro"：180 到 300 个中文字符，'
-        f"{speech_lead}，然后直接讲这个点；"
-        "不要念标题、章节名或课程名；"
-        "不要出现 Markdown、代码符号、LaTeX、括号注释和表情。\n"
-        '2. "html_code"：一屏自包含的 HTML+CSS，视觉要求如下：\n'
-        "   - 深色极简风：背景 #0f1114 或透明，正文 #e4e4e7，"
-        "强调色 #f3c969，代码使用 Cascadia Code 或 monospace；"
-        "禁止紫色、蓝色霓虹发光。\n"
-        "   - 用 grid 或 flex 做成 16:9 的三尺讲台，字号不小于 18px，留白充足；"
-        "只围绕这一个薄弱点，不要重复整节课。\n"
-        "   - 目标元素初始隐藏（opacity: 0 等），把 animation_trigger "
-        "指定的类加在每一行代码、每一条要点上；"
-        "CSS 中写 .trigger.is-active 的动画并保持终态，"
-        "用 --i 或 transition-delay 让多行依次写出；"
-        "严禁只给整屏大容器加 trigger 类。\n"
-        "   - 如有连接线，用 stroke-dasharray 与 stroke-dashoffset，"
-        "并在 .trigger.is-active 中写 stroke-dashoffset: 0。\n"
-        "   - 只允许内联 CSS 和内联 SVG；禁止 script、iframe、外链、"
-        "图片 URL、Google Fonts；HTML 控制在 50 行以内。\n"
-        '3. "animation_trigger"：只允许字母、数字和连字符，'
-        "必须同时出现在 html_code 的元素 class 和 .trigger.is-active 规则中。\n\n"
-        f"## 学生的问题\n{question.strip()[:800]}\n\n"
-        f"## 伴读判断的薄弱点\n{focus.strip()[:300] or '学生刚才卡住的知识点'}\n\n"
-        f"## 你刚才讲到的内容\n{lecture_context.strip()[:1500] or '（无）'}\n\n"
-        f"## 课程笔记节选\n{note_context.strip()[:3000] or '（无）'}\n"
-        f"{question_title}\n{question.strip()[:1200]}\n"
+        "只输出一个 JSON 对象，不要解释、不要代码围栏，格式如下：\n"
+        '{"beats": [{"speech": "这一句大白话（20-35字，纯口语无符号）", '
+        '"board": "对应极简关键词板书（4-20字）", '
+        '"kind": "concept 或 formula 或 code 或 warning 或 step"}]}\n\n'
+        f"## 聚焦薄弱点\n{focus.strip()[:160] or '当前卡壳知识点'}\n\n"
+        f"## 学生问题 / 错题\n{question.strip()[:600]}\n\n"
+        f"## 刚才讲的内容\n{lecture_context.strip()[:500] or '（无）'}\n\n"
+        f"## 笔记参考\n{note_context.strip()[:600] or '（无）'}\n"
     )
 
 
@@ -1611,10 +1913,10 @@ def generate_remedial_segment(
     lecture_context: str = "",
     note_context: str = "",
     source: str = "companion",
-) -> dict[str, str]:
-    """主讲李老师针对薄弱点或错题，生成一页补救板书与口播。"""
+) -> dict[str, object]:
+    """主讲李老师极速补救重讲：输出极简 beats 并自动拼装板书，压进 10 秒内返回。"""
     retry_note = ""
-    for attempt in range(2):
+    for _ in range(2):
         prompt = _build_remedial_prompt(
             subject=subject,
             question=question,
@@ -1626,12 +1928,13 @@ def generate_remedial_segment(
         )
         raw = llm_complete(
             prompt=prompt,
-            temperature=0.7,
-            max_tokens=STORYBOARD_MAX_TOKENS,
-            timeout=max(STORYBOARD_TIMEOUT, settings.LLM_STORYBOARD_TIMEOUT),
+            temperature=0.65,
+            max_tokens=512,
+            timeout=settings.FAST_LLM_TIMEOUT,
             expect_json=True,
             json_root="object",
             scene="generate_remedial",
+            fast=True,
         )
         if not raw.strip():
             retry_note = "上一次没有返回内容，请严格按 JSON 对象重新输出。"
@@ -1641,39 +1944,44 @@ def generate_remedial_segment(
             data = _extract_json_object(raw)
         except (ValueError, json.JSONDecodeError):
             retry_note = (
-                "上一次输出不是合法 JSON 对象，请只输出 "
-                '{"speech_intro": "...", "html_code": "...", '
-                '"animation_trigger": "..."}，不要任何多余文字。'
+                '请只输出 JSON：{"beats":[{"speech":"...","board":"...","kind":"concept"}]}'
             )
             continue
 
+        beats = _normalize_beats(data.get("beats"))
+        if beats:
+            speech_intro = "".join(beat["speech"] for beat in beats)
+            trigger = "reveal-remedial"
+            html_code = _render_beats_to_html(beats, trigger)
+            print(
+                f"[REMEDIAL] 极速生成补救板书：重点={focus[:40]}，"
+                f"{len(beats)} 句节拍，口播 {len(speech_intro)} 字"
+            )
+            return {
+                "speech_intro": speech_intro[:400],
+                "html_code": html_code,
+                "animation_trigger": trigger,
+                "beats": beats,
+            }
+
+        # 兼容模型仍按旧结构返回 speech_intro + html_code
         speech_source = HTML_TAG_PATTERN.sub(
             " ", str(data.get("speech_intro") or "")
         )
         speech_intro = _strip_markdown(speech_source)
         html_code = _sanitize_board_html(str(data.get("html_code") or ""))
-
-        if not html_code or not speech_intro or not _is_meaningful_speech(
-            speech_intro
-        ):
-            retry_note = (
-                "上一次缺少有效的 speech_intro 或 html_code，"
-                "请重新生成完整的一页板书。"
+        if html_code and speech_intro and _is_meaningful_speech(speech_intro):
+            trigger = _normalize_trigger(
+                data.get("animation_trigger"), html_code
             )
-            continue
+            return {
+                "speech_intro": speech_intro[:400],
+                "html_code": html_code,
+                "animation_trigger": trigger,
+                "beats": [],
+            }
 
-        trigger = _normalize_trigger(
-            data.get("animation_trigger"), html_code
-        )
-        print(
-            f"[REMEDIAL] 生成补救板书：重点={focus[:40]}，"
-            f"口播 {len(speech_intro)} 字，HTML {len(html_code)} 字符"
-        )
-        return {
-            "speech_intro": speech_intro[:800],
-            "html_code": html_code,
-            "animation_trigger": trigger,
-        }
+        retry_note = "缺少有效 beats，请重新按 JSON 输出 3 到 4 条极简节拍。"
 
     raise RuntimeError("主讲老师暂时没能生成补救板书，请稍后再试")
 
@@ -1822,6 +2130,20 @@ def process_audio_task(task_id: int) -> None:
         storyboard_json = json.dumps(storyboard, ensure_ascii=False)
         status = "completed"
         status_message = "处理完成"
+    except ASRFatalError as exc:
+        message = str(exc)
+        _report_fatal_asr(f"任务 {task_id} 已停止：{message}")
+        status = "failed"
+        result = (
+            "ASR 服务调用失败："
+            f"{message}\n\n"
+            "请检查阿里云百炼的免费额度、账户余额与 "
+            "DASHSCOPE_API_KEY 后重新上传音频。"
+        )
+        storyboard_json = None
+        status_message = (
+            "ASR 额度或鉴权异常，任务已停止；请检查百炼账户后重试"
+        )[:255]
     except Exception as exc:  # noqa: BLE001 失败时需记录任意错误
         logger.exception("任务 %s 处理失败", task_id)
         print(f"[TASK {task_id}] 处理失败：{exc}")

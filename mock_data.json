@@ -10,18 +10,41 @@
       "speech_intro": "好，咱们先从最根儿上的东西聊起。指针这个词听着挺唬人，其实它就是个存地址的小盒子。你想想，快递柜里每个格子都有编号，指针里放的就是那个编号，不是包裹本身。那问题来了，光有编号够不够？不够啊，我还得知道这个格子里装的是多大的东西，是文件还是大箱子。所以指针的类型特别关键，它决定了咱们顺着地址去取东西的时候，到底取几个字节，以及往前走一步该迈多大。来，咱们把这两个要点先摆出来，等会儿一个个验证。",
       "html_code": "<div style='background:#0f1114;color:#e4e4e7;font-family:Cascadia Code,monospace;display:grid;grid-template-columns:1.1fr 1fr;gap:28px;padding:36px;min-height:420px;font-size:19px;'><div><div class='reveal-p1' style='opacity:0;border-left:4px solid #f3c969;padding-left:14px;margin-bottom:22px;'>int *p;</div><div class='reveal-p1' style='opacity:0;border-left:4px solid #f3c969;padding-left:14px;margin-bottom:22px;'>p 里存的是地址</div><div class='reveal-p1' style='opacity:0;border-left:4px solid #f3c969;padding-left:14px;'>类型决定取几个字节</div></div><div><svg width='100%' height='240' viewBox='0 0 300 240'><rect x='20' y='30' width='120' height='60' fill='none' stroke='#e4e4e7' stroke-width='2'/><text x='45' y='68' fill='#e4e4e7' font-size='18'>0x100</text><line class='reveal-p1' x1='140' y1='60' x2='230' y2='60' stroke='#f3c969' stroke-width='2' stroke-dasharray='120' stroke-dashoffset='120'/><text x='150' y='45' fill='#f3c969' font-size='16'>地址</text><rect x='230' y='30' width='50' height='60' fill='none' stroke='#f3c969' stroke-width='2'/><text x='240' y='68' fill='#f3c969' font-size='16'>p</text></svg></div><style>.reveal-p1.is-active{opacity:1 !important;animation:fp1 .6s forwards;}@keyframes fp1{from{opacity:0;transform:translateX(-12px);}to{opacity:1;transform:none;}}</style></div>",
       "animation_trigger": "reveal-p1",
+      "ppt_page": 1,
+      "beats": [
+        {
+          "speech": "好，咱们先从最根儿上的东西聊起，指针的本质其实就是内存地址啊。",
+          "board": "指针 = 内存地址",
+          "kind": "concept"
+        },
+        {
+          "speech": "就像快递柜里每个格子都有编号，指针里放的就是编号，不是包裹本身。",
+          "board": "p 存地址 0x100，不存原值",
+          "kind": "step"
+        },
+        {
+          "speech": "声明时写 int *p，星号表示这是个指向整型变量的指针。",
+          "board": "int *p = &a;",
+          "kind": "code"
+        },
+        {
+          "speech": "而指针的类型决定了顺着地址取值时读几个字节，以及 p 加一跨多大步子。",
+          "board": "p + 1 步长 = sizeof(int)",
+          "kind": "formula"
+        }
+      ],
       "quiz": {
-        "question": "一个 int 型指针 p 指向某块内存，表达式 p 加 1 之后，地址通常向前移动多少？",
+        "question": "已知 int a = 10; 若想定义指针 p 指向变量 a 并通过 p 读取 a 的值，下列哪组写法正确？",
         "options": [
-          "1 个字节",
-          "4 个字节",
-          "8 个字节",
-          "不确定，要看运行结果"
+          "int p = &a; 取值用 &p",
+          "int *p = &a; 取值用 *p",
+          "int **p = a; 取值用 *p",
+          "int *p = *a; 取值用 p"
         ],
         "correct_answer": "B",
-        "explanation_correct": "漂亮！指针的步长由它指向的类型决定，int 通常占 4 个字节，所以 p 加 1 就跨过一整个 int。你抓住了类型决定步长这个核心。",
-        "explanation_wrong": "哎呀，是我的锅，我没讲透。指针加 1 不是加一个字节，而是跨过它指向类型的一个完整对象。int 一般 4 字节，所以是 4。咱们记住：步长看类型，不看数字。",
-        "explanation_guess": "蒙对也算对，但我得给你补一锤子。指针加 1 跨的是它指向类型的大小，int 通常 4 字节。下次别靠猜，靠类型推。"
+        "explanation_correct": "漂亮！定义指针用 *，取变量地址用 &a，解引用拿里面的值再用 *p，符号全拿捏住了。",
+        "explanation_wrong": "别慌，这里符号最容易混。记住两条：&a 取地址存进指针 int *p，再想拿盒子里的值就用 *p 解引用。",
+        "explanation_guess": "运气不错，但符号得记死：int *p = &a 存地址，*p 拿值，下次稳稳选对。"
       }
     },
     {
@@ -29,6 +52,24 @@
       "speech_intro": "来，咱们看个特别经典的坑，swap 交换函数。很多同学写完信心满满，一运行发现俩数根本没换。为啥呢？因为 C 语言函数传参是值传递，你传进去的只是实参的一个副本。就好比你把你家钥匙的照片给了开锁师傅，他拿着照片再怎么比划，也开不了你家门。函数里交换的只是那两个副本，函数一结束，副本就没了，外面的变量纹丝不动。咱们先把这段代码摆上来，看看它到底干了啥。",
       "html_code": "<div style='background:#0f1114;color:#e4e4e7;font-family:Cascadia Code,monospace;display:grid;grid-template-columns:1.2fr 1fr;gap:28px;padding:36px;min-height:420px;font-size:19px;'><div><div class='reveal-p2' style='opacity:0;margin-bottom:6px;'><span style='color:#f3c969;'>void</span> swap(<span style='color:#f3c969;'>int</span> a, <span style='color:#f3c969;'>int</span> b){</div><div class='reveal-p2' style='opacity:0;margin-left:24px;margin-bottom:6px;'>int t = a;</div><div class='reveal-p2' style='opacity:0;margin-left:24px;margin-bottom:6px;'>a = b;</div><div class='reveal-p2' style='opacity:0;margin-left:24px;margin-bottom:6px;'>b = t;</div><div class='reveal-p2' style='opacity:0;'>}</div></div><div><div class='reveal-p2' style='opacity:0;border-left:4px solid #f3c969;padding-left:14px;margin-bottom:18px;'>a、b 是副本</div><div class='reveal-p2' style='opacity:0;border-left:4px solid #f3c969;padding-left:14px;margin-bottom:18px;'>交换副本无效</div><div class='reveal-p2' style='opacity:0;border-left:4px solid #f3c969;padding-left:14px;'>外部变量不变</div></div><style>.reveal-p2.is-active{opacity:1 !important;animation:fp2 .5s forwards;}@keyframes fp2{from{opacity:0;transform:translateY(10px);}to{opacity:1;transform:none;}}</style></div>",
       "animation_trigger": "reveal-p2",
+      "ppt_page": 2,
+      "beats": [
+        {
+          "speech": "来，咱们看个经典大坑，swap 交换函数，很多同学写完运行发现俩数根本没换。",
+          "board": "void swap(int a, int b)",
+          "kind": "code"
+        },
+        {
+          "speech": "因为 C 语言默认是值传递，传进去的只是实参的一份副本，像给了钥匙照片。",
+          "board": "值传递 = 复制副本",
+          "kind": "concept"
+        },
+        {
+          "speech": "函数里折腾完一结束副本就销毁，外面的原变量纹丝不动。",
+          "board": "交换副本 → 外部变量不变",
+          "kind": "warning"
+        }
+      ],
       "quiz": null
     },
     {
@@ -36,6 +77,24 @@
       "speech_intro": "那怎么才能真把外面的变量换掉呢？思路很简单，别给副本，给地址。你把变量的地址传进去，函数里拿着地址就能找到本尊，直接改它。这就好比你直接把钥匙给师傅，而不是给照片。不过这里有个大前提，传进来的地址得靠谱，得先判空，不然拿着一个野地址去写，程序当场就崩给你看。咱们把指针版的 swap 写出来，再补上判空这一步。",
       "html_code": "<div style='background:#0f1114;color:#e4e4e7;font-family:Cascadia Code,monospace;display:grid;grid-template-columns:1.2fr 1fr;gap:28px;padding:36px;min-height:420px;font-size:19px;'><div><div class='reveal-p3' style='opacity:0;margin-bottom:6px;'><span style='color:#f3c969;'>void</span> swap(<span style='color:#f3c969;'>int</span> *a, <span style='color:#f3c969;'>int</span> *b){</div><div class='reveal-p3' style='opacity:0;margin-left:24px;margin-bottom:6px;'><span style='color:#f3c969;'>if</span>(!a || !b) <span style='color:#f3c969;'>return</span>;</div><div class='reveal-p3' style='opacity:0;margin-left:24px;margin-bottom:6px;'>int t = *a;</div><div class='reveal-p3' style='opacity:0;margin-left:24px;margin-bottom:6px;'>*a = *b;</div><div class='reveal-p3' style='opacity:0;margin-left:24px;margin-bottom:6px;'>*b = t;</div><div class='reveal-p3' style='opacity:0;'>}</div></div><div><div class='reveal-p3' style='opacity:0;border-left:4px solid #f3c969;padding-left:14px;margin-bottom:18px;'>传地址，改本尊</div><div class='reveal-p3' style='opacity:0;border-left:4px solid #f3c969;padding-left:14px;margin-bottom:18px;'>先判空，防野指针</div><div class='reveal-p3' style='opacity:0;border-left:4px solid #f3c969;padding-left:14px;'>解引用才是那块内存</div></div><style>.reveal-p3.is-active{opacity:1 !important;animation:fp3 .5s forwards;}@keyframes fp3{from{opacity:0;transform:translateX(12px);}to{opacity:1;transform:none;}}</style></div>",
       "animation_trigger": "reveal-p3",
+      "ppt_page": 3,
+      "beats": [
+        {
+          "speech": "想真把外面的变量换掉，别给副本，直接把地址传进去找到本尊改它。",
+          "board": "void swap(int *a, int *b)",
+          "kind": "code"
+        },
+        {
+          "speech": "动手前必须先判空，拿着野指针去写程序当场就崩。",
+          "board": "if (!a || !b) return;",
+          "kind": "warning"
+        },
+        {
+          "speech": "然后用星号解引用直接操作原内存，交换就真正生效了。",
+          "board": "int t = *a; *a = *b; *b = t;",
+          "kind": "formula"
+        }
+      ],
       "quiz": {
         "question": "下面哪种做法最可能让 swap 真正交换外部两个 int 变量的值？",
         "options": [

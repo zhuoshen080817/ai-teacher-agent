@@ -2,8 +2,9 @@
 
 import json
 import random
+from collections.abc import Iterator
 
-from app.services.llm_service import llm_complete
+from app.services.llm_service import llm_complete, llm_stream
 from app.services.persona import COMPANION_PROFILE, TEACHER_PERSONA
 
 # 兜底只在模型调用失败时使用，正常情况全部由大模型现场生成
@@ -31,6 +32,7 @@ def _complete(
     temperature: float,
     max_tokens: int | None = None,
     expect_json: bool = False,
+    fast: bool = True,
 ) -> str:
     return llm_complete(
         prompt="\n\n".join(user_parts),
@@ -40,6 +42,7 @@ def _complete(
         expect_json=expect_json,
         json_root="object",
         scene="chat",
+        fast=fast,
     )
 
 
@@ -318,32 +321,63 @@ def ask_teacher(
     return {"intent": intent, "answer": answer}
 
 
+def _build_explain_again_prompt(
+    board_content: str,
+    step_speech: str,
+    subject: str = "通用课程",
+) -> tuple[str, list[str]]:
+    system_prompt = (
+        f"{TEACHER_PERSONA}\n\n"
+        f"你正在 1v1 直播讲授 {subject}。学生刚刚说没听懂这一步。\n"
+        "【极速极简重讲要求】\n"
+        "1. 总字数严格控制在 60 到 100 个汉字以内，绝不啰嗦！\n"
+        "2. 开头一句轻松揽责（每次换说法），立刻给 1 个最直白的生活大白话类比，2 到 3 句讲透核心。\n"
+        "3. 纯口语，禁止 Markdown、代码符号、括号注释和表情。"
+    )
+    user_parts: list[str] = []
+    if board_content.strip():
+        user_parts.append(f"## 当前板书\n{board_content.strip()[:800]}")
+    if step_speech.strip():
+        user_parts.append(f"## 刚才的讲法（换种大白话）\n{step_speech.strip()[:500]}")
+    user_parts.append("## 学生反馈\n没听懂，请用100字以内大白话快速再讲一遍。")
+    return system_prompt, user_parts
+
+
 def explain_again(
     board_content: str,
     step_speech: str,
     subject: str = "通用课程",
 ) -> str:
-    """学生点「没听懂」时，换一种比喻或切入角度重新解释。"""
-    system_prompt = (
-        f"{TEACHER_PERSONA}\n\n"
-        f"你正在 1v1 直播讲授 {subject}。学生刚刚说没听懂你讲的这一步。"
-        "要求：\n"
-        "1. 开头先主动把责任揽过来，表达「是我的锅，我没讲清楚」的意思，"
-        "但不要每次都用一模一样的句子；\n"
-        "2. 必须换一种全新的比喻或切入角度，绝对不能重复原来的说法；"
-        "如果原来的讲法比较抽象，就换一个更具体、更生活化的例子；\n"
-        "3. 举一反三，只讲 3 到 5 句话，适合直接朗读；\n"
-        "4. 不要 Markdown、代码块、列表符号、括号注释或表情。"
+    """学生点「没听懂」时，100字以内大白话极速重讲。"""
+    system_prompt, user_parts = _build_explain_again_prompt(
+        board_content, step_speech, subject
+    )
+    return _complete(
+        system_prompt,
+        user_parts,
+        temperature=0.85,
+        max_tokens=220,
+        fast=True,
     )
 
-    user_parts: list[str] = []
-    if board_content.strip():
-        user_parts.append(f"## 屏幕上的板书\n{board_content.strip()[:1500]}")
-    if step_speech.strip():
-        user_parts.append(f"## 你刚才的讲法（这次必须换掉）\n{step_speech.strip()}")
-    user_parts.append("## 学生的反馈\n没听懂，请再讲讲。")
 
-    return _complete(system_prompt, user_parts, temperature=0.95)
+def stream_explain_again(
+    board_content: str,
+    step_speech: str,
+    subject: str = "通用课程",
+) -> Iterator[str]:
+    """流式输出 100 字以内极简重讲，供前端实时蹦字与首句跟播 TTS。"""
+    system_prompt, user_parts = _build_explain_again_prompt(
+        board_content, step_speech, subject
+    )
+    yield from llm_stream(
+        prompt="\n\n".join(user_parts),
+        system_prompt=system_prompt,
+        temperature=0.85,
+        max_tokens=220,
+        scene="explain_again_stream",
+        fast=True,
+    )
 
 
 QUIZ_KIND_LABELS = {
@@ -351,6 +385,41 @@ QUIZ_KIND_LABELS = {
     "wrong": "答错了",
     "guess": "蒙对了",
 }
+
+
+def _build_quiz_feedback_prompt(
+    question: str,
+    options: list[str],
+    correct_answer: str,
+    chosen_answer: str,
+    kind: str,
+    subject: str = "通用课程",
+) -> tuple[str, list[str]]:
+    option_lines = "\n".join(
+        f"{chr(65 + index)}. {option}" for index, option in enumerate(options)
+    )
+    kind_label = QUIZ_KIND_LABELS.get(kind, "答对了")
+
+    system_prompt = (
+        f"{TEACHER_PERSONA}\n\n"
+        f"你正在 1v1 直播讲授 {subject}，学生刚答完随堂小测。"
+        "请用最直白的大白话给出极速口语反馈，只输出这段话本身。\n"
+        "【硬性要求】\n"
+        "- 总字数严格控制在 50 到 90 个汉字以内，最多 2 到 3 句话！\n"
+        "- 答对：先真诚夸一句（每次换说法），一句话点出核心原因；\n"
+        "- 答错：一句轻松安慰（绝不责备），直接一句话大白话点破错因和正确思路；\n"
+        "- 蒙对：幽默调侃一句，一句话补讲核心原因；\n"
+        "- 纯口语，禁止 Markdown、列表符号、括号注释或表情。"
+    )
+
+    user_parts = [
+        f"## 题目\n{question.strip()[:260]}",
+        f"## 选项\n{option_lines}",
+        f"## 正确答案\n{correct_answer}",
+        f"## 学生的选择\n{chosen_answer or '未作答'}",
+        f"## 答题情况\n{kind_label}",
+    ]
+    return system_prompt, user_parts
 
 
 def quiz_feedback(
@@ -361,36 +430,39 @@ def quiz_feedback(
     kind: str,
     subject: str = "通用课程",
 ) -> str:
-    """随堂小测的现场反馈：表扬、安慰或调侃，全部由大模型生成。"""
-    option_lines = "\n".join(
-        f"{chr(65 + index)}. {option}" for index, option in enumerate(options)
+    """随堂小测的极速现场反馈（90字以内）。"""
+    system_prompt, user_parts = _build_quiz_feedback_prompt(
+        question, options, correct_answer, chosen_answer, kind, subject
     )
-    kind_label = QUIZ_KIND_LABELS.get(kind, "答对了")
-
-    system_prompt = (
-        f"{TEACHER_PERSONA}\n\n"
-        f"你正在 1v1 直播讲授 {subject}，学生刚做完一道随堂小测。"
-        "请根据答题情况现场生成一段口语反馈，只输出这段话本身。\n"
-        "要求：\n"
-        "- 答对：先给一个夸张但真诚的表扬，力度参考「漂亮！这题直接拿捏！」，"
-        "但每次都要换新说法，再用一句话点出为什么对，2 到 3 句；\n"
-        "- 答错：先安慰学生，明确告诉他这题确实有坑、当年你也错过，"
-        "再指出错误原因并讲清正确思路，3 到 5 句，绝不责备；\n"
-        "- 蒙对：先幽默调侃他运气好，比如运气也是实力的一部分，"
-        "再补讲原理，2 到 4 句；\n"
-        "开场白必须和这次答题情况相关，禁止套话；"
-        "不要 Markdown、列表符号、括号注释或表情，适合直接朗读。"
+    return _complete(
+        system_prompt,
+        user_parts,
+        temperature=0.85,
+        max_tokens=180,
+        fast=True,
     )
 
-    user_parts = [
-        f"## 题目\n{question.strip()}",
-        f"## 选项\n{option_lines}",
-        f"## 正确答案\n{correct_answer}",
-        f"## 学生的选择\n{chosen_answer or '未作答'}",
-        f"## 答题情况\n{kind_label}",
-    ]
 
-    return _complete(system_prompt, user_parts, temperature=0.95)
+def stream_quiz_feedback(
+    question: str,
+    options: list[str],
+    correct_answer: str,
+    chosen_answer: str,
+    kind: str,
+    subject: str = "通用课程",
+) -> Iterator[str]:
+    """流式输出随堂小测极速反馈，实现秒级首字与逐句 TTS。"""
+    system_prompt, user_parts = _build_quiz_feedback_prompt(
+        question, options, correct_answer, chosen_answer, kind, subject
+    )
+    yield from llm_stream(
+        prompt="\n\n".join(user_parts),
+        system_prompt=system_prompt,
+        temperature=0.85,
+        max_tokens=180,
+        scene="quiz_feedback_stream",
+        fast=True,
+    )
 
 
 def teacher_cue(

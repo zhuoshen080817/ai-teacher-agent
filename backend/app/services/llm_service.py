@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import mimetypes
 import os
+import threading
 import time
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Iterator
@@ -41,6 +42,69 @@ IMAGE_MIME_MAP = {
     ".bmp": "image/bmp",
     ".gif": "image/gif",
 }
+
+
+_FAST_COOLDOWN_LOCK = threading.Lock()
+_GEMINI_FAST_COOLDOWN_UNTIL = 0.0
+_GEMINI_SLOW_THRESHOLD_SECONDS = 4.0
+
+
+def _is_gemini_in_fast_cooldown() -> bool:
+    with _FAST_COOLDOWN_LOCK:
+        return time.monotonic() < _GEMINI_FAST_COOLDOWN_UNTIL
+
+
+def _mark_gemini_fast_cooldown(reason: str) -> None:
+    global _GEMINI_FAST_COOLDOWN_UNTIL
+    cooldown = max(10.0, settings.FAST_LLM_COOLDOWN_SECONDS)
+    with _FAST_COOLDOWN_LOCK:
+        _GEMINI_FAST_COOLDOWN_UNTIL = time.monotonic() + cooldown
+    logger.warning(
+        "[LLM/FAST] Gemini 实时交互受阻（%s），未来 %.0fs 内实时交互直切最快通道 DeepSeek",
+        reason,
+        cooldown,
+    )
+
+
+def _get_fast_timeout() -> float:
+    raw = os.getenv("FAST_LLM_TIMEOUT", "").strip()
+    if not raw:
+        return settings.FAST_LLM_TIMEOUT
+    try:
+        return max(3.0, float(raw))
+    except ValueError:
+        return settings.FAST_LLM_TIMEOUT
+
+
+def _resolve_fast_provider_name(explicit_provider: str | None) -> str:
+    """实时交互快速路由：优先保证 <20s 响应，Gemini 高延迟/503 时自动切 DeepSeek。"""
+    if explicit_provider and explicit_provider.strip():
+        return explicit_provider.strip().lower()
+
+    configured = (
+        os.getenv("FAST_LLM_PROVIDER", settings.FAST_LLM_PROVIDER)
+        .strip()
+        .lower()
+    )
+    if configured in SUPPORTED_LLM_PROVIDERS:
+        if configured == "deepseek" and not _has_deepseek_key():
+            return get_active_provider_name()
+        return configured
+
+    base = get_active_provider_name()
+    if (
+        base == "gemini"
+        and _is_fallback_enabled()
+        and _has_deepseek_key()
+        and _is_gemini_in_fast_cooldown()
+    ):
+        return "deepseek"
+    return base
+
+
+def _get_gemini_fast_model() -> str:
+    custom = os.getenv("GEMINI_FAST_MODEL", settings.GEMINI_FAST_MODEL).strip()
+    return custom or get_active_gemini_model()
 
 
 class LLMConfigError(RuntimeError):
@@ -323,8 +387,8 @@ class GeminiProvider(BaseLLMProvider):
             raise LLMConfigError(
                 "未配置 GEMINI_API_KEY，请在 backend/.env 中设置后重试"
             )
-        # google-genai HttpOptions.timeout 单位为毫秒
-        timeout_ms = int(max(1.0, timeout) * 1000)
+        # google-genai HttpOptions.timeout 单位为毫秒，且 Gemini 接口要求最小 10s
+        timeout_ms = int(max(10.0, timeout) * 1000)
         return genai.Client(
             api_key=api_key,
             http_options=genai_types.HttpOptions(timeout=timeout_ms),
@@ -395,9 +459,9 @@ class GeminiProvider(BaseLLMProvider):
             kwargs["thinking_config"] = genai_types.ThinkingConfig(
                 thinking_budget=0
             )
-        elif max_tokens is not None and max_tokens < 1024:
-            # 为 gemini-4-hydrogen 等带思考能力的模型预留思考 token 预算，防止输出被截断为空
-            kwargs["max_output_tokens"] = 1024
+        elif max_tokens is not None and max_tokens < 2048:
+            # 为 gemini-4-hydrogen 等深度思考模型预留充足输出预算，避免思考耗尽 token 导致空返回
+            kwargs["max_output_tokens"] = 2048
 
         return genai_types.GenerateContentConfig(**kwargs)
 
@@ -411,9 +475,10 @@ class GeminiProvider(BaseLLMProvider):
         timeout: float = 90.0,
         expect_json: bool = False,
         json_root: str = "object",
+        model_override: str | None = None,
     ) -> str:
         del json_root  # Gemini application/json 同时支持 object 与 array
-        model = _get_gemini_model()
+        model = (model_override or "").strip() or _get_gemini_model()
         client = self._create_client(timeout)
         merged_system, contents = self._prepare_payload(messages, system_prompt)
         config = self._build_config(
@@ -442,8 +507,9 @@ class GeminiProvider(BaseLLMProvider):
         temperature: float = 0.7,
         max_tokens: int | None = None,
         timeout: float = 90.0,
+        model_override: str | None = None,
     ) -> Iterator[str]:
-        model = _get_gemini_model()
+        model = (model_override or "").strip() or _get_gemini_model()
         client = self._create_client(timeout)
         merged_system, contents = self._prepare_payload(messages, system_prompt)
         config = self._build_config(
@@ -748,16 +814,48 @@ def llm_complete(
     json_root: str = "object",
     provider: str | None = None,
     scene: str = "llm",
+    fast: bool = False,
 ) -> str:
-    """统一文本/JSON 生成入口，内置重试与 Gemini -> DeepSeek 自动降级。"""
+    """统一文本/JSON 生成入口，内置重试、极速交互路由与 Gemini -> DeepSeek 自动降级。"""
     normalized_messages = _normalize_messages(messages, prompt)
-    resolved_timeout = (
-        timeout if timeout is not None else _get_default_timeout()
-    )
-    max_retries = _get_max_retries()
-    primary = get_llm_provider(provider)
+    if fast:
+        resolved_timeout = (
+            min(timeout, _get_fast_timeout())
+            if timeout is not None
+            else _get_fast_timeout()
+        )
+        max_retries = 1
+        primary = get_llm_provider(_resolve_fast_provider_name(provider))
+    else:
+        resolved_timeout = (
+            timeout if timeout is not None else _get_default_timeout()
+        )
+        max_retries = _get_max_retries()
+        primary = get_llm_provider(provider)
 
+    started_at = time.monotonic()
     try:
+        if fast and isinstance(primary, GeminiProvider):
+            result = _run_with_retry(
+                lambda: primary.complete(
+                    normalized_messages,
+                    system_prompt=system_prompt,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                    timeout=resolved_timeout,
+                    expect_json=expect_json,
+                    json_root=json_root,
+                    model_override=_get_gemini_fast_model(),
+                ),
+                provider_name=primary.name,
+                scene=scene,
+                max_retries=max_retries,
+            )
+            elapsed = time.monotonic() - started_at
+            if elapsed > _GEMINI_SLOW_THRESHOLD_SECONDS and _has_deepseek_key():
+                _mark_gemini_fast_cooldown(f"响应耗时 {elapsed:.1f}s 偏高")
+            return result
+
         return _run_with_retry(
             lambda: primary.complete(
                 normalized_messages,
@@ -778,6 +876,8 @@ def llm_complete(
             and _is_fallback_enabled()
             and _has_deepseek_key()
         ):
+            if fast:
+                _mark_gemini_fast_cooldown(str(primary_exc)[:80])
             logger.warning(
                 "[LLM] Gemini 调用失败（scene=%s, err=%s），自动降级到 DeepSeek",
                 scene,
@@ -790,13 +890,13 @@ def llm_complete(
                     system_prompt=system_prompt,
                     temperature=temperature,
                     max_tokens=max_tokens,
-                    timeout=resolved_timeout,
+                    timeout=resolved_timeout if not fast else max(12.0, resolved_timeout),
                     expect_json=expect_json,
                     json_root=json_root,
                 ),
                 provider_name=fallback.name,
                 scene=f"{scene}_fallback",
-                max_retries=min(2, max_retries),
+                max_retries=1 if fast else min(2, max_retries),
             )
         raise
 
@@ -811,25 +911,59 @@ def llm_stream(
     timeout: float | None = None,
     provider: str | None = None,
     scene: str = "llm_stream",
+    fast: bool = False,
 ) -> Iterator[str]:
-    """统一流式文本生成入口；仅在首个分片输出前允许自动降级。"""
+    """统一流式文本生成入口；支持极速路由并在首个分片输出前自动降级。"""
     normalized_messages = _normalize_messages(messages, prompt)
-    resolved_timeout = (
-        timeout if timeout is not None else _get_default_timeout()
-    )
-    primary = get_llm_provider(provider)
+    if fast:
+        resolved_timeout = (
+            min(timeout, _get_fast_timeout())
+            if timeout is not None
+            else _get_fast_timeout()
+        )
+        primary = get_llm_provider(_resolve_fast_provider_name(provider))
+    else:
+        resolved_timeout = (
+            timeout if timeout is not None else _get_default_timeout()
+        )
+        primary = get_llm_provider(provider)
+
     yielded_any = False
+    started_at = time.monotonic()
 
     try:
-        for chunk in primary.stream(
-            normalized_messages,
-            system_prompt=system_prompt,
-            temperature=temperature,
-            max_tokens=max_tokens,
-            timeout=resolved_timeout,
-        ):
+        stream_iter = (
+            primary.stream(
+                normalized_messages,
+                system_prompt=system_prompt,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                timeout=resolved_timeout,
+                model_override=_get_gemini_fast_model(),
+            )
+            if fast and isinstance(primary, GeminiProvider)
+            else primary.stream(
+                normalized_messages,
+                system_prompt=system_prompt,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                timeout=resolved_timeout,
+            )
+        )
+        for chunk in stream_iter:
+            if not yielded_any and fast and isinstance(primary, GeminiProvider):
+                first_token_cost = time.monotonic() - started_at
+                if (
+                    first_token_cost > _GEMINI_SLOW_THRESHOLD_SECONDS
+                    and _has_deepseek_key()
+                ):
+                    _mark_gemini_fast_cooldown(
+                        f"首字延迟 {first_token_cost:.1f}s 偏高"
+                    )
             yielded_any = True
             yield chunk
+        if not yielded_any:
+            raise RuntimeError(f"{primary.name} 流式返回内容为空")
         return
     except Exception as primary_exc:  # noqa: BLE001 首片前允许降级
         if (
@@ -838,6 +972,8 @@ def llm_stream(
             and _is_fallback_enabled()
             and _has_deepseek_key()
         ):
+            if fast:
+                _mark_gemini_fast_cooldown(str(primary_exc)[:80])
             logger.warning(
                 "[LLM] Gemini 流式调用失败（scene=%s, err=%s），自动降级到 DeepSeek",
                 scene,
@@ -849,7 +985,7 @@ def llm_stream(
                 system_prompt=system_prompt,
                 temperature=temperature,
                 max_tokens=max_tokens,
-                timeout=resolved_timeout,
+                timeout=max(12.0, resolved_timeout),
             )
             return
         raise

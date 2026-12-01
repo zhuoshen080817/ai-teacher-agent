@@ -8,8 +8,15 @@ import {
 } from 'react'
 import LectureBoard from './components/LectureBoard'
 import DynamicBoard from './components/DynamicBoard'
+import ChalkBoard, {
+  beatsToStaticHtml,
+  type BeatKind,
+  type TeachingBeat,
+} from './components/ChalkBoard'
+import LiveCaption from './components/LiveCaption'
 import MarkdownView from './components/MarkdownView'
 import { audioBus } from './lib/audioBus'
+import { splitSentences, streamSseText } from './lib/sentenceSync'
 import {
   initialLiveState,
   isLiveActiveState,
@@ -102,6 +109,7 @@ interface StoryboardSegment {
   speech_intro: string
   html_code: string
   animation_trigger: string
+  beats?: TeachingBeat[]
   ppt_page?: number | null
   actions?: StoryboardAction[]
   // 旧分镜兼容字段
@@ -136,6 +144,7 @@ interface RemedialResponse {
   speech_intro?: string
   html_code?: string
   animation_trigger?: string
+  beats?: unknown
   detail?: string
 }
 
@@ -169,11 +178,6 @@ interface AskTeacherResponse {
 
 interface ExplainAgainResponse {
   explanation?: string
-  detail?: string
-}
-
-interface QuizFeedbackResponse {
-  reply?: string
   detail?: string
 }
 
@@ -398,6 +402,54 @@ function normalizeQuiz(value: unknown): StoryboardQuiz | null {
   }
 }
 
+const VALID_BEAT_KINDS = new Set<BeatKind>([
+  'concept',
+  'formula',
+  'code',
+  'warning',
+  'step',
+])
+
+function normalizeBeats(value: unknown): TeachingBeat[] {
+  if (!Array.isArray(value)) return []
+  const beats: TeachingBeat[] = []
+  for (const item of value) {
+    if (!item || typeof item !== 'object') continue
+    const record = item as Record<string, unknown>
+    const speech =
+      typeof record.speech === 'string' ? record.speech.trim() : ''
+    const board =
+      typeof record.board === 'string' ? record.board.trim() : ''
+    if (!speech || !board) continue
+    const rawKind =
+      typeof record.kind === 'string'
+        ? (record.kind.trim().toLowerCase() as BeatKind)
+        : 'concept'
+    const kind: BeatKind = VALID_BEAT_KINDS.has(rawKind) ? rawKind : 'concept'
+    beats.push({ speech, board, kind })
+    if (beats.length >= 10) break
+  }
+  return beats
+}
+
+/** 安全渲染选择题题干/选项：保留 *、&、-> 等所有符号，仅将反引号片段高亮为等宽代码。 */
+function renderQuizInlineText(text: string) {
+  const parts = text.split(/(`[^`]+`)/g)
+  return parts.map((part, idx) => {
+    if (part.startsWith('`') && part.endsWith('`') && part.length > 2) {
+      return (
+        <code
+          key={`qcode-${idx}`}
+          className="mx-0.5 rounded bg-white/10 px-1.5 py-0.5 font-mono text-[0.92em] text-amber-100"
+        >
+          {part.slice(1, -1)}
+        </code>
+      )
+    }
+    return <span key={`qtxt-${idx}`}>{part}</span>
+  })
+}
+
 function normalizePptPage(value: unknown): number | null {
   if (typeof value === 'number' && Number.isFinite(value) && value > 0 && value <= 500) {
     return Math.floor(value)
@@ -433,19 +485,25 @@ function normalizeStoryboard(value: unknown): StoryboardSegment[] {
         : ''
     const htmlCode =
       typeof record.html_code === 'string' ? record.html_code.trim() : ''
+    const beats = normalizeBeats(record.beats)
+    const effectiveSpeech =
+      speechIntro || beats.map((beat) => beat.speech).join('')
+    const effectiveHtml =
+      htmlCode || (beats.length > 0 ? beatsToStaticHtml(beats) : '')
     const pptPage = normalizePptPage(record.ppt_page)
 
-    if (speechIntro && htmlCode) {
+    if (effectiveSpeech && (effectiveHtml || beats.length > 0)) {
       const trigger = normalizeTrigger(record.animation_trigger)
       const highlightLines = normalizeHighlightLines(record.highlight_lines)
       segments.push({
         segment_id: segments.length + 1,
-        speech_intro: speechIntro,
-        html_code: htmlCode,
+        speech_intro: effectiveSpeech,
+        html_code: effectiveHtml,
         animation_trigger: trigger,
+        beats,
         ppt_page: pptPage,
         actions: [
-          { type: 'speak', text: speechIntro, ppt_page: pptPage },
+          { type: 'speak', text: effectiveSpeech, ppt_page: pptPage },
           {
             type: 'animate',
             trigger,
@@ -602,7 +660,6 @@ function App() {
   const [processingMessage, setProcessingMessage] = useState('')
   const [ttsInfo, setTtsInfo] = useState<TtsInfo | null>(null)
   const [ttsSpeed, setTtsSpeedState] = useState(1)
-  const [isSlowMode, setIsSlowMode] = useState(false)
   const [speakingMessageId, setSpeakingMessageId] = useState<string | null>(
     null,
   )
@@ -635,6 +692,9 @@ function App() {
     liveIndex,
     liveStepIndex,
     liveCaption,
+    captionProgress,
+    revealedBeatCount,
+    activeBeatIndex,
     liveError,
     liveFocus,
     liveHighlightLines,
@@ -664,7 +724,13 @@ function App() {
   const setLiveHighlightLines = (lines: number[]) =>
     dispatchLive({ type: 'SET_HIGHLIGHT_LINES', lines })
   const setBoardTrigger = (
-    trigger: { key: number; trigger: string; highlightLines?: number[] } | null,
+    trigger: {
+      key: number
+      trigger: string
+      highlightLines?: number[]
+      revealCount?: number
+      revealTotal?: number
+    } | null,
   ) => dispatchLive({ type: 'SET_BOARD_TRIGGER', trigger })
   const setIsPreparing = (value: boolean) =>
     dispatchLive({ type: 'SET_PREPARING', isPreparing: value })
@@ -810,8 +876,8 @@ function App() {
     : (activeLiveSegment?.quiz ?? null)
   const canFavorite = Boolean(
     remedialActive
-      ? remedialBoard?.html_code
-      : activeLiveSegment?.html_code,
+      ? remedialBoard?.html_code || remedialBoard?.beats?.length
+      : activeLiveSegment?.html_code || activeLiveSegment?.beats?.length,
   )
   const isLiveBusy = isLiveBusyState(liveState)
   const isLiveActive = isLiveActiveState(liveState)
@@ -829,12 +895,18 @@ function App() {
           throw new Error(`HTTP ${response.status}`)
         }
 
-        const data: { status?: string } = await response.json()
+        const data: {
+          status?: string
+          llm_provider?: string
+          vision_provider?: string
+          gemini_model?: string
+        } = await response.json()
         if (data.status !== 'ok') {
           throw new Error('健康检查返回异常')
         }
 
         setStatus('connected')
+        setErrorMessage('')
       } catch (error) {
         if (controller.signal.aborted) return
         setStatus('error')
@@ -1145,28 +1217,86 @@ function App() {
     dispatchLive({ type: 'STOP_CLASS' })
   }
 
+  /** 播放单句 TTS，严格以音频进度驱动逐字打字机字幕，并在开口瞬间触发 onSentenceStart。 */
+  async function speakSingleSentence(
+    sentence: string,
+    session: number,
+    options: {
+      messageId?: string | null
+      onSentenceStart?: () => void
+    } = {},
+  ) {
+    const clean = sentence.trim()
+    if (!clean || liveSessionRef.current !== session) return
+
+    let revealed = false
+    const handleStart = () => {
+      if (liveSessionRef.current !== session) return
+      if (!revealed) {
+        revealed = true
+        dispatchLive({
+          type: 'SET_CAPTION_SYNC',
+          sentence: clean,
+          progress: 0.02,
+        })
+        options.onSentenceStart?.()
+      }
+      const elapsed = Date.now() - prepareStartedAtRef.current
+      const delay = Math.max(0, 350 - elapsed)
+      window.setTimeout(() => {
+        if (liveSessionRef.current === session) {
+          setIsPreparing(false)
+        }
+      }, delay)
+    }
+
+    await audioBus.play(clean, {
+      channel: 'teacher',
+      speed: ttsSpeedRef.current,
+      messageId: options.messageId ?? null,
+      onStarted: handleStart,
+      onProgress: ({ ratio }) => {
+        if (liveSessionRef.current !== session) return
+        if (!revealed) handleStart()
+        dispatchLive({
+          type: 'SET_CAPTION_SYNC',
+          sentence: clean,
+          progress: ratio,
+        })
+      },
+    })
+
+    if (liveSessionRef.current === session) {
+      if (!revealed) handleStart()
+      dispatchLive({
+        type: 'SET_CAPTION_SYNC',
+        sentence: clean,
+        progress: 1,
+      })
+    }
+  }
+
+  /** 逐句顺序播报文本：自动拆句 + 预取下一句 TTS + 字幕逐句打字机同步。 */
   async function speakWithTts(
     text: string,
     session: number,
     messageId?: string | null,
+    onSentenceStart?: (sentenceIndex: number, totalSentences: number) => void,
   ) {
     if (liveSessionRef.current !== session) return
+    const sentences = splitSentences(text)
+    if (sentences.length === 0) return
 
-    setLiveCaption(text)
-    await audioBus.play(text, {
-      channel: 'teacher',
-      speed: ttsSpeedRef.current,
-      messageId: messageId ?? null,
-      onStarted: () => {
-        const elapsed = Date.now() - prepareStartedAtRef.current
-        const delay = Math.max(0, 500 - elapsed)
-        window.setTimeout(() => {
-          if (liveSessionRef.current === session) {
-            setIsPreparing(false)
-          }
-        }, delay)
-      },
-    })
+    for (let i = 0; i < sentences.length; i += 1) {
+      if (liveSessionRef.current !== session) return
+      if (i + 1 < sentences.length) {
+        prefetchTts(sentences[i + 1], ttsSpeedRef.current)
+      }
+      await speakSingleSentence(sentences[i], session, {
+        messageId,
+        onSentenceStart: () => onSentenceStart?.(i, sentences.length),
+      })
+    }
   }
 
   async function playDynamicSegment(
@@ -1181,14 +1311,58 @@ function App() {
       return
     }
 
+    // 换页强制清空上一页板书与字幕
     setLivePosition(segmentIndex, 0)
+    dispatchLive({ type: 'SET_BOARD_BEAT', revealedCount: 0, activeIndex: -1 })
     setLiveFocus('')
-    setLiveHighlightLines([])
+    setLiveHighlightLines(segment.highlight_lines ?? [])
     setLiveError('')
     setBoardTrigger(null)
 
+    const beats = segment.beats ?? []
     try {
-      await speakWithTts(segment.speech_intro, session)
+      if (beats.length > 0) {
+        // 极细颗粒度边讲边写：每读到第 i 句首字，同步浮现第 i 个极简关键词板书
+        for (let i = 0; i < beats.length; i += 1) {
+          if (liveSessionRef.current !== session) return
+          if (i + 1 < beats.length) {
+            prefetchTts(beats[i + 1].speech, ttsSpeedRef.current)
+          }
+          await speakSingleSentence(beats[i].speech, session, {
+            onSentenceStart: () => {
+              dispatchLive({
+                type: 'SET_BOARD_BEAT',
+                revealedCount: i + 1,
+                activeIndex: i,
+              })
+            },
+          })
+        }
+      } else {
+        // 兼容旧版 HTML 分镜：逐句播报，每句开始时渐进触发对应板书元素浮现
+        await speakWithTts(
+          segment.speech_intro,
+          session,
+          null,
+          (sentenceIdx, totalSentences) => {
+            setBoardTrigger({
+              key: Date.now() + sentenceIdx,
+              trigger: segment.animation_trigger || 'reveal-1',
+              highlightLines: segment.highlight_lines,
+              revealCount: sentenceIdx + 1,
+              revealTotal: totalSentences,
+            })
+          },
+        )
+        if (liveSessionRef.current !== session) return
+        // 确保末句播完后全部动画元素完整展开
+        await triggerBoardAnimationAndWait(
+          segment.animation_trigger || 'reveal-1',
+          session,
+          segment.highlight_lines,
+          1200,
+        )
+      }
     } catch (error) {
       if (liveSessionRef.current !== session) return
       setLiveError(
@@ -1199,15 +1373,6 @@ function App() {
       return
     }
 
-    if (liveSessionRef.current !== session) return
-
-    // 严格同步：语音播完后再下发板书动画与高亮行指令，等待 iframe 动画完成握手后再切换状态
-    await triggerBoardAnimationAndWait(
-      segment.animation_trigger || 'reveal-1',
-      session,
-      segment.highlight_lines,
-      2600,
-    )
     if (liveSessionRef.current !== session) return
     if (liveIndexRef.current !== segmentIndex) return
 
@@ -1251,11 +1416,16 @@ function App() {
 
   function currentBoardSnapshot() {
     if (remedialActive && remedialBoard) {
+      const snapshotHtml =
+        remedialBoard.html_code ||
+        (remedialBoard.beats?.length
+          ? beatsToStaticHtml(remedialBoard.beats, remedialBoard.animation_trigger || 'reveal-remedial')
+          : '')
       return {
         segment_id: liveIndexRef.current + 1,
         title: `补救：${companionFocus || '薄弱点'}`,
         speech_intro: remedialBoard.speech_intro,
-        html_code: remedialBoard.html_code,
+        html_code: snapshotHtml,
         animation_trigger: remedialBoard.animation_trigger,
         board_content: '',
         source: remedialMode === 'quiz' ? 'quiz' : 'remedial',
@@ -1263,18 +1433,24 @@ function App() {
     }
 
     const segment = liveStoryboard[liveIndexRef.current]
-    if (!segment?.html_code) return null
+    const snapshotHtml =
+      segment?.html_code ||
+      (segment?.beats?.length
+        ? beatsToStaticHtml(segment.beats, segment.animation_trigger || 'reveal-beat')
+        : '')
+    if (!segment || !snapshotHtml) return null
 
     const title =
       liveFocus ||
-      htmlToPlainText(segment.html_code).slice(0, 24) ||
+      segment.beats?.[0]?.board ||
+      htmlToPlainText(snapshotHtml).slice(0, 24) ||
       `第 ${liveIndexRef.current + 1} 段板书`
 
     return {
       segment_id: liveIndexRef.current + 1,
       title,
       speech_intro: segment.speech_intro,
-      html_code: segment.html_code,
+      html_code: snapshotHtml,
       animation_trigger: segment.animation_trigger,
       board_content: '',
       source: 'segment',
@@ -1409,14 +1585,54 @@ function App() {
     if (liveSessionRef.current !== session) return
 
     setLivePosition(liveIndexRef.current, 0)
+    dispatchLive({ type: 'SET_BOARD_BEAT', revealedCount: 0, activeIndex: -1 })
     setLiveFocus('')
     setLiveHighlightLines([])
     setLiveError('')
     setBoardTrigger(null)
     setLiveState('playing')
 
+    const beats = segment.beats ?? []
     try {
-      await speakWithTts(segment.speech_intro, session, messageId)
+      if (beats.length > 0) {
+        for (let i = 0; i < beats.length; i += 1) {
+          if (liveSessionRef.current !== session) return
+          if (i + 1 < beats.length) {
+            prefetchTts(beats[i + 1].speech, ttsSpeedRef.current)
+          }
+          await speakSingleSentence(beats[i].speech, session, {
+            messageId,
+            onSentenceStart: () => {
+              dispatchLive({
+                type: 'SET_BOARD_BEAT',
+                revealedCount: i + 1,
+                activeIndex: i,
+              })
+            },
+          })
+        }
+      } else {
+        await speakWithTts(
+          segment.speech_intro,
+          session,
+          messageId,
+          (sentenceIdx, totalSentences) => {
+            setBoardTrigger({
+              key: Date.now() + sentenceIdx,
+              trigger: segment.animation_trigger || 'reveal-1',
+              revealCount: sentenceIdx + 1,
+              revealTotal: totalSentences,
+            })
+          },
+        )
+        if (liveSessionRef.current !== session) return
+        await triggerBoardAnimationAndWait(
+          segment.animation_trigger || 'reveal-1',
+          session,
+          undefined,
+          1200,
+        )
+      }
     } catch (error) {
       if (liveSessionRef.current !== session) return
       setLiveError(
@@ -1424,14 +1640,6 @@ function App() {
       )
     }
 
-    if (liveSessionRef.current !== session) return
-
-    await triggerBoardAnimationAndWait(
-      segment.animation_trigger || 'reveal-1',
-      session,
-      undefined,
-      2400,
-    )
     if (liveSessionRef.current !== session) return
     setLiveState('waiting')
   }
@@ -1506,14 +1714,17 @@ function App() {
 
       if (liveSessionRef.current !== session) return
 
+      const beats = normalizeBeats(data.beats)
       const segment: RemedialSegment = {
         speech_intro: data.speech_intro.trim(),
-        html_code: data.html_code,
+        html_code:
+          data.html_code || (beats.length > 0 ? beatsToStaticHtml(beats, 'reveal-remedial') : ''),
         animation_trigger:
           typeof data.animation_trigger === 'string' &&
           data.animation_trigger.trim()
             ? data.animation_trigger.trim()
-            : 'reveal-1',
+            : 'reveal-remedial',
+        beats,
       }
 
       remedialRef.current = segment
@@ -1556,12 +1767,63 @@ function App() {
     }
   }
 
-  /** 答错后：请主讲老师用更耐心、更拆解的方式重讲这道题。 */
+  async function fetchQuizRemedialData(
+    quiz: StoryboardQuiz,
+    chosen: string,
+  ): Promise<RemedialSegment> {
+    const response = await fetch(`${API_BASE_URL}/api/quiz_remedial`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        question: quiz.question,
+        options: quiz.options,
+        correct_answer: quiz.correct_answer,
+        chosen_answer: chosen,
+        subject: subject.trim() || '通用课程',
+        lecture_context: buildLectureContext(),
+        note_context: result || null,
+      }),
+    })
+
+    const data = (await response.json()) as RemedialResponse
+    if (!response.ok) {
+      throw new Error(data.detail ?? `HTTP ${response.status}`)
+    }
+    const beats = normalizeBeats(data.beats)
+    const speechIntro =
+      typeof data.speech_intro === 'string' && data.speech_intro.trim()
+        ? data.speech_intro.trim()
+        : beats.map((b) => b.speech).join('')
+    const htmlCode =
+      typeof data.html_code === 'string' && data.html_code.trim()
+        ? data.html_code
+        : beats.length > 0
+          ? beatsToStaticHtml(beats, 'reveal-remedial')
+          : ''
+
+    if (!speechIntro || (!htmlCode && beats.length === 0)) {
+      throw new Error('错题讲解板书为空')
+    }
+
+    return {
+      speech_intro: speechIntro,
+      html_code: htmlCode,
+      animation_trigger:
+        typeof data.animation_trigger === 'string' &&
+        data.animation_trigger.trim()
+          ? data.animation_trigger.trim()
+          : 'reveal-remedial',
+      beats,
+    }
+  }
+
+  /** 答错后：优先复用预判加载的极简错题节拍，实现秒级切换边讲边写。 */
   async function startQuizRemedial(
     segmentIndex: number,
     quiz: StoryboardQuiz,
     chosen: string,
     session: number,
+    prefetchedPromise?: Promise<RemedialSegment> | null,
   ) {
     if (liveSessionRef.current !== session) return
 
@@ -1575,7 +1837,7 @@ function App() {
       type: 'START_ESCALATION',
       mode: 'quiz',
       focus: `错题：${quiz.question.slice(0, 36)}`,
-      prepareLine: '这道题错了没关系，李老师正在把它拆成更小的步骤…',
+      prepareLine: '李老师正在把这道错题拆成几句大白话…',
       command: {
         id: `cmd-${Date.now()}`,
         type: 'QUIZ_REMEDIAL',
@@ -1587,44 +1849,10 @@ function App() {
     })
 
     try {
-      const response = await fetch(`${API_BASE_URL}/api/quiz_remedial`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          question: quiz.question,
-          options: quiz.options,
-          correct_answer: quiz.correct_answer,
-          chosen_answer: chosen,
-          subject: subject.trim() || '通用课程',
-          lecture_context: buildLectureContext(),
-          note_context: result || null,
-        }),
-      })
-
-      const data = (await response.json()) as RemedialResponse
-      if (!response.ok) {
-        throw new Error(data.detail ?? `HTTP ${response.status}`)
-      }
-      if (
-        typeof data.speech_intro !== 'string' ||
-        !data.speech_intro.trim() ||
-        typeof data.html_code !== 'string' ||
-        !data.html_code.trim()
-      ) {
-        throw new Error('错题讲解板书为空')
-      }
+      const remedial = await (prefetchedPromise ??
+        fetchQuizRemedialData(quiz, chosen))
 
       if (liveSessionRef.current !== session) return
-
-      const remedial: RemedialSegment = {
-        speech_intro: data.speech_intro.trim(),
-        html_code: data.html_code,
-        animation_trigger:
-          typeof data.animation_trigger === 'string' &&
-          data.animation_trigger.trim()
-            ? data.animation_trigger.trim()
-            : 'reveal-1',
-      }
 
       remedialRef.current = remedial
       dispatchLive({ type: 'ENTER_REMEDIAL', segment: remedial })
@@ -1921,6 +2149,54 @@ function App() {
     void playQuizFeedback('wrong', letter)
   }
 
+  /** 流式消费 SSE 并边收流边触发逐句 TTS（首句一到立刻发声，不等整段生成完）。 */
+  async function streamAndSpeak(
+    url: string,
+    body: Record<string, unknown>,
+    session: number,
+  ): Promise<string> {
+    let speakChain: Promise<void> = Promise.resolve()
+    let startedSpeaking = false
+    const queuedSentences: string[] = []
+
+    const enqueueSentence = (sentence: string) => {
+      const clean = sentence.trim()
+      if (!clean || liveSessionRef.current !== session) return
+      queuedSentences.push(clean)
+      // 提前触发该句 TTS 合成缓存，让播放队列无缝衔接
+      prefetchTts(clean, ttsSpeedRef.current)
+      speakChain = speakChain.then(async () => {
+        if (liveSessionRef.current !== session) return
+        startedSpeaking = true
+        await speakSingleSentence(clean, session)
+      })
+    }
+
+    const fullText = await streamSseText(url, body, {
+      onDelta: (_piece, accumulated) => {
+        if (liveSessionRef.current !== session) return
+        // 音频尚未开始朗读前，把首句流式蹦字实时展示在字幕区，消除等待空白感
+        if (!startedSpeaking) {
+          const latestSentence =
+            splitSentences(accumulated).at(-1) ?? accumulated
+          dispatchLive({
+            type: 'SET_CAPTION_SYNC',
+            sentence: latestSentence,
+            progress: null,
+          })
+        }
+      },
+      onSentence: enqueueSentence,
+    })
+
+    if (liveSessionRef.current !== session) return fullText
+    if (queuedSentences.length === 0 && fullText.trim()) {
+      enqueueSentence(fullText.trim())
+    }
+    await speakChain
+    return fullText
+  }
+
   async function playQuizFeedback(
     kind: 'correct' | 'wrong' | 'guess',
     chosen = '',
@@ -1938,40 +2214,61 @@ function App() {
     setLiveState('quiz-feedback')
     setLiveCaption(pickLine(THINKING_LINES))
 
-    let text = ''
+    // 预判加载：答错时并行提前请求极简错题拆解，等反馈语音播完即可零等待切换黑板
+    const prefetchedRemedial =
+      kind === 'wrong'
+        ? fetchQuizRemedialData(quiz, chosen || '未作答').catch(() => null)
+        : null
+
     try {
-      text = await requestQuizFeedback(quiz, kind, chosen)
+      await streamAndSpeak(
+        `${API_BASE_URL}/api/quiz_feedback/stream`,
+        {
+          question: quiz.question,
+          options: quiz.options,
+          correct_answer: quiz.correct_answer,
+          chosen_answer: chosen,
+          kind,
+          subject: subject.trim() || '通用课程',
+        },
+        session,
+      )
     } catch {
-      // 大模型反馈失败时，退回分镜里预生成的讲解，保证课堂不中断
-      text =
+      if (liveSessionRef.current !== session) return
+      // 流式反馈失败时立即退回预生成讲解，确保零卡顿
+      const fallbackText =
         kind === 'correct'
           ? quiz.explanation_correct
           : kind === 'wrong'
             ? quiz.explanation_wrong
             : quiz.explanation_guess
-    }
-
-    if (liveSessionRef.current !== session) return
-
-    try {
-      await speakWithTts(text, session)
-    } catch (error) {
-      if (liveSessionRef.current !== session) return
-      setLiveError(
-        error instanceof Error ? error.message : '语音播放失败',
-      )
-      setLiveState('quiz')
-      return
+      try {
+        await speakWithTts(fallbackText, session)
+      } catch (error) {
+        if (liveSessionRef.current !== session) return
+        setLiveError(
+          error instanceof Error ? error.message : '语音播放失败',
+        )
+        setLiveState('quiz')
+        return
+      }
     }
 
     if (liveSessionRef.current !== session) return
 
     if (kind === 'wrong') {
+      const readyPromise = prefetchedRemedial
+        ? prefetchedRemedial.then((item) => {
+            if (item) return item
+            return fetchQuizRemedialData(quiz, chosen || '未作答')
+          })
+        : null
       await startQuizRemedial(
         segmentIndex,
         quiz,
         chosen || '未作答',
         session,
+        readyPromise,
       )
       return
     }
@@ -2012,66 +2309,79 @@ function App() {
   }
 
   async function handleNotUnderstood() {
-    if (liveState !== 'waiting') return
+    if (liveRef.current.liveState !== 'waiting') return
 
     const segmentIndex = liveIndexRef.current
     const stepIndex = liveStepRef.current
     const segment = liveStoryboard[segmentIndex]
-    const remedial = remedialActive ? remedialRef.current : null
-    const isDynamic = Boolean(remedial || segment?.html_code)
+    const remedial = liveRef.current.remedialActive ? remedialRef.current : null
+    const isDynamic = Boolean(remedial || segment?.html_code || segment?.beats?.length)
     const step = segment?.step_by_step[stepIndex]
     if (!remedial && (!segment || (!isDynamic && !step))) return
 
     const session = liveSessionRef.current + 1
     liveSessionRef.current = session
+    clearBoardAnimWaiter()
+    audioBus.stopAll()
     setLiveError('')
     setLiveState('explaining')
     setLiveCaption(pickLine(EXPLAINING_LINES))
 
+    const payload = {
+      board_content: remedial
+        ? remedial.beats?.length
+          ? remedial.beats.map((b) => b.board).join('；')
+          : htmlToPlainText(remedial.html_code)
+        : segment?.beats?.length
+          ? segment.beats.map((b) => b.board).join('；')
+          : isDynamic
+            ? htmlToPlainText(segment?.html_code ?? '')
+            : segment?.board_content ?? '',
+      step_speech: remedial
+        ? remedial.speech_intro
+        : isDynamic
+          ? segment?.speech_intro ?? ''
+          : step?.speech_text ?? '',
+      subject: subject.trim() || '通用课程',
+    }
+
     try {
-      const response = await fetch(`${API_BASE_URL}/api/explain_again`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          board_content: remedial
-            ? htmlToPlainText(remedial.html_code)
-            : isDynamic
-              ? htmlToPlainText(segment?.html_code ?? '')
-              : segment?.board_content ?? '',
-          step_speech: remedial
-            ? remedial.speech_intro
-            : isDynamic
-              ? segment?.speech_intro ?? ''
-              : step?.speech_text ?? '',
-          subject: subject.trim() || '通用课程',
-        }),
-      })
-
-      const data = (await response.json()) as ExplainAgainResponse
-      if (!response.ok) {
-        throw new Error(data.detail ?? `HTTP ${response.status}`)
-      }
-      if (
-        typeof data.explanation !== 'string' ||
-        !data.explanation.trim()
-      ) {
-        throw new Error('重新解释接口返回内容为空')
-      }
-      if (liveSessionRef.current !== session) return
-
-      await speakWithTts(data.explanation.trim().slice(0, 1000), session)
+      // 优先走 SSE 流式极简重讲（100字以内大白话 + 首句秒播 TTS）
+      await streamAndSpeak(
+        `${API_BASE_URL}/api/explain_again/stream`,
+        payload,
+        session,
+      )
       if (liveSessionRef.current !== session) return
 
       // 重新解释完仍停留在当前步骤，等待学生再次确认
       setLiveState('waiting')
-    } catch (error) {
+    } catch (streamError) {
       if (liveSessionRef.current !== session) return
 
-      const message =
-        error instanceof Error ? error.message : '重新解释失败'
-      setLiveError(message)
-      appendMessage('assistant', pickLine(EXPLAIN_ERROR_LINES), 'teacher')
-      setLiveState('waiting')
+      // 降级回同步接口，避免浏览器代理拦截 SSE 时中断
+      try {
+        const response = await fetch(`${API_BASE_URL}/api/explain_again`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        })
+        const data = (await response.json()) as ExplainAgainResponse
+        if (!response.ok || typeof data.explanation !== 'string' || !data.explanation.trim()) {
+          throw streamError
+        }
+        if (liveSessionRef.current !== session) return
+        await speakWithTts(data.explanation.trim().slice(0, 400), session)
+        if (liveSessionRef.current !== session) return
+        setLiveState('waiting')
+      } catch (error) {
+        if (liveSessionRef.current !== session) return
+        const message =
+          error instanceof Error ? error.message : '重新解释失败'
+        setLiveError(message)
+        appendMessage('assistant', pickLine(EXPLAIN_ERROR_LINES), 'teacher')
+        setLiveState('waiting')
+      }
     }
   }
 
@@ -2222,35 +2532,6 @@ function App() {
     } catch {
       return fallback
     }
-  }
-
-  /** 随堂小测反馈：答对 / 答错 / 蒙对都由大模型现场生成 */
-  async function requestQuizFeedback(
-    quiz: StoryboardQuiz,
-    kind: 'correct' | 'wrong' | 'guess',
-    chosen: string,
-  ) {
-    const response = await fetch(`${API_BASE_URL}/api/quiz_feedback`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        question: quiz.question,
-        options: quiz.options,
-        correct_answer: quiz.correct_answer,
-        chosen_answer: chosen,
-        kind,
-        subject: subject.trim() || '通用课程',
-      }),
-    })
-
-    const data = (await response.json()) as QuizFeedbackResponse
-    if (!response.ok) {
-      throw new Error(data.detail ?? `HTTP ${response.status}`)
-    }
-    if (typeof data.reply !== 'string' || !data.reply.trim()) {
-      throw new Error('随堂反馈接口返回内容为空')
-    }
-    return data.reply.trim()
   }
 
   /** 提交打断时的问题（语音或文字），走意图识别 + 语音回答 */
@@ -2420,82 +2701,6 @@ function App() {
     ttsSpeedRef.current = speed
     setTtsSpeedState(speed)
     setTtsSpeed(speed)
-    setIsSlowMode(speed < 0.95)
-  }
-
-  /** 语速切换：慢速 0.8x ⇄ 正常 1.0x，切换后立刻用新语速重播当前这一句 */
-  async function toggleSlowMode() {
-    const nextSlow = !isSlowMode
-    const nextSpeed = nextSlow ? 0.8 : 1.0
-    changeTtsSpeed(nextSpeed)
-
-    if (!isLiveActive) return
-    if (
-      liveState === 'quiz' ||
-      liveState === 'quiz-feedback' ||
-      liveState === 'interrupting' ||
-      liveState === 'listening' ||
-      liveState === 'thinking'
-    ) {
-      return
-    }
-
-    const session = liveSessionRef.current + 1
-    liveSessionRef.current = session
-    const point = {
-      index: liveIndexRef.current,
-      step: liveStepRef.current,
-    }
-    const segment = liveStoryboard[point.index]
-    const contextText =
-      remedialActive && remedialRef.current
-        ? remedialRef.current.speech_intro
-        : segment?.html_code
-          ? segment.speech_intro
-          : point.step >= 0
-            ? segment?.step_by_step[point.step]?.speech_text ?? ''
-            : segment?.speech_text ?? ''
-    const wasPlaying =
-      liveState === 'playing' ||
-      liveState === 'explaining' ||
-      liveState === 'resuming'
-    const wasPaused = liveState === 'paused'
-
-    clearBoardAnimWaiter()
-    audioBus.stopAll()
-
-    setLiveState('thinking')
-    setLiveCaption(pickLine(THINKING_LINES))
-
-    try {
-      const result = await requestTeacherAnswer(
-        nextSlow ? '老师，能讲慢一点吗？' : '老师，可以讲快一点吗？',
-        contextText,
-      )
-      if (liveSessionRef.current !== session) return
-      setLiveState('interrupting')
-      await speakWithTts(result.answer.slice(0, 1000), session)
-    } catch {
-      // 语速已经切换成功，串场语失败不影响继续讲课
-    }
-
-    if (liveSessionRef.current !== session) return
-
-    if (wasPlaying) {
-      setLiveState('playing')
-      if (remedialActive && remedialRef.current) {
-        void playRemedialSegment(remedialRef.current, session)
-        return
-      }
-      if (point.step >= 0) {
-        void playStep(point.index, point.step, session)
-      } else {
-        void playSegmentIntro(point.index, session)
-      }
-      return
-    }
-
-    setLiveState(wasPaused ? 'paused' : 'waiting')
   }
 
   async function uploadPptFile(subjectValue: string): Promise<number> {
@@ -4109,19 +4314,58 @@ function App() {
 
                     <div className="relative mt-4">
                       {remedialActive && remedialBoard ? (
-                        <DynamicBoard
-                          key={`remedial-${remedialKey}`}
-                          htmlCode={remedialBoard.html_code}
-                          trigger={boardTrigger}
+                        remedialBoard.beats && remedialBoard.beats.length > 0 ? (
+                          <ChalkBoard
+                            key={`remedial-chalk-${remedialKey}`}
+                            beats={remedialBoard.beats}
+                            revealedCount={revealedBeatCount}
+                            activeBeatIndex={activeBeatIndex}
+                            segmentIndex={liveIndex}
+                            focusLabel={
+                              companionFocus
+                                ? `补救：${companionFocus}`
+                                : '补救板书'
+                            }
+                            label="极速补救板书"
+                            isActive={
+                              liveState === 'playing' ||
+                              liveState === 'explaining' ||
+                              liveState === 'interrupting' ||
+                              liveState === 'resuming'
+                            }
+                          />
+                        ) : (
+                          <DynamicBoard
+                            key={`remedial-${remedialKey}`}
+                            htmlCode={remedialBoard.html_code}
+                            trigger={boardTrigger}
+                            segmentIndex={liveIndex}
+                            focusLabel={
+                              companionFocus
+                                ? `补救：${companionFocus}`
+                                : '补救板书'
+                            }
+                            label="补救板书"
+                            fallbackText={remedialBoard.speech_intro}
+                            onAnimationComplete={handleBoardAnimationComplete}
+                            isActive={
+                              liveState === 'playing' ||
+                              liveState === 'explaining' ||
+                              liveState === 'interrupting' ||
+                              liveState === 'resuming'
+                            }
+                          />
+                        )
+                      ) : activeLiveSegment?.beats &&
+                        activeLiveSegment.beats.length > 0 ? (
+                        <ChalkBoard
+                          key={`chalk-${liveIndex}`}
+                          beats={activeLiveSegment.beats}
+                          revealedCount={revealedBeatCount}
+                          activeBeatIndex={activeBeatIndex}
                           segmentIndex={liveIndex}
-                          focusLabel={
-                            companionFocus
-                              ? `补救：${companionFocus}`
-                              : '补救板书'
-                          }
-                          label="补救板书"
-                          fallbackText={remedialBoard.speech_intro}
-                          onAnimationComplete={handleBoardAnimationComplete}
+                          pptPage={activeLiveSegment.ppt_page}
+                          focusLabel={liveFocus}
                           isActive={
                             liveState === 'playing' ||
                             liveState === 'explaining' ||
@@ -4177,29 +4421,23 @@ function App() {
                       )}
                     </div>
 
-                    <div className="relative mt-4 rounded-2xl border border-white/10 bg-white/[0.03] px-4 py-3">
-                      <div className="flex items-center gap-2 text-[11px] uppercase tracking-[0.18em] text-slate-500">
-                        <span className="h-1.5 w-1.5 rounded-full bg-slate-400/70" />
-                        实时字幕
-                      </div>
-                      <p
-                        key={liveCaption}
-                        className="caption-fade mt-1.5 min-h-[2.5rem] text-sm leading-6 text-slate-300"
-                      >
-                        {liveCaption ||
-                          activeStep?.speech_text ||
-                          activeLiveSegment?.speech_intro ||
-                          activeLiveSegment?.speech_text ||
-                          '点击「开始上课」，老师会一步步推导，每一步都会停下来等你确认'}
-                      </p>
-
-                      {liveFocus && (
-                        <p className="mt-2 inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-1 text-[11px] text-slate-300">
-                          <span className="h-1 w-1 rounded-full bg-slate-400" />
-                          正在聚焦：{liveFocus}
-                        </p>
-                      )}
-                    </div>
+                    <LiveCaption
+                      sentence={liveCaption}
+                      progressRatio={captionProgress}
+                      isActive={
+                        liveState === 'playing' ||
+                        liveState === 'explaining' ||
+                        liveState === 'quiz-feedback' ||
+                        liveState === 'interrupting' ||
+                        liveState === 'resuming'
+                      }
+                      focusLabel={liveFocus}
+                      placeholder={
+                        activeStep?.speech_text
+                          ? splitSentences(activeStep.speech_text)[0]
+                          : '点击「开始上课」，老师会边写板书边逐句讲解'
+                      }
+                    />
 
                     {/* 举手打断：语音没听清或麦克风不可用时，改为文字提问 */}
                     {showInterruptInput && (
@@ -4310,7 +4548,7 @@ function App() {
                           </div>
 
                           <p className="mt-2.5 text-sm leading-7 text-slate-100">
-                            {activeQuiz.question}
+                            {renderQuizInlineText(activeQuiz.question)}
                           </p>
 
                           <div className="mt-3 grid gap-2 sm:grid-cols-2">
@@ -4325,14 +4563,14 @@ function App() {
                                 'border-white/10 bg-white/[0.03] text-slate-200 hover:border-white/25 hover:bg-white/[0.07]'
                               if (revealed && isAnswer) {
                                 tone =
-                                  'border-emerald-300/35 bg-emerald-300/[0.1] text-emerald-50'
+                                  'border-emerald-300/50 bg-emerald-400/[0.14] text-emerald-50 ring-1 ring-emerald-300/30'
                               } else if (
                                 revealed &&
                                 isChosen &&
                                 !isAnswer
                               ) {
                                 tone =
-                                  'border-red-300/35 bg-red-300/[0.1] text-red-50'
+                                  'border-red-300/45 bg-red-400/[0.14] text-red-50'
                               } else if (isChosen) {
                                 tone =
                                   'border-white/40 bg-white/[0.1] text-white'
@@ -4340,16 +4578,30 @@ function App() {
 
                               return (
                                 <button
-                                  key={letter}
+                                  key={`${letter}-${index}`}
                                   type="button"
                                   onClick={() => handleQuizSelect(letter)}
                                   disabled={quizChoice !== null}
-                                  className={`flex items-start gap-2.5 rounded-xl border px-3 py-2.5 text-left text-sm leading-6 transition disabled:cursor-not-allowed ${tone}`}
+                                  className={`flex items-start justify-between gap-2.5 rounded-xl border px-3 py-2.5 text-left text-sm leading-6 transition disabled:cursor-not-allowed ${tone}`}
                                 >
-                                  <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-current/30 text-[11px] font-semibold">
-                                    {letter}
+                                  <span className="flex min-w-0 items-start gap-2.5">
+                                    <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-current/35 text-[11px] font-semibold">
+                                      {letter}
+                                    </span>
+                                    <span className="min-w-0 break-words font-mono text-[13px] leading-6">
+                                      {renderQuizInlineText(option)}
+                                    </span>
                                   </span>
-                                  <span>{option}</span>
+                                  {revealed && isAnswer && (
+                                    <span className="mt-0.5 shrink-0 rounded-full bg-emerald-400/20 px-2 py-0.5 text-[10px] font-semibold text-emerald-200">
+                                      ✓ 正确答案
+                                    </span>
+                                  )}
+                                  {revealed && isChosen && !isAnswer && (
+                                    <span className="mt-0.5 shrink-0 rounded-full bg-red-400/20 px-2 py-0.5 text-[10px] font-semibold text-red-200">
+                                      ✕ 你的选择
+                                    </span>
+                                  )}
                                 </button>
                               )
                             })}
@@ -4389,7 +4641,7 @@ function App() {
                         </div>
                       )}
 
-                    {/* 互动控制面板：懂 / 不懂 / 讲慢点 */}
+                    {/* 互动控制面板：懂 / 没听懂 */}
                     <div className="relative mt-4 rounded-2xl border border-white/10 bg-white/[0.04] p-3.5">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex items-center gap-2 text-[11px] uppercase tracking-[0.18em] text-slate-500">
@@ -4428,26 +4680,6 @@ function App() {
                           <kbd className="rounded border border-white/15 bg-white/5 px-1.5 py-0.5 text-[10px] font-normal text-slate-400">
                             R
                           </kbd>
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => void toggleSlowMode()}
-                          className={`inline-flex items-center gap-2 rounded-full border px-3.5 py-2 text-xs font-medium transition ${
-                            isSlowMode
-                              ? 'border-white/30 bg-white/[0.12] text-white'
-                              : 'border-white/15 bg-white/5 text-slate-300 hover:border-white/25 hover:text-white'
-                          }`}
-                          title={
-                            isSlowMode
-                              ? '恢复正常语速 1.0x'
-                              : '切换到慢速 0.8x，音质不失真'
-                          }
-                        >
-                          {isSlowMode ? '讲快点吧老师' : '老师讲慢点'}
-                          <span className="text-[10px] text-slate-500">
-                            {isSlowMode ? '0.8x' : '1.0x'}
-                          </span>
                         </button>
                       </div>
                     </div>

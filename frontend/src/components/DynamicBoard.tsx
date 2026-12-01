@@ -13,6 +13,9 @@ export interface BoardTrigger {
   key: number
   trigger: string
   highlightLines?: number[]
+  /** 可选增量揭晓模式：按句逐步显示前 revealCount 个动画节点（边讲边写） */
+  revealCount?: number
+  revealTotal?: number
 }
 
 export interface DynamicBoardProps {
@@ -356,10 +359,37 @@ function buildRuntime(boardId: string): string {
       }, settleMs);
     }
 
+    function playStep(raw, triggerKey, highlightLines, revealCount, revealTotal) {
+      applyHighlightLines(highlightLines);
+      var name = String(raw || 'reveal-1').replace(/[^A-Za-z0-9_-]/g, '');
+      if (!name) name = 'reveal-1';
+      var nodes = [];
+      try {
+        nodes = Array.prototype.slice.call(document.querySelectorAll('.' + name));
+      } catch (error) {}
+      if (!nodes.length) {
+        revealAll();
+        notify('board:done', { triggerKey: triggerKey || 0 });
+        return;
+      }
+      var total = Math.max(1, Number(revealTotal) || nodes.length);
+      var ratio = Math.min(1, Math.max(0, (Number(revealCount) || 1) / total));
+      var targetCount = Math.min(nodes.length, Math.max(1, Math.ceil(nodes.length * ratio)));
+      for (var i = 0; i < targetCount; i += 1) {
+        activate(nodes[i]);
+        reveal(nodes[i]);
+      }
+      notify('board:done', { triggerKey: triggerKey || 0 });
+    }
+
     window.addEventListener('message', function (event) {
       var data = event.data || {};
       if (data.type === 'board:play') {
-        play(data.trigger, data.triggerKey, data.highlightLines);
+        if (typeof data.revealCount === 'number' && data.revealCount > 0) {
+          playStep(data.trigger, data.triggerKey, data.highlightLines, data.revealCount, data.revealTotal);
+        } else {
+          play(data.trigger, data.triggerKey, data.highlightLines);
+        }
       }
     });
 
@@ -553,6 +583,8 @@ export default function DynamicBoard({
         trigger: trigger.trigger,
         triggerKey: trigger.key,
         highlightLines: activeHighlightLines,
+        revealCount: trigger.revealCount,
+        revealTotal: trigger.revealTotal,
       },
       '*',
     )

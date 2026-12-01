@@ -1,8 +1,10 @@
 """智能助手对话接口。"""
 
+import json
 import logging
 
 from fastapi import APIRouter, HTTPException
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from app.services.audio_processing import generate_remedial_segment
@@ -12,6 +14,8 @@ from app.services.chat_service import (
     companion_chat,
     explain_again,
     quiz_feedback,
+    stream_explain_again,
+    stream_quiz_feedback,
     teacher_cue,
 )
 
@@ -145,7 +149,7 @@ def companion_chat_route(payload: CompanionChatRequest) -> dict[str, object]:
 
 
 @router.post("/teacher_remedial")
-def teacher_remedial_route(payload: RemedialRequest) -> dict[str, str]:
+def teacher_remedial_route(payload: RemedialRequest) -> dict[str, object]:
     """伴读举手后，主讲老师针对薄弱点重新生成一页动态板书与讲解。"""
     question = payload.question.strip()
     if not question:
@@ -177,7 +181,7 @@ def teacher_remedial_route(payload: RemedialRequest) -> dict[str, str]:
 
 
 @router.post("/quiz_remedial")
-def quiz_remedial_route(payload: QuizRemedialRequest) -> dict[str, str]:
+def quiz_remedial_route(payload: QuizRemedialRequest) -> dict[str, object]:
     """学生答错随堂小测后，主讲老师用更耐心、更拆解的方式重讲。"""
     question = payload.question.strip()
     if not question:
@@ -281,6 +285,54 @@ def explain_again_route(payload: ExplainAgainRequest) -> dict[str, str]:
     return {"explanation": explanation}
 
 
+def _sse_pack(payload: dict[str, object]) -> str:
+    return f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
+
+
+@router.post("/explain_again/stream")
+def explain_again_stream_route(payload: ExplainAgainRequest) -> StreamingResponse:
+    """流式极简重讲（SSE）：首字秒出，供前端实时打字机与首句跟播 TTS。"""
+    board_content = payload.board_content.strip()
+    step_speech = payload.step_speech.strip()
+    if not board_content and not step_speech:
+        raise HTTPException(
+            status_code=400,
+            detail="缺少当前板书或讲解内容，无法重新解释",
+        )
+
+    subject = payload.subject.strip() or "通用课程"
+
+    def event_gen():
+        chunks: list[str] = []
+        try:
+            for piece in stream_explain_again(
+                board_content=board_content,
+                step_speech=step_speech,
+                subject=subject,
+            ):
+                chunks.append(piece)
+                yield _sse_pack({"type": "delta", "text": piece})
+            full_text = "".join(chunks).strip()
+            if not full_text:
+                yield _sse_pack({"type": "error", "detail": "重新解释返回为空"})
+                return
+            yield _sse_pack({"type": "done", "text": full_text})
+        except Exception as exc:  # noqa: BLE001 SSE 内异常转事件通知前端
+            logger.exception("流式重新解释调用失败")
+            yield _sse_pack(
+                {"type": "error", "detail": str(exc) or "重新解释服务暂时不可用"}
+            )
+
+    return StreamingResponse(
+        event_gen(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
 @router.post("/quiz_feedback")
 def quiz_feedback_route(payload: QuizFeedbackRequest) -> dict[str, str]:
     """随堂小测作答后的现场反馈，由大模型根据答题情况动态生成。"""
@@ -311,6 +363,56 @@ def quiz_feedback_route(payload: QuizFeedbackRequest) -> dict[str, str]:
         ) from exc
 
     return {"reply": reply}
+
+
+@router.post("/quiz_feedback/stream")
+def quiz_feedback_stream_route(payload: QuizFeedbackRequest) -> StreamingResponse:
+    """流式随堂小测反馈（SSE）：实现极速首字与逐句跟播。"""
+    kind = payload.kind.strip().lower()
+    if kind not in {"correct", "wrong", "guess"}:
+        raise HTTPException(status_code=400, detail="答题情况不合法")
+
+    question = payload.question.strip()
+    if not question:
+        raise HTTPException(status_code=400, detail="题目不能为空")
+
+    options = [option.strip() for option in payload.options if option.strip()]
+    correct_answer = payload.correct_answer.strip().upper()
+    chosen_answer = payload.chosen_answer.strip().upper()
+    subject = payload.subject.strip() or "通用课程"
+
+    def event_gen():
+        chunks: list[str] = []
+        try:
+            for piece in stream_quiz_feedback(
+                question=question,
+                options=options,
+                correct_answer=correct_answer,
+                chosen_answer=chosen_answer,
+                kind=kind,
+                subject=subject,
+            ):
+                chunks.append(piece)
+                yield _sse_pack({"type": "delta", "text": piece})
+            full_text = "".join(chunks).strip()
+            if not full_text:
+                yield _sse_pack({"type": "error", "detail": "随堂反馈返回为空"})
+                return
+            yield _sse_pack({"type": "done", "text": full_text})
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("流式随堂反馈调用失败")
+            yield _sse_pack(
+                {"type": "error", "detail": str(exc) or "随堂反馈暂时不可用"}
+            )
+
+    return StreamingResponse(
+        event_gen(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 @router.post("/teacher_cue")

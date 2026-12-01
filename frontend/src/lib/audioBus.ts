@@ -1,4 +1,4 @@
-import { playTts, type TtsPlayback } from './tts'
+import { playTts, type TtsPlayback, type TtsProgress } from './tts'
 
 export type AudioChannel = 'teacher' | 'companion' | 'system'
 
@@ -14,6 +14,7 @@ export interface AudioBusPlayOptions {
   speed?: number
   messageId?: string | null
   onStarted?: () => void
+  onProgress?: (progress: TtsProgress) => void
 }
 
 type AudioBusListener = (snapshot: AudioBusSnapshot) => void
@@ -88,7 +89,15 @@ export class AudioBus {
     }
 
     const token = this.stopAll()
-    const playback = playTts(trimmed, { speed: options.speed })
+    const playback = playTts(trimmed, {
+      speed: options.speed,
+      onProgress: options.onProgress
+        ? (progress) => {
+            if (this.generation !== token) return
+            options.onProgress?.(progress)
+          }
+        : undefined,
+    })
 
     // 二次校验：防止同步阶段被更高优先级中断抢占
     if (this.generation !== token) {
