@@ -1206,13 +1206,15 @@ def _build_storyboard_prompt(
         '   - "html_code"：这一屏的动态板书，一段自包含的 HTML+CSS 字符串，'
         "具体要求见第 5 条；\n"
         '   - "animation_trigger"：一个 CSS 类名，只允许字母、数字和连字符，'
-        "例如 reveal-line-1。它必须出现在 html_code 中；"
-        "前端会在 speech_intro 播完后给这个类加上 is-active；\n"
-        '   - "beats"：【重要·按句动态板书数组】把本分镜拆成 4 到 6 个极细颗粒度教学节拍，'
-        "做到「说一句，黑板同步浮现一条极简重点」；每条是一个对象：\n"
-        '       · "speech"：这一句口播（18 到 55 个中文字符，纯口语，无 Markdown/括号）；\n'
-        '       · "board"：同步浮现的极简关键词板书（4 到 22 个字！绝不抄长句！'
-        "如「指针 = 内存地址」「&a → 取变量地址」「*p → 解引用取值」）；\n"
+        "例如 reveal-line-1。它必须出现在 html_code 中；\n"
+        '   - "beats"：【核心·基于关键字触发的动态板书数组】把本分镜拆成 3 到 6 个知识点节拍，'
+        "做到「老师一说到这个词，对应极简板书瞬间生长出来」；每条是一个对象：\n"
+        '       · "speech_text"：对应这一步的口播原话（18 到 55 个中文字符，纯口语，无 Markdown/括号）；\n'
+        '       · "board_html"：极简瞬时板书 HTML 片段（只用大字、高亮 <mark>、<code>、<strong>，'
+        '绝不写 <style> 或复杂大段代码），例如 "<div class=\'board-item\'>指针 = <mark>内存地址</mark></div>"；\n'
+        '       · "trigger_keywords"：2 到 4 个触发关键词或同义词数组（必须在 speech_text 中真实出现！），'
+        '例如 ["指针", "内存地址", "本质"]。同一分镜内不同 beat 的 trigger_keywords 必须彼此区分，'
+        "确保听到哪句的关键词才触发哪块板书；\n"
         '       · "kind"：类型标签，只能是 "concept"、"formula"、"code"、"warning"、"step" 之一；\n'
         '   - "ppt_page"：可选整数，若 PPT 大纲中包含「## 第 N 页」且本分镜对应其中某页，'
         "填写对应正整数页码（如 3），无对应 PPT 时填 null；\n"
@@ -1342,6 +1344,29 @@ def _normalize_steps(raw_steps: object) -> list[dict[str, object]]:
 
 
 BEAT_KINDS = {"concept", "formula", "code", "warning", "step"}
+STOP_KEYWORDS = {
+    "这个",
+    "那个",
+    "就是",
+    "其实",
+    "一块",
+    "一个",
+    "我们",
+    "大家",
+    "可以",
+    "怎么",
+    "什么",
+    "这里",
+    "那里",
+    "如果",
+    "因为",
+    "所以",
+    "但是",
+    "然后",
+    "因此",
+    "比如",
+    "例如",
+}
 
 
 def _clean_quiz_display_text(raw: object) -> str:
@@ -1357,27 +1382,130 @@ def _clean_quiz_display_text(raw: object) -> str:
     return text
 
 
-def _normalize_beats(raw_beats: object) -> list[dict[str, str]]:
-    """清洗按句拆分的教学节拍数组：每句口播严格对应一条极简关键词板书。"""
+def _sanitize_board_item_html(raw: object) -> str:
+    """清洗极简板书项 HTML：移除脚本/样式/事件处理器，保留 <mark>/<code>/<strong> 等轻量排版标签。"""
+    text = str(raw or "").strip()
+    if not text:
+        return ""
+    cleaned = SCRIPT_TAG_PATTERN.sub("", text)
+    cleaned = re.sub(
+        r"<(?:style|iframe|object|embed)\b[^>]*>[\s\S]*?</(?:style|iframe|object|embed)>",
+        "",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    cleaned = re.sub(
+        r"<(?:style|iframe|object|embed)\b[^>]*/?>",
+        "",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    cleaned = EVENT_HANDLER_PATTERN.sub("", cleaned)
+    cleaned = JAVASCRIPT_URL_PATTERN.sub("", cleaned).strip()
+    if not cleaned:
+        return ""
+    if "<" not in cleaned:
+        return f'<div class="board-item">{html.escape(cleaned[:120])}</div>'
+    return cleaned[:600]
+
+
+def _extract_fallback_keywords(board_text: str, speech_text: str) -> list[str]:
+    """当大模型未提供 trigger_keywords 时，从板书与口播文本自动抽取兜底关键词。"""
+    candidates: list[str] = []
+    seen: set[str] = set()
+    for source in (board_text, speech_text):
+        for token in re.findall(
+            r"[A-Za-z_][A-Za-z0-9_*&.\->]*|[\u4e00-\u9fff]{2,8}", source or ""
+        ):
+            kw = token.strip()
+            if len(kw) < 2 or len(kw) > 16 or kw in STOP_KEYWORDS:
+                continue
+            low = kw.lower()
+            if low in seen:
+                continue
+            seen.add(low)
+            candidates.append(kw)
+            if len(candidates) >= 4:
+                return candidates
+    return candidates
+
+
+def _normalize_trigger_keywords(
+    raw: object,
+    board_text: str,
+    speech_text: str,
+) -> list[str]:
+    """清洗关键词/同义词数组，缺失时自动回退关键词提取。"""
+    keywords: list[str] = []
+    seen: set[str] = set()
+    if isinstance(raw, list):
+        for item in raw:
+            kw = str(item or "").strip()
+            if not kw or len(kw) > 24:
+                continue
+            low = kw.lower()
+            if low in seen:
+                continue
+            seen.add(low)
+            keywords.append(kw)
+            if len(keywords) >= 6:
+                break
+
+    if keywords:
+        return keywords
+    return _extract_fallback_keywords(board_text, speech_text)
+
+
+def _normalize_beats(raw_beats: object) -> list[dict[str, object]]:
+    """清洗基于关键字触发的板书节拍数组，兼容新旧字段格式。"""
     if not isinstance(raw_beats, list):
         return []
 
-    beats: list[dict[str, str]] = []
+    beats: list[dict[str, object]] = []
     for item in raw_beats:
         if not isinstance(item, dict):
             continue
-        speech_raw = HTML_TAG_PATTERN.sub(" ", str(item.get("speech") or ""))
-        speech = _strip_markdown(speech_raw)
-        board = _clean_quiz_display_text(item.get("board"))
-        if not speech or not board:
+
+        raw_speech = item.get("speech_text") or item.get("speech") or ""
+        speech_raw = HTML_TAG_PATTERN.sub(" ", str(raw_speech))
+        speech_text = _strip_markdown(speech_raw)[:220]
+
+        raw_html = item.get("board_html") or ""
+        raw_board = item.get("board") or ""
+        board_html = _sanitize_board_item_html(raw_html or raw_board)
+        if not board_html:
             continue
+
+        board_plain = _clean_quiz_display_text(
+            HTML_TAG_PATTERN.sub(" ", board_html)
+        )[:100]
+        if not board_plain:
+            board_plain = _clean_quiz_display_text(raw_board)[:100]
+        if not board_plain:
+            continue
+
+        trigger_keywords = _normalize_trigger_keywords(
+            item.get("trigger_keywords"),
+            board_plain,
+            speech_text,
+        )
+        # 既没有独立口播也没有触发关键词的空条目跳过
+        if not speech_text and not trigger_keywords:
+            continue
+
         kind = str(item.get("kind") or "concept").strip().lower()
         if kind not in BEAT_KINDS:
             kind = "concept"
+
+        beat_id = f"beat-{len(beats) + 1}"
         beats.append(
             {
-                "speech": speech[:180],
-                "board": board[:80],
+                "id": beat_id,
+                "speech_text": speech_text,
+                "speech": speech_text,
+                "board_html": board_html,
+                "board": board_plain,
+                "trigger_keywords": trigger_keywords,
                 "kind": kind,
             }
         )
@@ -1387,10 +1515,10 @@ def _normalize_beats(raw_beats: object) -> list[dict[str, str]]:
 
 
 def _render_beats_to_html(
-    beats: list[dict[str, str]],
+    beats: list[dict[str, object]],
     trigger: str = "reveal-beat",
 ) -> str:
-    """将极简 beats 渲染为干净疏朗的自包含 HTML 快照（兼顾收藏回放与零语法错误）。"""
+    """将 beats 渲染为干净疏朗的自包含 HTML 快照（兼顾收藏回放与零语法错误）。"""
     safe_trigger = TRIGGER_UNSAFE_PATTERN.sub("", trigger or "reveal-beat") or "reveal-beat"
     kind_badges = {
         "concept": "核心概念",
@@ -1401,9 +1529,11 @@ def _render_beats_to_html(
     }
     cards: list[str] = []
     for idx, beat in enumerate(beats):
-        kind = beat.get("kind", "concept")
+        kind = str(beat.get("kind") or "concept")
         badge = kind_badges.get(kind, "重点")
-        text = html.escape(beat.get("board", ""))
+        item_html = str(beat.get("board_html") or "").strip()
+        if not item_html:
+            item_html = html.escape(str(beat.get("board") or ""))
         is_code = kind in {"code", "formula"}
         border = "#f3c969" if kind in {"warning", "concept", "formula"} else "rgba(255,255,255,0.18)"
         font_family = "Cascadia Code,Consolas,monospace" if is_code else "inherit"
@@ -1414,14 +1544,15 @@ def _render_beats_to_html(
             f'<div style="font-size:12px;color:#94a3b8;margin-bottom:6px;letter-spacing:0.08em;">'
             f'{html.escape(badge)}</div>'
             f'<div style="font-size:20px;line-height:1.5;color:#f4f4f5;font-family:{font_family};">'
-            f'{text}</div></div>'
+            f'{item_html}</div></div>'
         )
     return (
         f'<style>.{safe_trigger}{{opacity:0;transform:translateY(8px);}}'
         f'.{safe_trigger}.is-active{{animation:beatIn .45s ease forwards;'
         f'animation-delay:calc(var(--i) * 110ms);}}'
         f'@keyframes beatIn{{from{{opacity:0;transform:translateY(8px);}}'
-        f'to{{opacity:1;transform:none;}}}}</style>'
+        f'to{{opacity:1;transform:none;}}}}'
+        f'mark{{background:rgba(243,201,105,0.22);color:#fde68a;padding:1px 6px;border-radius:4px;}}</style>'
         f'<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));'
         f'gap:18px;padding:12px 4px;">{"".join(cards)}</div>'
     )
@@ -1606,7 +1737,9 @@ def _normalize_storyboard(items: list[object]) -> list[dict[str, object]]:
         speech_intro = _strip_markdown(speech_source)
         beats = _normalize_beats(item.get("beats"))
         if beats and not speech_intro:
-            speech_intro = "".join(beat["speech"] for beat in beats)
+            speech_intro = "".join(
+                str(beat.get("speech_text") or "") for beat in beats
+            )
 
         html_code = _sanitize_board_html(str(item.get("html_code") or ""))
         if beats and not html_code:
@@ -1891,14 +2024,17 @@ def _build_remedial_prompt(
     return (
         f"{TEACHER_AUTHOR}\n\n"
         f"你正在 1v1 直播讲授 {subject}。{scene}\n"
-        "【极速极简重讲要求】\n"
-        "1. 速度优先！总口播严格控制在 80 到 120 个汉字以内，只拆成 3 到 4 个短句节拍。\n"
-        "2. 每条节拍的 board 必须是 4 到 20 字的极简关键词/公式/代码（保留 *、& 等符号），绝不写长句！\n"
+        "【极速极简重讲 + 关键字触发板书要求】\n"
+        "1. 速度优先！总口播控制在 80 到 120 个汉字以内，拆成 3 到 4 个短句节拍。\n"
+        "2. 每条的 board_html 必须极简（大字、高亮 <mark>、<code>），绝不写 <style> 或长句；\n"
+        "3. 每条必须带 2 到 3 个在 speech_text 中真实出现的 trigger_keywords（且不同条之间关键词尽量不重复），"
+        "确保老师说到哪句的词就触发哪块板书！\n"
         f"{retry_part}"
         "只输出一个 JSON 对象，不要解释、不要代码围栏，格式如下：\n"
-        '{"beats": [{"speech": "这一句大白话（20-35字，纯口语无符号）", '
-        '"board": "对应极简关键词板书（4-20字）", '
-        '"kind": "concept 或 formula 或 code 或 warning 或 step"}]}\n\n'
+        '{"beats": [{"speech_text": "这个指针的本质其实就是一块内存地址。", '
+        '"board_html": "<div class=\'board-item\'>指针 = <mark>内存地址</mark></div>", '
+        '"trigger_keywords": ["指针", "内存地址", "本质"], '
+        '"kind": "concept"}]}\n\n'
         f"## 聚焦薄弱点\n{focus.strip()[:160] or '当前卡壳知识点'}\n\n"
         f"## 学生问题 / 错题\n{question.strip()[:600]}\n\n"
         f"## 刚才讲的内容\n{lecture_context.strip()[:500] or '（无）'}\n\n"
@@ -1914,7 +2050,7 @@ def generate_remedial_segment(
     note_context: str = "",
     source: str = "companion",
 ) -> dict[str, object]:
-    """主讲李老师极速补救重讲：输出极简 beats 并自动拼装板书，压进 10 秒内返回。"""
+    """主讲李老师极速补救重讲：输出关键字触发 beats 并自动拼装板书，压进 10 秒内返回。"""
     retry_note = ""
     for _ in range(2):
         prompt = _build_remedial_prompt(
@@ -1929,7 +2065,7 @@ def generate_remedial_segment(
         raw = llm_complete(
             prompt=prompt,
             temperature=0.65,
-            max_tokens=512,
+            max_tokens=768,
             timeout=settings.FAST_LLM_TIMEOUT,
             expect_json=True,
             json_root="object",
@@ -1944,18 +2080,20 @@ def generate_remedial_segment(
             data = _extract_json_object(raw)
         except (ValueError, json.JSONDecodeError):
             retry_note = (
-                '请只输出 JSON：{"beats":[{"speech":"...","board":"...","kind":"concept"}]}'
+                '请只输出 JSON：{"beats":[{"speech_text":"...","board_html":"<div class=\'board-item\'>...</div>","trigger_keywords":["..."],"kind":"concept"}]}'
             )
             continue
 
         beats = _normalize_beats(data.get("beats"))
         if beats:
-            speech_intro = "".join(beat["speech"] for beat in beats)
+            speech_intro = "".join(
+                str(beat.get("speech_text") or "") for beat in beats
+            )
             trigger = "reveal-remedial"
             html_code = _render_beats_to_html(beats, trigger)
             print(
-                f"[REMEDIAL] 极速生成补救板书：重点={focus[:40]}，"
-                f"{len(beats)} 句节拍，口播 {len(speech_intro)} 字"
+                f"[REMEDIAL] 极速生成关键字板书：重点={focus[:40]}，"
+                f"{len(beats)} 节拍，口播 {len(speech_intro)} 字"
             )
             return {
                 "speech_intro": speech_intro[:400],

@@ -85,6 +85,29 @@ body {
   animation: caption-blink 0.9s steps(1, end) infinite;
 }
 
+.chalk-board-html .board-item {
+  font-size: 1.15rem;
+  line-height: 1.65;
+  color: #f4f4f5;
+}
+
+.chalk-board-html mark {
+  background: rgba(243, 201, 105, 0.22);
+  color: #fde68a;
+  padding: 1px 7px;
+  border-radius: 6px;
+}
+
+.chalk-board-html code {
+  font-family: 'Cascadia Code', 'JetBrains Mono', Consolas, ui-monospace,
+    monospace;
+  background: rgba(255, 255, 255, 0.08);
+  color: #e2e8f0;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 0.95em;
+}
+
 .board-mermaid svg {
   max-width: 100%;
   height: auto;

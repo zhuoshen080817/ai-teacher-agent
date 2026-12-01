@@ -1,5 +1,5 @@
 import type { BoardTrigger } from '../components/DynamicBoard'
-import type { TeachingBeat } from '../components/ChalkBoard'
+import type { KeywordMatchHit, TeachingBeat } from './keywordTrigger'
 
 export type LiveState =
   | 'idle'
@@ -43,8 +43,10 @@ export interface LiveMachineState {
   liveStepIndex: number
   liveCaption: string
   captionProgress: number | null
-  revealedBeatCount: number
-  activeBeatIndex: number
+  triggeredBeatIds: string[]
+  triggeredKeywordMap: Record<string, string>
+  activeBeatId: string | null
+  activeSentenceKeywords: string[]
   liveError: string
   liveFocus: string
   liveHighlightLines: number[]
@@ -70,8 +72,10 @@ export const initialLiveState: LiveMachineState = {
   liveStepIndex: -1,
   liveCaption: '',
   captionProgress: null,
-  revealedBeatCount: 0,
-  activeBeatIndex: -1,
+  triggeredBeatIds: [],
+  triggeredKeywordMap: {},
+  activeBeatId: null,
+  activeSentenceKeywords: [],
   liveError: '',
   liveFocus: '',
   liveHighlightLines: [],
@@ -95,8 +99,10 @@ export type LiveAction =
   | { type: 'SET_STATE'; liveState: LiveState }
   | { type: 'SET_POSITION'; index: number; step: number }
   | { type: 'SET_CAPTION'; caption: string }
-  | { type: 'SET_CAPTION_SYNC'; sentence: string; progress: number | null }
-  | { type: 'SET_BOARD_BEAT'; revealedCount: number; activeIndex: number }
+  | { type: 'SET_CAPTION_SYNC'; sentence: string; progress: number | null; resetKeywords?: boolean }
+  | { type: 'TRIGGER_BOARD_ITEMS'; hits: KeywordMatchHit[] }
+  | { type: 'REVEAL_REMAINING_BEATS'; ids: string[] }
+  | { type: 'CLEAR_BOARD' }
   | { type: 'SET_ERROR'; error: string }
   | { type: 'SET_FOCUS'; focus: string }
   | { type: 'SET_HIGHLIGHT_LINES'; lines: number[] }
@@ -164,32 +170,85 @@ export function liveReducer(
             : false,
       }
     case 'SET_POSITION':
-      // 换页（分镜切换）时强制清空上一页板书状态，确保页面彻底擦除
+      // 换页（切换分镜）时强制擦除上一页板书与触发记录
       return {
         ...state,
         liveIndex: action.index,
         liveStepIndex: action.step,
         ...(action.index !== state.liveIndex
           ? {
-              revealedBeatCount: 0,
-              activeBeatIndex: -1,
+              triggeredBeatIds: [],
+              triggeredKeywordMap: {},
+              activeBeatId: null,
+              activeSentenceKeywords: [],
               captionProgress: null,
             }
           : {}),
       }
     case 'SET_CAPTION':
-      return { ...state, liveCaption: action.caption, captionProgress: null }
+      return {
+        ...state,
+        liveCaption: action.caption,
+        captionProgress: null,
+        activeSentenceKeywords: [],
+      }
     case 'SET_CAPTION_SYNC':
       return {
         ...state,
         liveCaption: action.sentence,
         captionProgress: action.progress,
+        ...(action.resetKeywords ? { activeSentenceKeywords: [] } : {}),
       }
-    case 'SET_BOARD_BEAT':
+    case 'TRIGGER_BOARD_ITEMS': {
+      if (action.hits.length === 0) return state
+      const existing = new Set(state.triggeredBeatIds)
+      const nextIds = [...state.triggeredBeatIds]
+      const nextMap = { ...state.triggeredKeywordMap }
+      const nextSentenceKeywords = [...state.activeSentenceKeywords]
+      let latestId = state.activeBeatId
+
+      for (const hit of action.hits) {
+        if (!existing.has(hit.id)) {
+          existing.add(hit.id)
+          nextIds.push(hit.id)
+          nextMap[hit.id] = hit.keyword
+          latestId = hit.id
+        }
+        if (hit.keyword && !nextSentenceKeywords.includes(hit.keyword)) {
+          nextSentenceKeywords.push(hit.keyword)
+        }
+      }
+
       return {
         ...state,
-        revealedBeatCount: action.revealedCount,
-        activeBeatIndex: action.activeIndex,
+        triggeredBeatIds: nextIds,
+        triggeredKeywordMap: nextMap,
+        activeBeatId: latestId,
+        activeSentenceKeywords: nextSentenceKeywords,
+      }
+    }
+    case 'REVEAL_REMAINING_BEATS': {
+      const existing = new Set(state.triggeredBeatIds)
+      const added = action.ids.filter((id) => id && !existing.has(id))
+      if (added.length === 0) return state
+      const nextMap = { ...state.triggeredKeywordMap }
+      for (const id of added) {
+        if (!nextMap[id]) nextMap[id] = '本页小结'
+      }
+      return {
+        ...state,
+        triggeredBeatIds: [...state.triggeredBeatIds, ...added],
+        triggeredKeywordMap: nextMap,
+        activeBeatId: added[added.length - 1],
+      }
+    }
+    case 'CLEAR_BOARD':
+      return {
+        ...state,
+        triggeredBeatIds: [],
+        triggeredKeywordMap: {},
+        activeBeatId: null,
+        activeSentenceKeywords: [],
       }
     case 'SET_ERROR':
       return { ...state, liveError: action.error }
@@ -273,8 +332,10 @@ export function liveReducer(
         remedialBoard: action.segment,
         remedialActive: true,
         remedialKey: state.remedialKey + 1,
-        revealedBeatCount: 0,
-        activeBeatIndex: -1,
+        triggeredBeatIds: [],
+        triggeredKeywordMap: {},
+        activeBeatId: null,
+        activeSentenceKeywords: [],
         captionProgress: null,
       }
     case 'END_ESCALATION_LOADING':
@@ -302,9 +363,10 @@ export function liveReducer(
         companionRaised: false,
         companionFocus: '',
         boardTrigger: null,
-        revealedBeatCount: 0,
-        activeBeatIndex: -1,
-        captionProgress: null,
+        triggeredBeatIds: [],
+        triggeredKeywordMap: {},
+        activeBeatId: null,
+        activeSentenceKeywords: [],
         quizChoice: null,
         quizVerdict: null,
         showInterruptInput: false,
@@ -328,9 +390,10 @@ export function liveReducer(
         ...state,
         isPreparing: false,
         boardTrigger: null,
-        revealedBeatCount: 0,
-        activeBeatIndex: -1,
-        captionProgress: null,
+        triggeredBeatIds: [],
+        triggeredKeywordMap: {},
+        activeBeatId: null,
+        activeSentenceKeywords: [],
         showInterruptInput: false,
         isEscalating: false,
         remedialMode: 'companion',

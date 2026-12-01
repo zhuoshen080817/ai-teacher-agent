@@ -13,23 +13,31 @@
       "ppt_page": 1,
       "beats": [
         {
-          "speech": "好，咱们先从最根儿上的东西聊起，指针的本质其实就是内存地址啊。",
-          "board": "指针 = 内存地址",
+          "id": "beat-1",
+          "speech_text": "好，咱们先从最根儿上的东西聊起，指针的本质其实就是一块内存地址啊。",
+          "board_html": "<div class='board-item'>指针 = <mark>内存地址</mark></div>",
+          "trigger_keywords": ["指针", "本质", "内存地址"],
           "kind": "concept"
         },
         {
-          "speech": "就像快递柜里每个格子都有编号，指针里放的就是编号，不是包裹本身。",
-          "board": "p 存地址 0x100，不存原值",
+          "id": "beat-2",
+          "speech_text": "就像快递柜里每个格子都有编号，指针里放的就是那个编号，不是包裹本身。",
+          "board_html": "<div class='board-item'><code>p</code> 存编号 <mark>0x100</mark>，不存原值</div>",
+          "trigger_keywords": ["快递柜", "编号", "包裹"],
           "kind": "step"
         },
         {
-          "speech": "声明时写 int *p，星号表示这是个指向整型变量的指针。",
-          "board": "int *p = &a;",
+          "id": "beat-3",
+          "speech_text": "声明时写上 int *p，星号表示这是一个指向整型变量的门牌变量。",
+          "board_html": "<div class='board-item'><code>int *p = &amp;a;</code></div>",
+          "trigger_keywords": ["int *p", "星号", "声明"],
           "kind": "code"
         },
         {
-          "speech": "而指针的类型决定了顺着地址取值时读几个字节，以及 p 加一跨多大步子。",
-          "board": "p + 1 步长 = sizeof(int)",
+          "id": "beat-4",
+          "speech_text": "而类型决定了顺着地址取值时读几个字节，以及 p 加一往前走多大步长。",
+          "board_html": "<div class='board-item'><code>p + 1</code> 步长 = <mark>sizeof(类型)</mark></div>",
+          "trigger_keywords": ["字节", "步长", "类型"],
           "kind": "formula"
         }
       ],
@@ -55,18 +63,24 @@
       "ppt_page": 2,
       "beats": [
         {
-          "speech": "来，咱们看个经典大坑，swap 交换函数，很多同学写完运行发现俩数根本没换。",
-          "board": "void swap(int a, int b)",
+          "id": "beat-1",
+          "speech_text": "来，咱们看个经典大坑，swap 交换函数，很多同学写完运行发现俩数根本没换。",
+          "board_html": "<div class='board-item'><code>void swap(int a, int b)</code></div>",
+          "trigger_keywords": ["swap", "交换函数", "没换"],
           "kind": "code"
         },
         {
-          "speech": "因为 C 语言默认是值传递，传进去的只是实参的一份副本，像给了钥匙照片。",
-          "board": "值传递 = 复制副本",
+          "id": "beat-2",
+          "speech_text": "因为 C 语言默认是值传递，传进去的只是实参的一份副本，像给了钥匙照片。",
+          "board_html": "<div class='board-item'>值传递 = <mark>复制副本</mark></div>",
+          "trigger_keywords": ["值传递", "副本", "钥匙照片"],
           "kind": "concept"
         },
         {
-          "speech": "函数里折腾完一结束副本就销毁，外面的原变量纹丝不动。",
-          "board": "交换副本 → 外部变量不变",
+          "id": "beat-3",
+          "speech_text": "函数里折腾完一结束副本就销毁，外面的原变量纹丝不动。",
+          "board_html": "<div class='board-item'>只换副本 → <mark>原变量不变</mark></div>",
+          "trigger_keywords": ["销毁", "原变量", "纹丝不动"],
           "kind": "warning"
         }
       ],
@@ -80,18 +94,24 @@
       "ppt_page": 3,
       "beats": [
         {
-          "speech": "想真把外面的变量换掉，别给副本，直接把地址传进去找到本尊改它。",
-          "board": "void swap(int *a, int *b)",
+          "id": "beat-1",
+          "speech_text": "想真把外面的变量换掉，别给副本，直接把地址传进去找到本尊改它。",
+          "board_html": "<div class='board-item'><code>void swap(int *a, int *b)</code></div>",
+          "trigger_keywords": ["传地址", "地址传进去", "本尊"],
           "kind": "code"
         },
         {
-          "speech": "动手前必须先判空，拿着野指针去写程序当场就崩。",
-          "board": "if (!a || !b) return;",
+          "id": "beat-2",
+          "speech_text": "动手前必须先判空，拿着野指针去写程序当场就崩。",
+          "board_html": "<div class='board-item'><code>if (!a || !b) return;</code> <mark>先判空</mark></div>",
+          "trigger_keywords": ["判空", "野指针"],
           "kind": "warning"
         },
         {
-          "speech": "然后用星号解引用直接操作原内存，交换就真正生效了。",
-          "board": "int t = *a; *a = *b; *b = t;",
+          "id": "beat-3",
+          "speech_text": "然后用星号解引用直接操作原内存，交换就真正生效了。",
+          "board_html": "<div class='board-item'><code>int t = *a; *a = *b; *b = t;</code></div>",
+          "trigger_keywords": ["解引用", "原内存", "生效"],
           "kind": "formula"
         }
       ],

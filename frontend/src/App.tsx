@@ -16,6 +16,12 @@ import ChalkBoard, {
 import LiveCaption from './components/LiveCaption'
 import MarkdownView from './components/MarkdownView'
 import { audioBus } from './lib/audioBus'
+import {
+  extractFallbackKeywords,
+  matchKeywordTriggers,
+  sanitizeBoardItemHtml,
+  sliceSpokenText,
+} from './lib/keywordTrigger'
 import { splitSentences, streamSseText } from './lib/sentenceSync'
 import {
   initialLiveState,
@@ -416,17 +422,62 @@ function normalizeBeats(value: unknown): TeachingBeat[] {
   for (const item of value) {
     if (!item || typeof item !== 'object') continue
     const record = item as Record<string, unknown>
-    const speech =
-      typeof record.speech === 'string' ? record.speech.trim() : ''
-    const board =
-      typeof record.board === 'string' ? record.board.trim() : ''
-    if (!speech || !board) continue
+    const rawSpeech =
+      typeof record.speech_text === 'string'
+        ? record.speech_text
+        : typeof record.speech === 'string'
+          ? record.speech
+          : ''
+    const speechText = rawSpeech.trim()
+
+    const rawBoardHtml =
+      typeof record.board_html === 'string'
+        ? record.board_html.trim()
+        : typeof record.board === 'string'
+          ? record.board.trim()
+          : ''
+    const boardHtml = sanitizeBoardItemHtml(rawBoardHtml)
+    if (!boardHtml) continue
+
+    const boardPlain = (
+      typeof record.board === 'string' && record.board.trim()
+        ? record.board.trim()
+        : htmlToPlainText(boardHtml)
+    ).trim()
+    if (!boardPlain) continue
+
+    const rawKeywords = Array.isArray(record.trigger_keywords)
+      ? record.trigger_keywords
+          .filter((k): k is string => typeof k === 'string')
+          .map((k) => k.trim())
+          .filter((k) => k.length > 0 && k.length <= 24)
+      : []
+    const triggerKeywords =
+      rawKeywords.length > 0
+        ? Array.from(new Set(rawKeywords)).slice(0, 6)
+        : extractFallbackKeywords(boardPlain, speechText)
+
+    if (!speechText && triggerKeywords.length === 0) continue
+
     const rawKind =
       typeof record.kind === 'string'
         ? (record.kind.trim().toLowerCase() as BeatKind)
         : 'concept'
     const kind: BeatKind = VALID_BEAT_KINDS.has(rawKind) ? rawKind : 'concept'
-    beats.push({ speech, board, kind })
+    const id =
+      typeof record.id === 'string' && record.id.trim()
+        ? record.id.trim()
+        : `beat-${beats.length + 1}`
+
+    beats.push({
+      id,
+      speech_text: speechText,
+      speech: speechText,
+      board_html: boardHtml,
+      board: boardPlain,
+      trigger_keywords: triggerKeywords,
+      kind,
+    })
     if (beats.length >= 10) break
   }
   return beats
@@ -487,7 +538,7 @@ function normalizeStoryboard(value: unknown): StoryboardSegment[] {
       typeof record.html_code === 'string' ? record.html_code.trim() : ''
     const beats = normalizeBeats(record.beats)
     const effectiveSpeech =
-      speechIntro || beats.map((beat) => beat.speech).join('')
+      speechIntro || beats.map((beat) => beat.speech_text || beat.speech).join('')
     const effectiveHtml =
       htmlCode || (beats.length > 0 ? beatsToStaticHtml(beats) : '')
     const pptPage = normalizePptPage(record.ppt_page)
@@ -693,8 +744,10 @@ function App() {
     liveStepIndex,
     liveCaption,
     captionProgress,
-    revealedBeatCount,
-    activeBeatIndex,
+    triggeredBeatIds,
+    triggeredKeywordMap,
+    activeBeatId,
+    activeSentenceKeywords,
     liveError,
     liveFocus,
     liveHighlightLines,
@@ -804,6 +857,8 @@ function App() {
   const quizNextIndexRef = useRef<number | null>(null)
   const interruptContextRef = useRef('')
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null)
+  const pageSpokenTextRef = useRef('')
+  const triggeredBeatIdsRef = useRef<Set<string>>(new Set())
   const boardAnimWaiterRef = useRef<{
     key: number
     resolve: () => void
@@ -1217,19 +1272,51 @@ function App() {
     dispatchLive({ type: 'STOP_CLASS' })
   }
 
-  /** 播放单句 TTS，严格以音频进度驱动逐字打字机字幕，并在开口瞬间触发 onSentenceStart。 */
+  /** 检测当前累计播报文字是否命中待触发板书的关键词/同义词，命中立刻渲染并固定在黑板上。 */
+  function checkAndTriggerBoardKeywords(
+    spokenSoFar: string,
+    items: TeachingBeat[] | undefined,
+    session: number,
+  ) {
+    if (!items || items.length === 0 || liveSessionRef.current !== session) return
+    const hits = matchKeywordTriggers(
+      spokenSoFar,
+      items,
+      triggeredBeatIdsRef.current,
+    )
+    if (hits.length === 0) return
+    for (const hit of hits) {
+      triggeredBeatIdsRef.current.add(hit.id)
+    }
+    dispatchLive({ type: 'TRIGGER_BOARD_ITEMS', hits })
+  }
+
+  /** 播放单句 TTS，逐字同步字幕并在监听到 trigger_keywords 时瞬间触发板书生长。 */
   async function speakSingleSentence(
     sentence: string,
     session: number,
     options: {
       messageId?: string | null
       onSentenceStart?: () => void
+      keywordItems?: TeachingBeat[]
     } = {},
   ) {
     const clean = sentence.trim()
     if (!clean || liveSessionRef.current !== session) return
 
+    const sentenceBaseSpoken = pageSpokenTextRef.current
     let revealed = false
+
+    const syncAtRatio = (ratio: number) => {
+      if (liveSessionRef.current !== session) return
+      const spokenPrefix = sliceSpokenText(clean, ratio)
+      checkAndTriggerBoardKeywords(
+        `${sentenceBaseSpoken}${spokenPrefix}`,
+        options.keywordItems,
+        session,
+      )
+    }
+
     const handleStart = () => {
       if (liveSessionRef.current !== session) return
       if (!revealed) {
@@ -1238,8 +1325,10 @@ function App() {
           type: 'SET_CAPTION_SYNC',
           sentence: clean,
           progress: 0.02,
+          resetKeywords: true,
         })
         options.onSentenceStart?.()
+        syncAtRatio(0.02)
       }
       const elapsed = Date.now() - prepareStartedAtRef.current
       const delay = Math.max(0, 350 - elapsed)
@@ -1263,6 +1352,7 @@ function App() {
           sentence: clean,
           progress: ratio,
         })
+        syncAtRatio(ratio)
       },
     })
 
@@ -1273,15 +1363,22 @@ function App() {
         sentence: clean,
         progress: 1,
       })
+      pageSpokenTextRef.current = `${sentenceBaseSpoken}${clean}`
+      checkAndTriggerBoardKeywords(
+        pageSpokenTextRef.current,
+        options.keywordItems,
+        session,
+      )
     }
   }
 
-  /** 逐句顺序播报文本：自动拆句 + 预取下一句 TTS + 字幕逐句打字机同步。 */
+  /** 逐句顺序播报文本：自动拆句 + 预取下一句 TTS + 实时关键词板书监听。 */
   async function speakWithTts(
     text: string,
     session: number,
     messageId?: string | null,
     onSentenceStart?: (sentenceIndex: number, totalSentences: number) => void,
+    keywordItems?: TeachingBeat[],
   ) {
     if (liveSessionRef.current !== session) return
     const sentences = splitSentences(text)
@@ -1295,6 +1392,7 @@ function App() {
       await speakSingleSentence(sentences[i], session, {
         messageId,
         onSentenceStart: () => onSentenceStart?.(i, sentences.length),
+        keywordItems,
       })
     }
   }
@@ -1311,9 +1409,11 @@ function App() {
       return
     }
 
-    // 换页强制清空上一页板书与字幕
+    // 换页强制清空上一页板书与关键词监听状态
+    pageSpokenTextRef.current = ''
+    triggeredBeatIdsRef.current = new Set()
     setLivePosition(segmentIndex, 0)
-    dispatchLive({ type: 'SET_BOARD_BEAT', revealedCount: 0, activeIndex: -1 })
+    dispatchLive({ type: 'CLEAR_BOARD' })
     setLiveFocus('')
     setLiveHighlightLines(segment.highlight_lines ?? [])
     setLiveError('')
@@ -1322,24 +1422,21 @@ function App() {
     const beats = segment.beats ?? []
     try {
       if (beats.length > 0) {
-        // 极细颗粒度边讲边写：每读到第 i 句首字，同步浮现第 i 个极简关键词板书
-        for (let i = 0; i < beats.length; i += 1) {
-          if (liveSessionRef.current !== session) return
-          if (i + 1 < beats.length) {
-            prefetchTts(beats[i + 1].speech, ttsSpeedRef.current)
-          }
-          await speakSingleSentence(beats[i].speech, session, {
-            onSentenceStart: () => {
-              dispatchLive({
-                type: 'SET_BOARD_BEAT',
-                revealedCount: i + 1,
-                activeIndex: i,
-              })
-            },
-          })
-        }
+        // 废弃时间轴切分：基于口播流实时命中 trigger_keywords 才生长对应极简板书
+        const fullSpeech =
+          beats
+            .map((beat) => (beat.speech_text || beat.speech || '').trim())
+            .filter(Boolean)
+            .join('') || segment.speech_intro
+
+        await speakWithTts(fullSpeech, session, null, undefined, beats)
+        if (liveSessionRef.current !== session) return
+        dispatchLive({
+          type: 'REVEAL_REMAINING_BEATS',
+          ids: beats.map((beat) => beat.id),
+        })
       } else {
-        // 兼容旧版 HTML 分镜：逐句播报，每句开始时渐进触发对应板书元素浮现
+        // 兼容旧版 HTML 分镜
         await speakWithTts(
           segment.speech_intro,
           session,
@@ -1355,7 +1452,6 @@ function App() {
           },
         )
         if (liveSessionRef.current !== session) return
-        // 确保末句播完后全部动画元素完整展开
         await triggerBoardAnimationAndWait(
           segment.animation_trigger || 'reveal-1',
           session,
@@ -1584,8 +1680,10 @@ function App() {
   ) {
     if (liveSessionRef.current !== session) return
 
+    pageSpokenTextRef.current = ''
+    triggeredBeatIdsRef.current = new Set()
     setLivePosition(liveIndexRef.current, 0)
-    dispatchLive({ type: 'SET_BOARD_BEAT', revealedCount: 0, activeIndex: -1 })
+    dispatchLive({ type: 'CLEAR_BOARD' })
     setLiveFocus('')
     setLiveHighlightLines([])
     setLiveError('')
@@ -1595,22 +1693,18 @@ function App() {
     const beats = segment.beats ?? []
     try {
       if (beats.length > 0) {
-        for (let i = 0; i < beats.length; i += 1) {
-          if (liveSessionRef.current !== session) return
-          if (i + 1 < beats.length) {
-            prefetchTts(beats[i + 1].speech, ttsSpeedRef.current)
-          }
-          await speakSingleSentence(beats[i].speech, session, {
-            messageId,
-            onSentenceStart: () => {
-              dispatchLive({
-                type: 'SET_BOARD_BEAT',
-                revealedCount: i + 1,
-                activeIndex: i,
-              })
-            },
-          })
-        }
+        const fullSpeech =
+          beats
+            .map((beat) => (beat.speech_text || beat.speech || '').trim())
+            .filter(Boolean)
+            .join('') || segment.speech_intro
+
+        await speakWithTts(fullSpeech, session, messageId, undefined, beats)
+        if (liveSessionRef.current !== session) return
+        dispatchLive({
+          type: 'REVEAL_REMAINING_BEATS',
+          ids: beats.map((beat) => beat.id),
+        })
       } else {
         await speakWithTts(
           segment.speech_intro,
@@ -1793,7 +1887,7 @@ function App() {
     const speechIntro =
       typeof data.speech_intro === 'string' && data.speech_intro.trim()
         ? data.speech_intro.trim()
-        : beats.map((b) => b.speech).join('')
+        : beats.map((b) => b.speech_text || b.speech).join('')
     const htmlCode =
       typeof data.html_code === 'string' && data.html_code.trim()
         ? data.html_code
@@ -4318,8 +4412,9 @@ function App() {
                           <ChalkBoard
                             key={`remedial-chalk-${remedialKey}`}
                             beats={remedialBoard.beats}
-                            revealedCount={revealedBeatCount}
-                            activeBeatIndex={activeBeatIndex}
+                            triggeredIds={triggeredBeatIds}
+                            triggeredKeywordMap={triggeredKeywordMap}
+                            activeBeatId={activeBeatId}
                             segmentIndex={liveIndex}
                             focusLabel={
                               companionFocus
@@ -4361,8 +4456,9 @@ function App() {
                         <ChalkBoard
                           key={`chalk-${liveIndex}`}
                           beats={activeLiveSegment.beats}
-                          revealedCount={revealedBeatCount}
-                          activeBeatIndex={activeBeatIndex}
+                          triggeredIds={triggeredBeatIds}
+                          triggeredKeywordMap={triggeredKeywordMap}
+                          activeBeatId={activeBeatId}
                           segmentIndex={liveIndex}
                           pptPage={activeLiveSegment.ppt_page}
                           focusLabel={liveFocus}
@@ -4424,6 +4520,7 @@ function App() {
                     <LiveCaption
                       sentence={liveCaption}
                       progressRatio={captionProgress}
+                      matchedKeywords={activeSentenceKeywords}
                       isActive={
                         liveState === 'playing' ||
                         liveState === 'explaining' ||
@@ -4435,7 +4532,7 @@ function App() {
                       placeholder={
                         activeStep?.speech_text
                           ? splitSentences(activeStep.speech_text)[0]
-                          : '点击「开始上课」，老师会边写板书边逐句讲解'
+                          : '点击「开始上课」，老师会边讲边凭关键词书写黑板'
                       }
                     />
 

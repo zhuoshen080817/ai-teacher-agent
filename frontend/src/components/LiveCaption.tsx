@@ -1,4 +1,5 @@
-import { useMemo } from 'react'
+import { Fragment, useMemo } from 'react'
+import { sliceSpokenText } from '../lib/keywordTrigger'
 
 export interface LiveCaptionProps {
   /** 当前正在播报的那一句完整文本（逐句呈现，不铺满整段） */
@@ -7,37 +8,58 @@ export interface LiveCaptionProps {
   progressRatio: number | null
   /** 是否正在流式输出或朗读中（用于展示打字机光标） */
   isActive: boolean
+  /** 当前句已经触发板书的关键词列表，在字幕中同步微高亮 */
+  matchedKeywords?: string[]
   /** 默认占位提示 */
   placeholder?: string
   /** 聚焦标签 */
   focusLabel?: string
 }
 
+function renderHighlightedCaption(text: string, keywords: string[]) {
+  const unique = Array.from(
+    new Set(keywords.map((k) => k.trim()).filter((k) => k.length >= 2)),
+  ).sort((a, b) => b.length - a.length)
+
+  if (!text || unique.length === 0) return text
+
+  const escaped = unique.map((k) => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+  const pattern = new RegExp(`(${escaped.join('|')})`, 'gi')
+  const parts = text.split(pattern)
+
+  return parts.map((part, idx) => {
+    const isHit = unique.some((k) => k.toLowerCase() === part.toLowerCase())
+    if (isHit) {
+      return (
+        <span
+          key={`kw-${idx}`}
+          className="border-b border-[#f3c969]/70 text-[#fde68a]"
+        >
+          {part}
+        </span>
+      )
+    }
+    return <Fragment key={`tx-${idx}`}>{part}</Fragment>
+  })
+}
+
 /**
  * 逐句流式打字机字幕组件：
  * - 严格只展示当前正在朗读的一句，绝不整段铺屏；
- * - TTS 读到第一个字开始，随音频播放进度 progressRatio 逐字浮现。
+ * - TTS 读到第一个字开始逐字浮现，并在命中板书关键词时同步标亮。
  */
 export default function LiveCaption({
   sentence,
   progressRatio,
   isActive,
-  placeholder = '点击「开始上课」，老师会边写板书边逐句讲解',
+  matchedKeywords = [],
+  placeholder = '点击「开始上课」，老师会边讲边凭关键词书写黑板',
   focusLabel,
 }: LiveCaptionProps) {
-  const displayText = useMemo(() => {
-    const clean = (sentence || '').trim()
-    if (!clean) return ''
-    if (progressRatio === null) return clean
-    const chars = Array.from(clean)
-    if (chars.length === 0) return ''
-    // 音频一开始即浮现首字，随进度线性推进至末尾
-    const visibleCount = Math.max(
-      1,
-      Math.min(chars.length, Math.ceil(chars.length * Math.max(0.02, progressRatio))),
-    )
-    return chars.slice(0, visibleCount).join('')
-  }, [sentence, progressRatio])
+  const displayText = useMemo(
+    () => sliceSpokenText(sentence, progressRatio),
+    [sentence, progressRatio],
+  )
 
   const showCursor = isActive && Boolean(displayText)
 
@@ -50,7 +72,7 @@ export default function LiveCaption({
               isActive ? 'animate-pulse bg-[#f3c969]' : 'bg-slate-400/70'
             }`}
           />
-          实时字幕 · 逐句同步
+          实时字幕 · 关键词联动
         </div>
         {isActive && progressRatio !== null && (
           <span className="text-[10px] tracking-normal text-slate-500">
@@ -60,7 +82,9 @@ export default function LiveCaption({
       </div>
 
       <p className="mt-1.5 min-h-[2.25rem] text-base leading-7 text-slate-100">
-        {displayText || (
+        {displayText ? (
+          renderHighlightedCaption(displayText, matchedKeywords)
+        ) : (
           <span className="text-sm text-slate-400">{placeholder}</span>
         )}
         {showCursor && (
