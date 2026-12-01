@@ -8,20 +8,23 @@ import {
 } from 'react'
 import LectureBoard from './components/LectureBoard'
 import DynamicBoard from './components/DynamicBoard'
-import ChalkBoard, {
-  beatsToStaticHtml,
-  type BeatKind,
-  type TeachingBeat,
-} from './components/ChalkBoard'
+import ChalkBoard from './components/ChalkBoard'
+import FavoritesModal, {
+  type FavoriteRecord,
+  type WrongQuestionRecord,
+} from './components/FavoritesModal'
 import LiveCaption from './components/LiveCaption'
 import MarkdownView from './components/MarkdownView'
 import { audioBus } from './lib/audioBus'
+import { beatsToStaticHtml } from './lib/boardUtils'
 import { formatDateTime } from './lib/dateTime'
 import {
   extractFallbackKeywords,
   matchKeywordTriggers,
   sanitizeBoardItemHtml,
   sliceSpokenText,
+  type BeatKind,
+  type TeachingBeat,
 } from './lib/keywordTrigger'
 import { splitSentences, streamSseText } from './lib/sentenceSync'
 import {
@@ -155,20 +158,7 @@ interface RemedialResponse {
   detail?: string
 }
 
-interface FavoriteItem {
-  favorite_id: string
-  task_id: number
-  filename?: string
-  segment_id: number
-  title: string
-  subject: string
-  speech_intro: string
-  html_code: string
-  animation_trigger: string
-  board_content: string
-  source: string
-  saved_at: string
-}
+type FavoriteItem = FavoriteRecord
 
 interface FavoriteCreateResponse {
   favorite?: FavoriteItem
@@ -232,6 +222,13 @@ interface SpeechRecognitionEventLike {
   }
 }
 
+interface AsrSummary {
+  completed: boolean
+  total_chunks: number
+  done_chunks: number
+  failed_chunks: number
+}
+
 interface TaskDetail {
   task_id: number
   filename: string
@@ -240,6 +237,8 @@ interface TaskDetail {
   subject?: string
   progress?: number
   status_message?: string | null
+  has_transcript?: boolean
+  asr_summary?: AsrSummary | null
   storyboard?: StoryboardSegment[]
   created_at?: string
   detail?: string
@@ -516,7 +515,7 @@ function buildSynthesizedBeats(
   })
 }
 
-/** 安全渲染选择题题干/选项：保留 *、&、-> 等所有符号，仅将反引号片段高亮为等宽代码。 */
+/** 安全渲染选择题题干/选项：保留 *、&、-> 等所有符号，并对代码片段启用无连字等宽字体。 */
 function renderQuizInlineText(text: string) {
   const parts = text.split(/(`[^`]+`)/g)
   return parts.map((part, idx) => {
@@ -524,13 +523,24 @@ function renderQuizInlineText(text: string) {
       return (
         <code
           key={`qcode-${idx}`}
-          className="mx-0.5 rounded bg-white/10 px-1.5 py-0.5 font-mono text-[0.92em] text-amber-100"
+          className="code-no-ligatures mx-0.5 rounded bg-white/12 px-1.5 py-0.5 font-mono text-[0.92em] text-amber-100"
         >
           {part.slice(1, -1)}
         </code>
       )
     }
-    return <span key={`qtxt-${idx}`}>{part}</span>
+    const looksLikeCodeExpr =
+      /(?:->|\*[A-Za-z_]|&[A-Za-z_]|sizeof\s*\(|(?:int|char|void|float|double)\s+\*)/.test(
+        part,
+      )
+    return (
+      <span
+        key={`qtxt-${idx}`}
+        className={looksLikeCodeExpr ? 'code-no-ligatures font-mono' : undefined}
+      >
+        {part}
+      </span>
+    )
   })
 }
 
@@ -703,6 +713,18 @@ function getSpeechRecognitionCtor() {
   return scope.SpeechRecognition ?? scope.webkitSpeechRecognition ?? null
 }
 
+function buildResumeCommand(focus: string): AgentCommand {
+  const now = Date.now()
+  return {
+    id: `cmd-${now}`,
+    type: 'RESUME_FROM_REMEDIAL',
+    source: 'teacher',
+    target: 'companion',
+    focus,
+    issuedAt: now,
+  }
+}
+
 function StatusBadge({ status }: { status: string }) {
   if (status === 'completed') {
     return (
@@ -761,8 +783,25 @@ function App() {
   const [mockLoading, setMockLoading] = useState(false)
 
   const [history, setHistory] = useState<TaskSummary[]>([])
-  const [historyLoading, setHistoryLoading] = useState(false)
+  const [historyLoading, setHistoryLoading] = useState(true)
   const [historyError, setHistoryError] = useState('')
+  const [companionCollapsed, setCompanionCollapsed] = useState(false)
+  const [toastMessage, setToastMessage] = useState<{
+    text: string
+    tone: 'ok' | 'warn'
+  } | null>(null)
+  const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null)
+  const [asrSummary, setAsrSummary] = useState<AsrSummary | null>(null)
+  const [retryingTaskId, setRetryingTaskId] = useState<number | null>(null)
+  const toastTimerRef = useRef<number>(0)
+
+  function showToast(text: string, tone: 'ok' | 'warn' = 'ok') {
+    window.clearTimeout(toastTimerRef.current)
+    setToastMessage({ text, tone })
+    toastTimerRef.current = window.setTimeout(() => {
+      setToastMessage(null)
+    }, 2400)
+  }
 
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
@@ -779,7 +818,9 @@ function App() {
   // 课堂有限状态机（useReducer 统一管理授课/打断/补救/测验/字幕，消除分散状态竞争）
   const [live, dispatchLive] = useReducer(liveReducer, initialLiveState)
   const liveRef = useRef(live)
-  liveRef.current = live
+  useEffect(() => {
+    liveRef.current = live
+  }, [live])
 
   const {
     liveState,
@@ -853,8 +894,16 @@ function App() {
 
   const [favorites, setFavorites] = useState<FavoriteItem[]>([])
   const [favoritesOpen, setFavoritesOpen] = useState(false)
+  const [favoritesTab, setFavoritesTab] = useState<'favorites' | 'wrong'>(
+    'favorites',
+  )
   const [favoritesLoading, setFavoritesLoading] = useState(false)
   const [favoritesError, setFavoritesError] = useState('')
+  const [wrongQuestions, setWrongQuestions] = useState<WrongQuestionRecord[]>(
+    [],
+  )
+  const [wrongLoading, setWrongLoading] = useState(false)
+  const [wrongError, setWrongError] = useState('')
   const [favoriteSaving, setFavoriteSaving] = useState(false)
   const [favoriteSaved, setFavoriteSaved] = useState(false)
   const [replayFavorite, setReplayFavorite] =
@@ -951,41 +1000,46 @@ function App() {
   const isLiveBusy = isLiveBusyState(liveState)
   const isLiveActive = isLiveActiveState(liveState)
 
+  async function fetchHealth(signal?: AbortSignal) {
+    const response = await fetch(`${API_BASE_URL}/api/health`, { signal })
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}`)
+    }
+    const data: {
+      status?: string
+      llm_provider?: string
+      vision_provider?: string
+      gemini_model?: string
+    } = await response.json()
+    if (data.status !== 'ok') {
+      throw new Error('健康检查返回异常')
+    }
+  }
+
+  async function probeHealth() {
+    try {
+      await fetchHealth()
+      setStatus('connected')
+      setErrorMessage('')
+    } catch (error) {
+      setStatus('error')
+      setErrorMessage(error instanceof Error ? error.message : '未知错误')
+    }
+  }
+
   useEffect(() => {
     const controller = new AbortController()
-
-    async function checkHealth() {
-      try {
-        const response = await fetch(`${API_BASE_URL}/api/health`, {
-          signal: controller.signal,
-        })
-
-        if (!response.ok) {
-          throw new Error(`HTTP ${response.status}`)
-        }
-
-        const data: {
-          status?: string
-          llm_provider?: string
-          vision_provider?: string
-          gemini_model?: string
-        } = await response.json()
-        if (data.status !== 'ok') {
-          throw new Error('健康检查返回异常')
-        }
-
+    fetchHealth(controller.signal)
+      .then(() => {
+        if (controller.signal.aborted) return
         setStatus('connected')
         setErrorMessage('')
-      } catch (error) {
+      })
+      .catch((error: unknown) => {
         if (controller.signal.aborted) return
         setStatus('error')
-        setErrorMessage(
-          error instanceof Error ? error.message : '未知错误',
-        )
-      }
-    }
-
-    checkHealth()
+        setErrorMessage(error instanceof Error ? error.message : '未知错误')
+      })
     return () => controller.abort()
   }, [])
 
@@ -1013,28 +1067,35 @@ function App() {
     }
   }, [])
 
+  async function fetchHistoryTasks(signal?: AbortSignal) {
+    const response = await fetch(`${API_BASE_URL}/api/tasks?limit=20`, {
+      signal,
+    })
+    const data = (await response.json()) as
+      | TaskSummary[]
+      | { detail?: string }
+
+    if (!response.ok) {
+      const detail =
+        !Array.isArray(data) && typeof data.detail === 'string'
+          ? data.detail
+          : `HTTP ${response.status}`
+      throw new Error(detail)
+    }
+
+    if (!Array.isArray(data)) {
+      throw new Error('历史任务数据格式异常')
+    }
+
+    return data
+  }
+
   async function loadHistory() {
     setHistoryLoading(true)
     setHistoryError('')
 
     try {
-      const response = await fetch(`${API_BASE_URL}/api/tasks?limit=20`)
-      const data = (await response.json()) as
-        | TaskSummary[]
-        | { detail?: string }
-
-      if (!response.ok) {
-        const detail =
-          !Array.isArray(data) && typeof data.detail === 'string'
-            ? data.detail
-            : `HTTP ${response.status}`
-        throw new Error(detail)
-      }
-
-      if (!Array.isArray(data)) {
-        throw new Error('历史任务数据格式异常')
-      }
-
+      const data = await fetchHistoryTasks()
       setHistory(data)
     } catch (error) {
       setHistoryError(
@@ -1046,7 +1107,25 @@ function App() {
   }
 
   useEffect(() => {
-    void loadHistory()
+    const controller = new AbortController()
+    fetchHistoryTasks(controller.signal)
+      .then((data) => {
+        if (controller.signal.aborted) return
+        setHistory(data)
+        setHistoryError('')
+      })
+      .catch((error: unknown) => {
+        if (controller.signal.aborted) return
+        setHistoryError(
+          error instanceof Error ? error.message : '历史记录加载失败',
+        )
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setHistoryLoading(false)
+        }
+      })
+    return () => controller.abort()
   }, [])
 
   function appendMessage(
@@ -1132,22 +1211,22 @@ function App() {
     interruptClass: () => {},
     handleUnderstood: () => {},
     handleNotUnderstood: () => {},
+    startClass: () => {},
+    resumeAfterInterrupt: () => {},
+    handleQuizSelect: (_letter: string) => {},
+    playQuizFeedback: (_kind: 'correct' | 'wrong' | 'guess', _chosen?: string) => {},
+    advanceAfterQuiz: (_segmentIndex: number) => {},
   })
-  keyHandlerRef.current = {
-    interruptClass: () => {
-      void interruptClass()
-    },
-    handleUnderstood: () => {
-      handleUnderstood()
-    },
-    handleNotUnderstood: () => {
-      void handleNotUnderstood()
-    },
-  }
+
+  const quickFeedbackRef = useRef(quickFeedback)
+  const phaseRef = useRef(phase)
+  const favoritesOpenRef = useRef(favoritesOpen)
 
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
-      if (event.repeat) return
+      if (event.repeat || event.isComposing) return
+      if (event.ctrlKey || event.metaKey || event.altKey) return
+      if (favoritesOpenRef.current) return
 
       const target = event.target as HTMLElement | null
       if (
@@ -1160,7 +1239,9 @@ function App() {
         return
       }
 
-      const currentState = liveRef.current.liveState
+      const state = liveRef.current
+      const currentState = state.liveState
+      const qf = quickFeedbackRef.current
 
       // 空格：举手打断
       if (event.code === 'Space') {
@@ -1170,10 +1251,74 @@ function App() {
         return
       }
 
+      // 回车：按当前场景推进
+      if (event.code === 'Enter') {
+        if (qf?.kind === 'wrong' && qf.readyToContinue) {
+          event.preventDefault()
+          keyHandlerRef.current.advanceAfterQuiz(qf.segmentIndex)
+          return
+        }
+        if (currentState === 'waiting') {
+          event.preventDefault()
+          keyHandlerRef.current.handleUnderstood()
+          return
+        }
+        if (currentState === 'paused' && !state.showInterruptInput) {
+          event.preventDefault()
+          keyHandlerRef.current.resumeAfterInterrupt()
+          return
+        }
+        if (currentState === 'quiz' && state.quizVerdict === 'correct') {
+          event.preventDefault()
+          keyHandlerRef.current.playQuizFeedback(
+            'correct',
+            state.quizChoice ?? '',
+          )
+          return
+        }
+        if (
+          phaseRef.current === 'completed' &&
+          (currentState === 'idle' || currentState === 'ended')
+        ) {
+          event.preventDefault()
+          keyHandlerRef.current.startClass()
+          return
+        }
+      }
+
+      // 随堂小测快捷选 A-D / 1-4，及「我是蒙的」G
+      if (currentState === 'quiz') {
+        if (!state.quizChoice) {
+          const letterMap: Record<string, string> = {
+            KeyA: 'A',
+            Digit1: 'A',
+            KeyB: 'B',
+            Digit2: 'B',
+            KeyC: 'C',
+            Digit3: 'C',
+            KeyD: 'D',
+            Digit4: 'D',
+          }
+          const picked = letterMap[event.code]
+          if (picked) {
+            event.preventDefault()
+            keyHandlerRef.current.handleQuizSelect(picked)
+            return
+          }
+        } else if (state.quizVerdict === 'correct' && event.code === 'KeyG') {
+          event.preventDefault()
+          keyHandlerRef.current.playQuizFeedback(
+            'guess',
+            state.quizChoice ?? '',
+          )
+          return
+        }
+      }
+
       if (currentState !== 'waiting') return
 
-      // 回车 / 右方向键：听懂了，下一步
-      if (event.code === 'Enter' || event.code === 'ArrowRight') {
+      // 右方向键：听懂了，下一步
+      if (event.code === 'ArrowRight') {
         event.preventDefault()
         keyHandlerRef.current.handleUnderstood()
         return
@@ -1190,17 +1335,41 @@ function App() {
     return () => window.removeEventListener('keydown', handleKeyDown)
   }, [])
 
+  function setLivePosition(index: number, step = -1) {
+    liveIndexRef.current = index
+    liveStepRef.current = step
+    dispatchLive({ type: 'SET_POSITION', index, step })
+  }
+
+  function resetLiveSession(nextIndex = 0) {
+    liveSessionRef.current += 1
+    clearBoardAnimWaiter()
+    audioBus.stopAll()
+    recognitionRef.current?.abort()
+    recognitionRef.current = null
+    remedialRef.current = null
+    remedialResumeRef.current = null
+    remedialModeRef.current = 'companion'
+    quizNextIndexRef.current = null
+    liveIndexRef.current = nextIndex
+    liveStepRef.current = -1
+    setQuickFeedback(null)
+    dispatchLive({ type: 'RESET_SESSION', nextIndex })
+  }
+
   useEffect(() => {
     if (phase !== 'processing' || taskId === null) return
 
-    let cancelled = false
+    const controller = new AbortController()
 
     const timer = setInterval(async () => {
       try {
-        const response = await fetch(`${API_BASE_URL}/api/task/${taskId}`)
+        const response = await fetch(`${API_BASE_URL}/api/task/${taskId}`, {
+          signal: controller.signal,
+        })
         const data = (await response.json()) as TaskDetail
 
-        if (cancelled) return
+        if (controller.signal.aborted) return
 
         if (!response.ok) {
           throw new Error(data.detail ?? `HTTP ${response.status}`)
@@ -1213,6 +1382,9 @@ function App() {
         }
         if (typeof data.status_message === 'string') {
           setProcessingMessage(data.status_message)
+        }
+        if (data.asr_summary !== undefined) {
+          setAsrSummary(data.asr_summary ?? null)
         }
 
         if (data.status === 'completed') {
@@ -1237,7 +1409,7 @@ function App() {
           void loadHistory()
         }
       } catch (error) {
-        if (cancelled) return
+        if (controller.signal.aborted) return
         clearInterval(timer)
         setPhase('error')
         setUploadMessage(
@@ -1247,32 +1419,10 @@ function App() {
     }, POLL_INTERVAL)
 
     return () => {
-      cancelled = true
+      controller.abort()
       clearInterval(timer)
     }
   }, [phase, taskId])
-
-  function setLivePosition(index: number, step = -1) {
-    liveIndexRef.current = index
-    liveStepRef.current = step
-    dispatchLive({ type: 'SET_POSITION', index, step })
-  }
-
-  function resetLiveSession(nextIndex = 0) {
-    liveSessionRef.current += 1
-    clearBoardAnimWaiter()
-    audioBus.stopAll()
-    recognitionRef.current?.abort()
-    recognitionRef.current = null
-    remedialRef.current = null
-    remedialResumeRef.current = null
-    remedialModeRef.current = 'companion'
-    quizNextIndexRef.current = null
-    liveIndexRef.current = nextIndex
-    liveStepRef.current = -1
-    setQuickFeedback(null)
-    dispatchLive({ type: 'RESET_SESSION', nextIndex })
-  }
 
   function stopClass() {
     liveSessionRef.current += 1
@@ -1321,7 +1471,7 @@ function App() {
     if (!clean || liveSessionRef.current !== session) return
 
     const sentenceBaseSpoken = pageSpokenTextRef.current
-    let revealed = false
+    const syncState = { revealed: false }
 
     const syncAtRatio = (ratio: number) => {
       if (liveSessionRef.current !== session) return
@@ -1335,8 +1485,8 @@ function App() {
 
     const handleStart = () => {
       if (liveSessionRef.current !== session) return
-      if (!revealed) {
-        revealed = true
+      if (!syncState.revealed) {
+        syncState.revealed = true
         dispatchLive({
           type: 'SET_CAPTION_SYNC',
           sentence: clean,
@@ -1362,7 +1512,7 @@ function App() {
       onStarted: handleStart,
       onProgress: ({ ratio }) => {
         if (liveSessionRef.current !== session) return
-        if (!revealed) handleStart()
+        if (!syncState.revealed) handleStart()
         dispatchLive({
           type: 'SET_CAPTION_SYNC',
           sentence: clean,
@@ -1373,7 +1523,7 @@ function App() {
     })
 
     if (liveSessionRef.current === session) {
-      if (!revealed) handleStart()
+      if (!syncState.revealed) handleStart()
       dispatchLive({
         type: 'SET_CAPTION_SYNC',
         sentence: clean,
@@ -1461,10 +1611,11 @@ function App() {
       }
     } catch (error) {
       if (liveSessionRef.current !== session) return
+      const detail = error instanceof Error ? error.message : '语音播放失败'
       setLiveError(
-        error instanceof Error ? error.message : '语音播放失败',
+        `语音通道刚刚卡了一下（${detail}），当前黑板要点已为你保留，可直接阅读、点「没听懂，再讲讲」重试或按 Enter 进入下一段。`,
       )
-      setLiveState('idle')
+      setLiveState('waiting')
       appendMessage('assistant', pickLine(TTS_ERROR_LINES), 'system')
       return
     }
@@ -1576,13 +1727,12 @@ function App() {
         throw new Error(data.detail ?? `HTTP ${response.status}`)
       }
       setFavoriteSaved(true)
+      showToast('已收藏当前板书，可在「收藏与错题」中动画回放')
       window.setTimeout(() => setFavoriteSaved(false), 2000)
     } catch (error) {
-      setLiveError(
-        `收藏失败：${
-          error instanceof Error ? error.message : '未知错误'
-        }`,
-      )
+      const msg = error instanceof Error ? error.message : '未知错误'
+      setLiveError(`收藏失败：${msg}`)
+      showToast(`收藏失败：${msg}`, 'warn')
     } finally {
       setFavoriteSaving(false)
     }
@@ -1597,10 +1747,40 @@ function App() {
     })
   }
 
-  async function openFavorites() {
+  async function loadWrongQuestions() {
+    setWrongLoading(true)
+    setWrongError('')
+    try {
+      const response = await fetch(`${API_BASE_URL}/api/wrong_questions`)
+      const data = (await response.json()) as
+        | WrongQuestionRecord[]
+        | { detail?: string }
+      if (!response.ok) {
+        throw new Error(
+          !Array.isArray(data) && typeof data.detail === 'string'
+            ? data.detail
+            : `HTTP ${response.status}`,
+        )
+      }
+      if (!Array.isArray(data)) {
+        throw new Error('错题接口返回格式不正确')
+      }
+      setWrongQuestions(data)
+    } catch (error) {
+      setWrongError(
+        error instanceof Error ? error.message : '错题本加载失败',
+      )
+    } finally {
+      setWrongLoading(false)
+    }
+  }
+
+  async function openFavorites(initialTab: 'favorites' | 'wrong' = 'favorites') {
+    setFavoritesTab(initialTab)
     setFavoritesOpen(true)
     setFavoritesLoading(true)
     setFavoritesError('')
+    void loadWrongQuestions()
 
     try {
       const response = await fetch(`${API_BASE_URL}/api/favorites`)
@@ -1848,14 +2028,7 @@ function App() {
     remedialRef.current = null
     remedialModeRef.current = 'companion'
     quizNextIndexRef.current = null
-    const resumeCmd: AgentCommand = {
-      id: `cmd-${Date.now()}`,
-      type: 'RESUME_FROM_REMEDIAL',
-      source: 'teacher',
-      target: 'companion',
-      focus: liveRef.current.companionFocus,
-      issuedAt: Date.now(),
-    }
+    const resumeCmd = buildResumeCommand(liveRef.current.companionFocus)
 
     if (mode === 'quiz') {
       if (
@@ -1959,10 +2132,11 @@ function App() {
       await speakWithTts(step.speech_text, session)
     } catch (error) {
       if (liveSessionRef.current !== session) return
+      const detail = error instanceof Error ? error.message : '语音播放失败'
       setLiveError(
-        error instanceof Error ? error.message : '语音播放失败',
+        `语音通道刚刚卡了一下（${detail}），当前黑板要点已为你保留，可直接阅读、点「没听懂，再讲讲」重试或按 Enter 进入下一段。`,
       )
-      setLiveState('idle')
+      setLiveState('waiting')
       appendMessage('assistant', pickLine(TTS_ERROR_LINES), 'system')
       return
     }
@@ -2061,6 +2235,30 @@ function App() {
     quiz: StoryboardQuiz,
     chosen: string,
   ) {
+    const subj = subject.trim() || '通用课程'
+    const optimistic: WrongQuestionRecord = {
+      wrong_id: `${taskId ?? 0}-${segmentIndex + 1}-local`,
+      task_id: taskId ?? 0,
+      segment_id: segmentIndex + 1,
+      question: quiz.question,
+      options: quiz.options,
+      correct_answer: quiz.correct_answer,
+      chosen_answer: chosen,
+      topic: quiz.question.slice(0, 60),
+      subject: subj,
+      created_at: new Date().toISOString(),
+    }
+    setWrongQuestions((prev) => [
+      optimistic,
+      ...prev.filter(
+        (item) =>
+          !(
+            item.question === quiz.question &&
+            item.segment_id === segmentIndex + 1
+          ),
+      ),
+    ])
+
     try {
       await fetch(
         `${API_BASE_URL}/api/tasks/${taskId ?? 0}/wrong_questions`,
@@ -2074,7 +2272,7 @@ function App() {
             correct_answer: quiz.correct_answer,
             chosen_answer: chosen,
             topic: quiz.question.slice(0, 60),
-            subject: subject.trim() || '通用课程',
+            subject: subj,
           }),
         },
       )
@@ -2109,8 +2307,8 @@ function App() {
     session: number,
     onTextUpdate?: (accumulated: string) => void,
   ): Promise<string> {
-    let speakChain: Promise<void> = Promise.resolve()
-    let startedSpeaking = false
+    const chainBox: { current: Promise<void> } = { current: Promise.resolve() }
+    const streamState = { startedSpeaking: false }
     const queuedSentences: string[] = []
 
     const enqueueSentence = (sentence: string) => {
@@ -2119,9 +2317,9 @@ function App() {
       queuedSentences.push(clean)
       // 提前触发该句 TTS 合成缓存，让播放队列无缝衔接
       prefetchTts(clean, ttsSpeedRef.current)
-      speakChain = speakChain.then(async () => {
+      chainBox.current = chainBox.current.then(async () => {
         if (liveSessionRef.current !== session) return
-        startedSpeaking = true
+        streamState.startedSpeaking = true
         await speakSingleSentence(clean, session)
       })
     }
@@ -2131,7 +2329,7 @@ function App() {
         if (liveSessionRef.current !== session) return
         onTextUpdate?.(accumulated)
         // 音频尚未开始朗读前，把首句流式蹦字实时展示在字幕区，消除等待空白感
-        if (!startedSpeaking) {
+        if (!streamState.startedSpeaking) {
           const latestSentence =
             splitSentences(accumulated).at(-1) ?? accumulated
           dispatchLive({
@@ -2149,7 +2347,7 @@ function App() {
     if (queuedSentences.length === 0 && fullText.trim()) {
       enqueueSentence(fullText.trim())
     }
-    await speakChain
+    await chainBox.current
     return fullText
   }
 
@@ -2693,6 +2891,38 @@ function App() {
     }
   }
 
+  useEffect(() => {
+    keyHandlerRef.current = {
+      interruptClass: () => {
+        void interruptClass()
+      },
+      handleUnderstood: () => {
+        handleUnderstood()
+      },
+      handleNotUnderstood: () => {
+        void handleNotUnderstood()
+      },
+      startClass: () => {
+        startClass()
+      },
+      resumeAfterInterrupt: () => {
+        resumeAfterInterrupt()
+      },
+      handleQuizSelect: (letter: string) => {
+        handleQuizSelect(letter)
+      },
+      playQuizFeedback: (kind: 'correct' | 'wrong' | 'guess', chosen = '') => {
+        void playQuizFeedback(kind, chosen)
+      },
+      advanceAfterQuiz: (segmentIndex: number) => {
+        advanceAfterQuiz(segmentIndex, liveSessionRef.current)
+      },
+    }
+    quickFeedbackRef.current = quickFeedback
+    phaseRef.current = phase
+    favoritesOpenRef.current = favoritesOpen
+  })
+
   function goToLiveSegment(index: number) {
     if (isLiveBusyState(liveRef.current.liveState)) return
     if (index < 0 || index >= liveStoryboard.length) return
@@ -2716,6 +2946,7 @@ function App() {
     ttsSpeedRef.current = speed
     setTtsSpeedState(speed)
     setTtsSpeed(speed)
+    showToast(`讲课语速已调为 ${speed.toFixed(1)}x（下一句生效）`)
   }
 
   async function uploadPptFile(subjectValue: string): Promise<number> {
@@ -3125,6 +3356,7 @@ function App() {
     setPptTaskId(null)
     setBatchCount(0)
     setTaskId(null)
+    setAsrSummary(null)
     setResult('')
     setUploadMessage('')
     setCopyState('idle')
@@ -3133,6 +3365,46 @@ function App() {
     setProcessingProgress(0)
     setProcessingMessage('')
     setStoryboard([])
+  }
+
+  async function retryFailedTask(targetTaskId: number) {
+    if (retryingTaskId === targetTaskId) return
+    setRetryingTaskId(targetTaskId)
+    try {
+      const response = await fetch(
+        `${API_BASE_URL}/api/task/${targetTaskId}/retry`,
+        { method: 'POST' },
+      )
+      const data = (await response.json()) as {
+        restarted?: boolean
+        message?: string
+        detail?: string
+        asr_summary?: AsrSummary | null
+      }
+      if (!response.ok) {
+        throw new Error(data.detail ?? `HTTP ${response.status}`)
+      }
+      if (data.restarted === false) {
+        showToast(data.message || '任务已完成，无需重试')
+        await openHistoryTask(targetTaskId)
+        return
+      }
+      setTaskId(targetTaskId)
+      setAsrSummary(data.asr_summary ?? null)
+      setProcessingProgress(0)
+      setProcessingMessage('已从上次完成的分片断点恢复，无需重新上传…')
+      setUploadMessage('')
+      setPhase('processing')
+      showToast('已启动断点重试，已完成的分片会自动跳过')
+      void loadHistory()
+    } catch (error) {
+      showToast(
+        `断点重试失败：${error instanceof Error ? error.message : '未知错误'}`,
+        'warn',
+      )
+    } finally {
+      setRetryingTaskId(null)
+    }
   }
 
   async function openHistoryTask(id: number) {
@@ -3147,6 +3419,7 @@ function App() {
     setPptTaskId(null)
     setBatchCount(0)
     setStoryboard([])
+    setAsrSummary(null)
 
     try {
       const response = await fetch(`${API_BASE_URL}/api/task/${id}`)
@@ -3157,6 +3430,7 @@ function App() {
       }
 
       setTaskId(id)
+      setAsrSummary(data.asr_summary ?? null)
       if (data.subject?.trim()) {
         setSubject(data.subject.trim())
       }
@@ -3256,7 +3530,28 @@ function App() {
     }
 
     setCopyState(success ? 'copied' : 'error')
+    showToast(
+      success ? '复习笔记已复制到剪贴板' : '复制失败，请手动选中复制',
+      success ? 'ok' : 'warn',
+    )
     window.setTimeout(() => setCopyState('idle'), 2000)
+  }
+
+  async function copyMessageText(messageId: string, text: string) {
+    let success = false
+    try {
+      await navigator.clipboard.writeText(text)
+      success = true
+    } catch {
+      success = fallbackCopy(text)
+    }
+    if (success) {
+      setCopiedMessageId(messageId)
+      showToast('回答内容已复制')
+      window.setTimeout(() => {
+        setCopiedMessageId((prev) => (prev === messageId ? null : prev))
+      }, 1800)
+    }
   }
 
   async function sendChat(messageOverride?: string, escalateEnabled = true) {
@@ -3354,7 +3649,7 @@ function App() {
     }
   }
 
-  function runQuickAction(action: 'summary' | 'explain') {
+  function runQuickAction(action: 'summary' | 'explain' | 'quiz') {
     if (chatLoading || isEscalating) return
 
     if (!result) {
@@ -3365,7 +3660,9 @@ function App() {
     const prompt =
       action === 'summary'
         ? '请总结当前复习笔记的核心内容，并列出 3 个复习重点。'
-        : '请从当前复习笔记中选择一个重要概念，并用通俗语言解释。'
+        : action === 'explain'
+          ? '请从当前复习笔记中选择一个重要概念，并用大白话举例解释。'
+          : '请结合当前复习笔记，给我出 1 道最容易考错的选择题，先别给答案，等我作答。'
 
     void sendChat(prompt, false)
   }
@@ -3437,225 +3734,330 @@ function App() {
 
   return (
     <main className="min-h-screen bg-[#f7f7f5] lg:h-screen lg:overflow-hidden">
+      {toastMessage && (
+        <div
+          role="status"
+          className={`pointer-events-none fixed left-1/2 top-3 z-[60] flex -translate-x-1/2 items-center gap-2 rounded-full border px-4 py-2 text-xs font-medium shadow-lg backdrop-blur-xl transition ${
+            toastMessage.tone === 'warn'
+              ? 'border-amber-300/60 bg-amber-50/95 text-amber-800'
+              : 'border-slate-800/15 bg-slate-900/95 text-white'
+          }`}
+        >
+          <span
+            className={`h-1.5 w-1.5 rounded-full ${
+              toastMessage.tone === 'warn' ? 'bg-amber-500' : 'bg-[#f3c969]'
+            }`}
+          />
+          {toastMessage.text}
+        </div>
+      )}
+
       <div className="flex min-h-screen flex-col lg:h-full lg:flex-row">
-        <aside className="flex h-[65vh] min-h-[420px] shrink-0 flex-col border-b border-slate-200/70 bg-white/70 backdrop-blur-2xl lg:h-full lg:min-h-0 lg:w-2/5 lg:border-b-0 lg:border-r">
-          <header className="border-b border-slate-200/60 px-5 py-4">
-            <div className="flex items-center gap-3">
-              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-600 text-sm font-semibold text-white">
-                伴
-              </div>
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-2">
-                  <p className="text-sm font-semibold text-slate-900">
-                    伴读小助手
-                  </p>
-                  <span className="rounded-full border border-emerald-200/70 bg-emerald-50 px-1.5 py-0.5 text-[9px] font-semibold tracking-wide text-emerald-700">
-                    多智能体
-                  </span>
+        {!companionCollapsed && (
+          <aside className="flex h-[56vh] min-h-[380px] shrink-0 flex-col border-b border-slate-200/70 bg-white/75 backdrop-blur-2xl lg:h-full lg:min-h-0 lg:w-[340px] lg:border-b-0 lg:border-r xl:w-[376px]">
+            <header className="border-b border-slate-200/60 px-4 py-3">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-emerald-600 text-xs font-semibold text-white">
+                  伴
                 </div>
-                <p className="mt-0.5 flex items-center gap-1 text-xs text-emerald-600">
-                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                  基础问题我来答 · 难题替你举手找李老师
-                </p>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5">
+                    <p className="text-sm font-semibold text-slate-900">
+                      伴读小助手
+                    </p>
+                    <span className="rounded-full border border-emerald-200/70 bg-emerald-50 px-1.5 py-0.5 text-[9px] font-semibold tracking-wide text-emerald-700">
+                      多智能体
+                    </span>
+                  </div>
+                  <p className="mt-0.5 flex items-center gap-1 truncate text-[11px] text-emerald-600">
+                    <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500" />
+                    基础我来答 · 难点举手请李老师
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setCompanionCollapsed(true)}
+                  title="收起伴读侧栏，放大右侧讲台视野"
+                  className="hidden shrink-0 rounded-full border border-slate-200/80 bg-white px-2.5 py-1 text-[11px] text-slate-500 transition hover:border-slate-300 hover:text-slate-900 lg:inline-flex"
+                >
+                  收起
+                </button>
               </div>
-            </div>
-          </header>
+            </header>
 
-          <div
-            ref={chatScrollRef}
-            className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4"
-          >
-            {messages.map((message) => {
-              const isUser = message.role === 'user'
-              const agent = message.agent ?? 'companion'
+            <div
+              ref={chatScrollRef}
+              className="min-h-0 flex-1 space-y-3.5 overflow-y-auto px-3.5 py-3.5"
+            >
+              {messages.map((message) => {
+                const isUser = message.role === 'user'
+                const agent = message.agent ?? 'companion'
 
-              if (!isUser && agent === 'system') {
+                if (!isUser && agent === 'system') {
+                  return (
+                    <div key={message.id} className="flex justify-center">
+                      <div className="inline-flex items-center gap-1.5 rounded-full border border-amber-200/70 bg-amber-50/85 px-3 py-1 text-[11px] font-medium text-amber-700">
+                        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" />
+                        {message.content}
+                      </div>
+                    </div>
+                  )
+                }
+
+                const isTeacher = agent === 'teacher'
+                const isSpeakingThis = speakingMessageId === message.id
+
                 return (
-                  <div key={message.id} className="flex justify-center">
-                    <div className="inline-flex items-center gap-2 rounded-full border border-amber-200/70 bg-amber-50/80 px-3 py-1 text-[11px] font-medium text-amber-700">
-                      <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
-                      {message.content}
+                  <div
+                    key={message.id}
+                    className={`flex items-start gap-2 ${
+                      isUser ? 'justify-end' : 'justify-start'
+                    }`}
+                  >
+                    {!isUser && (
+                      <div
+                        className={`mt-5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[11px] font-semibold ${
+                          isTeacher
+                            ? 'bg-slate-900 text-[#f3c969]'
+                            : 'bg-emerald-600 text-white'
+                        }`}
+                      >
+                        {isTeacher ? '李' : '伴'}
+                      </div>
+                    )}
+
+                    <div className="max-w-[85%]">
+                      {!isUser && (
+                        <div className="mb-1 flex items-center gap-1.5">
+                          <span
+                            className={`text-[11px] font-semibold ${
+                              isTeacher ? 'text-slate-800' : 'text-emerald-700'
+                            }`}
+                          >
+                            {isTeacher ? '主讲李老师' : '伴读小助手'}
+                          </span>
+                          <span
+                            className={`rounded-full px-1.5 py-0.5 text-[9px] font-medium ${
+                              isTeacher
+                                ? 'bg-amber-100 text-amber-700'
+                                : 'bg-emerald-50 text-emerald-700'
+                            }`}
+                          >
+                            {isTeacher ? '主讲' : '伴读'}
+                          </span>
+                        </div>
+                      )}
+
+                      {isUser ? (
+                        <div className="whitespace-pre-wrap rounded-2xl rounded-tr-md bg-slate-900 px-3.5 py-2 text-sm leading-6 text-white">
+                          {message.content}
+                        </div>
+                      ) : (
+                        <div
+                          className={`group chat-markdown rounded-2xl border px-3.5 py-2.5 backdrop-blur-xl ${
+                            isTeacher
+                              ? 'border-amber-200/70 bg-amber-50/70'
+                              : 'border-slate-200/75 bg-white/85'
+                          }`}
+                        >
+                          {isSpeakingThis && (
+                            <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-medium text-emerald-700">
+                              <span className="inline-flex items-end gap-0.5" aria-hidden="true">
+                                <span className="voice-wave-bar bg-emerald-600 [animation-delay:0ms]" />
+                                <span className="voice-wave-bar bg-emerald-600 [animation-delay:180ms]" />
+                                <span className="voice-wave-bar bg-emerald-600 [animation-delay:340ms]" />
+                              </span>
+                              {isTeacher
+                                ? '李老师正在讲解…'
+                                : '伴读正在语音解答…'}
+                            </div>
+                          )}
+                          <MarkdownView content={message.content} compact />
+                          <div className="mt-1.5 flex items-center justify-end gap-2 border-t border-slate-200/50 pt-1.5 text-[10px] text-slate-400">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void copyMessageText(
+                                  message.id,
+                                  message.content,
+                                )
+                              }
+                              className="transition hover:text-slate-700"
+                            >
+                              {copiedMessageId === message.id
+                                ? '已复制 ✓'
+                                : '复制'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (isSpeakingThis) {
+                                  audioBus.stopAll('companion')
+                                } else {
+                                  void speakChatReply(
+                                    message.content,
+                                    message.id,
+                                  )
+                                }
+                              }}
+                              className="transition hover:text-slate-700"
+                            >
+                              {isSpeakingThis ? '停止朗读' : '朗读'}
+                            </button>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   </div>
                 )
-              }
+              })}
 
-              const isTeacher = agent === 'teacher'
-
-              return (
-                <div
-                  key={message.id}
-                  className={`flex items-start gap-2 ${
-                    isUser ? 'justify-end' : 'justify-start'
-                  }`}
-                >
-                  {!isUser && (
-                    <div
-                      className={`mt-5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[11px] font-semibold ${
-                        isTeacher
-                          ? 'bg-slate-900 text-[#f3c969]'
-                          : 'bg-emerald-600 text-white'
-                      }`}
-                    >
-                      {isTeacher ? '李' : '伴'}
+              {chatLoading && (
+                <div className="flex items-start gap-2">
+                  <div className="mt-5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-emerald-600 text-[11px] font-semibold text-white">
+                    伴
+                  </div>
+                  <div>
+                    <div className="mb-1 flex items-center gap-1.5">
+                      <span className="text-[11px] font-semibold text-emerald-700">
+                        伴读小助手
+                      </span>
+                      <span className="text-[10px] text-slate-400">
+                        正在思考
+                      </span>
                     </div>
-                  )}
-
-                  <div className="max-w-[82%]">
-                    {!isUser && (
-                      <div className="mb-1 flex items-center gap-1.5">
-                        <span
-                          className={`text-[11px] font-semibold ${
-                            isTeacher ? 'text-slate-800' : 'text-emerald-700'
-                          }`}
-                        >
-                          {isTeacher ? '主讲李老师' : '伴读小助手'}
-                        </span>
-                        <span
-                          className={`rounded-full px-1.5 py-0.5 text-[9px] font-medium ${
-                            isTeacher
-                              ? 'bg-amber-100 text-amber-700'
-                              : 'bg-emerald-50 text-emerald-700'
-                          }`}
-                        >
-                          {isTeacher ? '主讲' : '伴读'}
-                        </span>
-                      </div>
-                    )}
-
-                    {isUser ? (
-                      <div className="whitespace-pre-wrap rounded-2xl rounded-tr-md bg-slate-900 px-4 py-2.5 text-sm leading-6 text-white">
-                        {message.content}
-                      </div>
-                    ) : (
-                      <div
-                        className={`chat-markdown rounded-2xl border px-4 py-2.5 backdrop-blur-xl ${
-                          isTeacher
-                            ? 'border-amber-200/70 bg-amber-50/70'
-                            : 'border-slate-200/70 bg-white/75'
-                        }`}
-                      >
-                        {speakingMessageId === message.id && (
-                          <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-medium text-slate-500">
-                            <svg
-                              className="h-3.5 w-3.5 animate-pulse"
-                              viewBox="0 0 24 24"
-                              fill="none"
-                              stroke="currentColor"
-                              strokeWidth="1.8"
-                              aria-hidden="true"
-                            >
-                              <path
-                                strokeLinecap="round"
-                                strokeLinejoin="round"
-                                d="M19.114 5.636a9 9 0 0 1 0 12.728M16.463 8.288a5.25 5.25 0 0 1 0 7.424M6.75 8.25l4.72-4.72a.75.75 0 0 1 1.28.53v15.88a.75.75 0 0 1-1.28.53l-4.72-4.72H4.51c-.88 0-1.704-.507-1.938-1.354A9.009 9.009 0 0 1 2.25 12c0-.83.112-1.633.322-2.396C2.806 8.756 3.63 8.25 4.51 8.25H6.75Z"
-                              />
-                            </svg>
-                            {isTeacher
-                              ? '李老师正在讲解…'
-                              : '伴读正在语音解答…'}
-                          </div>
-                        )}
-                        <MarkdownView content={message.content} />
-                      </div>
-                    )}
+                    <div className="flex items-center gap-1.5 rounded-2xl border border-slate-200/70 bg-white/80 px-4 py-2.5 backdrop-blur-xl">
+                      <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-slate-400 [animation-delay:-0.3s]" />
+                      <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-slate-400 [animation-delay:-0.15s]" />
+                      <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-slate-400" />
+                    </div>
                   </div>
                 </div>
-              )
-            })}
-
-            {chatLoading && (
-              <div className="flex items-start gap-2">
-                <div className="mt-5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-emerald-600 text-[11px] font-semibold text-white">
-                  伴
-                </div>
-                <div>
-                  <div className="mb-1 flex items-center gap-1.5">
-                    <span className="text-[11px] font-semibold text-emerald-700">
-                      伴读小助手
-                    </span>
-                    <span className="text-[10px] text-slate-400">正在思考</span>
-                  </div>
-                  <div className="flex items-center gap-1.5 rounded-2xl border border-slate-200/70 bg-white/75 px-4 py-3 backdrop-blur-xl">
-                    <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-slate-400 [animation-delay:-0.3s]" />
-                    <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-slate-400 [animation-delay:-0.15s]" />
-                    <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-slate-400" />
-                  </div>
-                </div>
-              </div>
-            )}
-          </div>
-
-          <div className="border-t border-slate-200/60 bg-white/60 p-4 backdrop-blur-xl">
-            <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={() => runQuickAction('summary')}
-                disabled={!result || chatLoading || isEscalating}
-                className="rounded-full border border-slate-200/80 bg-white/70 px-3 py-1.5 text-xs text-slate-600 transition hover:border-slate-300 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-40"
-              >
-                总结当前笔记
-              </button>
-              <button
-                type="button"
-                onClick={() => runQuickAction('explain')}
-                disabled={!result || chatLoading || isEscalating}
-                className="rounded-full border border-slate-200/80 bg-white/70 px-3 py-1.5 text-xs text-slate-600 transition hover:border-slate-300 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-40"
-              >
-                解释某个概念
-              </button>
+              )}
             </div>
 
-            <div className="mt-3 flex gap-2">
-              <input
-                type="text"
-                value={chatInput}
-                onChange={(event) => setChatInput(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter' && !event.shiftKey) {
-                    event.preventDefault()
-                    void sendChat()
-                  }
-                }}
-                placeholder="问伴读：老师刚才那句什么意思？"
-                disabled={chatLoading || isEscalating}
-                className="min-w-0 flex-1 rounded-xl border border-slate-200/80 bg-white/70 px-4 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-slate-200/60 disabled:opacity-60"
-              />
-              <button
-                type="button"
-                onClick={() => void sendChat()}
-                disabled={chatLoading || isEscalating || !chatInput.trim()}
-                className="shrink-0 rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-medium text-white transition hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-40"
-              >
-                发送
-              </button>
-            </div>
-            <p className="mt-2 text-[10px] text-slate-400">
-              基础问题伴读直接答；遇到难点，伴读会举手请李老师重新板书讲解。
-            </p>
-          </div>
-        </aside>
-
-        <section className="min-w-0 flex-1 overflow-y-auto bg-[#f7f7f5]">
-          <div className="mx-auto w-full max-w-4xl px-5 py-8 lg:px-8 lg:py-10">
-            <header className="mb-6 flex items-start justify-between gap-4">
-              <div>
-                <p className="text-xs font-medium uppercase tracking-[0.2em] text-slate-400">
-                  Workspace
-                </p>
-                <h1 className="mt-1 text-2xl font-semibold tracking-tight text-slate-900">
-                  课堂录音智能整理
-                </h1>
-                <p className="mt-1 text-sm text-slate-500">
-                  上传课件与录音，生成笔记并进入动态板书画布
-                </p>
-              </div>
-
-              <div className="flex shrink-0 flex-wrap items-center justify-end gap-3">
+            <div className="border-t border-slate-200/60 bg-white/70 p-3.5 backdrop-blur-xl">
+              <div className="flex flex-wrap gap-1.5">
                 <button
                   type="button"
-                  onClick={() => void openFavorites()}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-slate-200/80 bg-white/70 px-3 py-1.5 text-xs font-medium text-slate-600 backdrop-blur-xl transition hover:border-slate-300 hover:text-slate-900"
+                  onClick={() => runQuickAction('summary')}
+                  disabled={!result || chatLoading || isEscalating}
+                  className="rounded-full border border-slate-200/80 bg-white px-2.5 py-1 text-[11px] text-slate-600 transition hover:border-slate-300 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  总结复习重点
+                </button>
+                <button
+                  type="button"
+                  onClick={() => runQuickAction('explain')}
+                  disabled={!result || chatLoading || isEscalating}
+                  className="rounded-full border border-slate-200/80 bg-white px-2.5 py-1 text-[11px] text-slate-600 transition hover:border-slate-300 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  大白话讲概念
+                </button>
+                <button
+                  type="button"
+                  onClick={() => runQuickAction('quiz')}
+                  disabled={!result || chatLoading || isEscalating}
+                  className="rounded-full border border-slate-200/80 bg-white px-2.5 py-1 text-[11px] text-slate-600 transition hover:border-slate-300 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  出 1 道自测题
+                </button>
+              </div>
+
+              <div className="mt-2.5 flex gap-2">
+                <input
+                  type="text"
+                  value={chatInput}
+                  onChange={(event) => setChatInput(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' && !event.shiftKey) {
+                      event.preventDefault()
+                      void sendChat()
+                    }
+                  }}
+                  placeholder="问伴读：刚才那句什么意思？"
+                  disabled={chatLoading || isEscalating}
+                  className="min-w-0 flex-1 rounded-xl border border-slate-200/80 bg-white px-3.5 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-200/60 disabled:opacity-60"
+                />
+                <button
+                  type="button"
+                  onClick={() => void sendChat()}
+                  disabled={chatLoading || isEscalating || !chatInput.trim()}
+                  className="shrink-0 rounded-xl bg-slate-900 px-3.5 py-2 text-sm font-medium text-white transition hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  发送
+                </button>
+              </div>
+              <p className="mt-1.5 text-[10px] text-slate-400">
+                基础问题伴读直接答；遇难点会自动举手请李老师重新板书。
+              </p>
+            </div>
+          </aside>
+        )}
+
+        <section className="min-w-0 flex-1 overflow-y-auto bg-[#f7f7f5]">
+          <div
+            className={`mx-auto w-full max-w-5xl px-4 lg:px-6 ${
+              phase === 'completed' ? 'py-3.5 lg:py-4' : 'py-6 lg:py-8'
+            }`}
+          >
+            <header
+              className={`flex flex-wrap items-center justify-between gap-3 ${
+                phase === 'completed' ? 'mb-3' : 'mb-5'
+              }`}
+            >
+              <div className="flex min-w-0 items-center gap-2.5">
+                {companionCollapsed && (
+                  <button
+                    type="button"
+                    onClick={() => setCompanionCollapsed(false)}
+                    className="hidden shrink-0 items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-medium text-emerald-700 transition hover:bg-emerald-100 lg:inline-flex"
+                  >
+                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                    展开伴读助手
+                  </button>
+                )}
+                <div className="min-w-0">
+                  {phase === 'completed' ? (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h1 className="text-lg font-semibold tracking-tight text-slate-900">
+                        AI 互动私教工作台
+                      </h1>
+                      <span className="rounded-full border border-slate-200 bg-white px-2.5 py-0.5 text-[11px] font-medium text-slate-600">
+                        {subject.trim() || '通用课程'}
+                      </span>
+                    </div>
+                  ) : (
+                    <>
+                      <p className="text-[11px] font-medium uppercase tracking-[0.2em] text-slate-400">
+                        Workspace · 1v1 AI Private Tutor
+                      </p>
+                      <h1 className="mt-0.5 text-2xl font-semibold tracking-tight text-slate-900">
+                        AI 互动私教工作台
+                      </h1>
+                      <p className="mt-0.5 text-sm text-slate-500">
+                        上传课件与录音，提炼精华笔记并进入「李老师 1v1 动态课堂」
+                      </p>
+                    </>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
+                {phase === 'completed' && (
+                  <button
+                    type="button"
+                    onClick={resetFlow}
+                    className="inline-flex items-center gap-1 rounded-full border border-slate-200/80 bg-white/80 px-3 py-1.5 text-xs font-medium text-slate-600 transition hover:border-slate-300 hover:text-slate-900"
+                  >
+                    + 新传课件
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => void openFavorites('favorites')}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-slate-200/80 bg-white/80 px-3 py-1.5 text-xs font-medium text-slate-600 backdrop-blur-xl transition hover:border-slate-300 hover:text-slate-900"
                 >
                   <svg
                     className="h-3.5 w-3.5"
@@ -3671,7 +4073,7 @@ function App() {
                       d="M17.25 3.75H6.75A1.5 1.5 0 0 0 5.25 5.25v15l6.75-4.5 6.75 4.5v-15a1.5 1.5 0 0 0-1.5-1.5Z"
                     />
                   </svg>
-                  我的收藏
+                  收藏与错题
                 </button>
 
                 <button
@@ -3679,12 +4081,21 @@ function App() {
                   onClick={() => void loadMockTask()}
                   disabled={mockLoading || phase === 'uploading'}
                   title="跳过上传与 ASR/LLM 处理，直接加载固定分镜数据"
-                  className="text-xs text-slate-400 underline decoration-dotted underline-offset-4 transition hover:text-slate-600 disabled:cursor-not-allowed disabled:opacity-50"
+                  className="rounded-full border border-slate-200/70 bg-white/60 px-3 py-1.5 text-xs text-slate-600 transition hover:border-slate-300 hover:bg-white hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  {mockLoading ? '加载中…' : '加载测试数据（免上传）'}
+                  {mockLoading ? '加载中…' : '免上传演示课'}
                 </button>
 
-                <div className="flex items-center gap-2 rounded-full border border-slate-200/80 bg-white/70 px-3 py-1.5 text-xs backdrop-blur-xl">
+                <button
+                  type="button"
+                  onClick={() => void probeHealth()}
+                  title={
+                    status === 'error'
+                      ? `点击重连（${errorMessage}）`
+                      : '后端服务连接正常，点击可重新探测'
+                  }
+                  className="flex items-center gap-1.5 rounded-full border border-slate-200/80 bg-white/80 px-3 py-1.5 text-xs backdrop-blur-xl transition hover:border-slate-300"
+                >
                   {status === 'loading' && (
                     <span className="text-slate-500">连接中…</span>
                   )}
@@ -3697,12 +4108,10 @@ function App() {
                   {status === 'error' && (
                     <>
                       <span className="h-2 w-2 rounded-full bg-red-500" />
-                      <span className="text-red-600" title={errorMessage}>
-                        后端未连接
-                      </span>
+                      <span className="text-red-600">后端未连接 · 重试</span>
                     </>
                   )}
-                </div>
+                </button>
               </div>
             </header>
 
@@ -3712,9 +4121,24 @@ function App() {
                 onDragOver={(event) => event.preventDefault()}
                 onDrop={(event) => event.preventDefault()}
               >
-                <p className="text-sm text-slate-500">
-                  课程科目会自动识别，无需手动填写。上传课堂录音即可开始整理。
-                </p>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-sm text-slate-500">
+                    课程科目会自动识别，无需手动填写；上传课堂录音即可开启 1 对 1 授课。
+                  </p>
+                  <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
+                    <span className="rounded-full bg-slate-100 px-2.5 py-0.5 font-medium text-slate-700">
+                      ① 拖入录音/PPT/板书图
+                    </span>
+                    <span aria-hidden="true">→</span>
+                    <span className="rounded-full bg-slate-100 px-2.5 py-0.5 font-medium text-slate-700">
+                      ② AI 提炼笔记与节拍
+                    </span>
+                    <span aria-hidden="true">→</span>
+                    <span className="rounded-full bg-amber-50 px-2.5 py-0.5 font-medium text-amber-800">
+                      ③ 李老师边讲边写
+                    </span>
+                  </div>
+                </div>
 
                 <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
                   <label
@@ -4145,8 +4569,11 @@ function App() {
                     {batchCount > 0
                       ? `共 ${batchCount} 个音频${selectedPpt ? ' · 已结合 PPT' : ''}`
                       : '正在合并整理'}
+                    {asrSummary && asrSummary.total_chunks > 0
+                      ? ` · 语音转写分片 ${asrSummary.done_chunks}/${asrSummary.total_chunks}`
+                      : ''}
                   </span>
-                  <span>长音频处理较慢，请保持页面打开</span>
+                  <span>长音频处理较慢，可先离开页面稍后再来看</span>
                 </div>
               </div>
             )}
@@ -4158,8 +4585,8 @@ function App() {
                   <button
                     type="button"
                     onClick={() => void interruptClass()}
-                    className="fixed bottom-5 right-5 z-40 inline-flex items-center gap-2 rounded-full bg-[#f3c969] px-4 py-3 text-sm font-semibold text-slate-900 shadow-[0_10px_30px_-12px_rgba(15,23,42,0.35)] transition hover:bg-[#f7d47d] sm:bottom-7 sm:right-7"
-                    title="随时暂停课程并提问（空格）"
+                    className="fixed bottom-5 right-5 z-40 inline-flex items-center gap-2 rounded-full bg-[#f3c969] px-4 py-2.5 text-sm font-semibold text-slate-900 shadow-[0_12px_30px_-10px_rgba(243,201,105,0.45)] transition hover:bg-[#f7d47d] sm:bottom-6 sm:right-6"
+                    title="随时暂停课程并提问（空格键）"
                   >
                     <svg
                       className="h-4 w-4"
@@ -4176,11 +4603,14 @@ function App() {
                       />
                     </svg>
                     举手打断
+                    <kbd className="rounded border border-slate-900/15 bg-slate-900/10 px-1.5 py-0.5 text-[10px] font-medium text-slate-800">
+                      Space
+                    </kbd>
                   </button>
                 )}
 
-                <div className="lecture-canvas relative overflow-hidden rounded-[28px] border border-white/10 shadow-[0_24px_60px_-36px_rgba(15,23,42,0.55)]">
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 px-4 py-3 lg:px-6">
+                <div className="lecture-canvas relative overflow-hidden rounded-[24px] border border-white/12">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 px-4 py-2.5 lg:px-5">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="inline-flex items-center gap-1.5 rounded-full bg-red-400/10 px-2.5 py-1 text-[11px] font-semibold tracking-wide text-red-300">
                         <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-red-400/80" />
@@ -4302,13 +4732,13 @@ function App() {
                     </div>
                   )}
 
-                  <div className="relative px-4 pb-5 pt-5 lg:px-6">
+                  <div className="relative px-4 pb-4 pt-3.5 lg:px-5">
                     <span className="lecture-canvas__number" aria-hidden="true">
                       {String(liveIndex + 1).padStart(2, '0')}
                     </span>
 
                     <div className="relative flex items-end justify-between gap-3">
-                      <div className="text-[11px] uppercase tracking-[0.22em] text-slate-400">
+                      <div className="text-[11px] uppercase tracking-[0.2em] text-slate-400">
                         {remedialActive
                           ? 'Remedial · 补救板书'
                           : `Segment ${String(liveIndex + 1).padStart(2, '0')}`}
@@ -4318,7 +4748,7 @@ function App() {
                           </span>
                         )}
                       </div>
-                      <span className="text-[11px] text-slate-500">
+                      <span className="text-[11px] text-slate-400">
                         {remedialActive
                           ? '伴读举手后新增'
                           : `分镜 ${liveIndex + 1} / ${
@@ -4327,7 +4757,7 @@ function App() {
                       </span>
                     </div>
 
-                    <div className="relative mt-4">
+                    <div className="relative mt-2.5">
                       {remedialActive && remedialBoard ? (
                         remedialBoard.beats && remedialBoard.beats.length > 0 ? (
                           <ChalkBoard
@@ -4457,15 +4887,15 @@ function App() {
                       }
                     />
 
-                    {/* 极速纯文本反馈卡片：点“没听懂”或答错题后 2-3 秒直接出字+语音，不生成 HTML */}
+                    {/* 极速纯文本反馈卡片：点“没听懂”或答错题后 1-2 秒直接出字+语音，不生成 HTML */}
                     {quickFeedback && (
-                      <div className="relative mt-3 rounded-2xl border border-amber-300/20 bg-amber-300/[0.06] px-4 py-3 backdrop-blur-sm">
+                      <div className="caption-fade relative mt-3 rounded-2xl border border-[#f3c969]/30 bg-[#f3c969]/[0.07] px-4 py-3 backdrop-blur-sm">
                         <div className="flex items-center justify-between gap-2">
-                          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-200">
+                          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#fde68a]">
                             <span
                               className={`h-1.5 w-1.5 rounded-full ${
                                 quickFeedback.streaming
-                                  ? 'animate-pulse bg-amber-300'
+                                  ? 'animate-pulse bg-[#f3c969]'
                                   : 'bg-emerald-300'
                               }`}
                             />
@@ -4474,22 +4904,25 @@ function App() {
                               : quickFeedback.kind === 'explain'
                                 ? '大白话速解'
                                 : '老师即时点拨'}
+                            <span className="font-normal text-slate-400">
+                              {quickFeedback.streaming ? '· 正在组织语言' : '· 讲解完毕'}
+                            </span>
                           </span>
                           {!quickFeedback.streaming &&
                             !quickFeedback.readyToContinue && (
                               <button
                                 type="button"
                                 onClick={() => setQuickFeedback(null)}
-                                className="text-[11px] text-slate-400 transition hover:text-slate-200"
+                                className="rounded-full px-2 py-0.5 text-[11px] text-slate-400 transition hover:bg-white/10 hover:text-slate-200"
                               >
                                 收起
                               </button>
                             )}
                         </div>
-                        <p className="mt-1.5 text-sm leading-6 text-slate-100">
+                        <p className="mt-1.5 text-[15px] leading-6 text-slate-100">
                           {quickFeedback.text || '正在用大白话为你提炼要点…'}
                           {quickFeedback.streaming && (
-                            <span className="ml-1 inline-block h-3.5 w-1.5 animate-pulse bg-amber-300 align-middle" />
+                            <span className="caption-cursor ml-1 inline-block h-4 w-0.5 bg-[#f3c969] align-middle" />
                           )}
                         </p>
                         {quickFeedback.kind === 'wrong' &&
@@ -4503,9 +4936,19 @@ function App() {
                                     liveSessionRef.current,
                                   )
                                 }
-                                className="rounded-full bg-[#f3c969] px-4 py-1.5 text-xs font-semibold text-slate-900 transition hover:bg-[#f7d47d]"
+                                className="inline-flex items-center gap-1.5 rounded-full bg-[#f3c969] px-4 py-1.5 text-xs font-semibold text-slate-900 transition hover:bg-[#f7d47d]"
                               >
                                 懂了，继续下一段
+                                <kbd className="rounded border border-slate-900/15 bg-slate-900/10 px-1.5 py-0.5 text-[10px] font-normal text-slate-800">
+                                  Enter
+                                </kbd>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void openFavorites('wrong')}
+                                className="rounded-full border border-white/15 bg-white/[0.04] px-3 py-1.5 text-[11px] text-slate-300 transition hover:bg-white/[0.08] hover:text-white"
+                              >
+                                已记入错题本 · 查看
                               </button>
                             </div>
                           )}
@@ -4587,14 +5030,17 @@ function App() {
                           <button
                             type="button"
                             onClick={resumeAfterInterrupt}
-                            className="rounded-full bg-white px-4 py-2 text-sm font-semibold text-slate-900 transition hover:bg-slate-100"
+                            className="inline-flex items-center gap-1.5 rounded-full bg-[#f3c969] px-4 py-1.5 text-sm font-semibold text-slate-900 transition hover:bg-[#f7d47d]"
                           >
                             继续刚才的内容
+                            <kbd className="rounded border border-slate-900/15 bg-slate-900/10 px-1.5 py-0.5 text-[10px] font-normal text-slate-800">
+                              Enter
+                            </kbd>
                           </button>
                           <button
                             type="button"
                             onClick={() => void interruptClass()}
-                            className="rounded-full border border-white/15 bg-white/5 px-3.5 py-2 text-xs font-medium text-slate-300 transition hover:bg-white/10 hover:text-white"
+                            className="rounded-full border border-white/15 bg-white/5 px-3.5 py-1.5 text-xs font-medium text-slate-300 transition hover:bg-white/10 hover:text-white"
                           >
                             我还有问题
                           </button>
@@ -4616,7 +5062,7 @@ function App() {
                                 ? ''
                                 : quizVerdict === 'correct'
                                   ? '答对了，是真懂还是蒙的？'
-                                  : '选一个你认为正确的答案'}
+                                  : '点击选项或按 A-D 作答'}
                             </span>
                           </div>
 
@@ -4655,13 +5101,13 @@ function App() {
                                   type="button"
                                   onClick={() => handleQuizSelect(letter)}
                                   disabled={quizChoice !== null}
-                                  className={`flex items-start justify-between gap-2.5 rounded-xl border px-3 py-2.5 text-left text-sm leading-6 transition disabled:cursor-not-allowed ${tone}`}
+                                  className={`flex items-start justify-between gap-2.5 rounded-xl border px-3 py-2 text-left text-sm leading-6 transition disabled:cursor-not-allowed ${tone}`}
                                 >
                                   <span className="flex min-w-0 items-start gap-2.5">
                                     <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-current/35 text-[11px] font-semibold">
                                       {letter}
                                     </span>
-                                    <span className="min-w-0 break-words font-mono text-[13px] leading-6">
+                                    <span className="min-w-0 break-words text-[13.5px] leading-6">
                                       {renderQuizInlineText(option)}
                                     </span>
                                   </span>
@@ -4690,9 +5136,12 @@ function App() {
                                     quizChoice ?? activeQuiz.correct_answer,
                                   )
                                 }
-                                className="rounded-full bg-white px-4 py-2 text-sm font-semibold text-slate-900 transition hover:bg-slate-100"
+                                className="inline-flex items-center gap-1.5 rounded-full bg-[#f3c969] px-4 py-1.5 text-xs font-semibold text-slate-900 transition hover:bg-[#f7d47d]"
                               >
                                 我真懂了
+                                <kbd className="rounded border border-slate-900/15 bg-slate-900/10 px-1.5 py-0.5 text-[10px] font-normal text-slate-800">
+                                  Enter
+                                </kbd>
                               </button>
                               <button
                                 type="button"
@@ -4702,11 +5151,14 @@ function App() {
                                     quizChoice ?? activeQuiz.correct_answer,
                                   )
                                 }
-                                className="rounded-full border border-white/15 bg-white/5 px-4 py-2 text-sm font-medium text-slate-300 transition hover:bg-white/10 hover:text-white"
+                                className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/5 px-4 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-white/10 hover:text-white"
                               >
                                 我是蒙的
+                                <kbd className="rounded border border-white/15 bg-white/5 px-1.5 py-0.5 text-[10px] font-normal text-slate-400">
+                                  G
+                                </kbd>
                               </button>
-                              <span className="text-[11px] text-slate-500">
+                              <span className="text-[11px] text-slate-400">
                                 答对也要听李老师讲清原理
                               </span>
                             </div>
@@ -4714,177 +5166,188 @@ function App() {
                         </div>
                       )}
 
-                    {/* 互动控制面板：懂 / 没听懂 */}
-                    <div className="relative mt-4 rounded-2xl border border-white/10 bg-white/[0.04] p-3.5">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2 text-[11px] uppercase tracking-[0.18em] text-slate-500">
-                          <span className="h-1.5 w-1.5 rounded-full bg-slate-500" />
-                          互动控制
-                        </div>
-                        <span className="text-[11px] text-slate-400">
-                          {liveState === 'waiting' ? '听懂了吗？' : ''}
-                        </span>
-                      </div>
-
-                      <div className="mt-2.5 flex flex-wrap items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={handleUnderstood}
-                          disabled={liveState !== 'waiting'}
-                          className="inline-flex items-center gap-2 rounded-full bg-white px-4 py-2 text-sm font-semibold text-slate-900 transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:bg-white/10 disabled:text-slate-500"
-                        >
-                          {remedialActive
-                            ? remedialMode === 'quiz'
-                              ? '听懂了，继续下一段'
-                              : '听懂了，回到课堂'
-                            : '听懂了，下一步'}
-                          <kbd className="rounded border border-slate-900/10 bg-slate-900/5 px-1.5 py-0.5 text-[10px] font-normal text-slate-600">
-                            Enter
-                          </kbd>
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => void handleNotUnderstood()}
-                          disabled={liveState !== 'waiting'}
-                          className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/[0.04] px-4 py-2 text-sm font-medium text-slate-200 transition hover:bg-white/[0.08] disabled:cursor-not-allowed disabled:border-white/10 disabled:bg-white/5 disabled:text-slate-500"
-                        >
-                          没听懂，再讲讲
-                          <kbd className="rounded border border-white/15 bg-white/5 px-1.5 py-0.5 text-[10px] font-normal text-slate-400">
-                            R
-                          </kbd>
-                        </button>
-                      </div>
-                    </div>
-
                     {liveError && (
-                      <p className="relative mt-3 rounded-xl border border-red-400/20 bg-red-500/10 px-3 py-2 text-xs text-red-300">
-                        {liveError}
-                      </p>
-                    )}
-
-                    {liveStoryboard.length > 0 && (
-                      <div className="relative mt-4 flex flex-wrap items-center gap-2">
-                        {liveStoryboard.map((segment, index) => (
-                          <button
-                            key={`live-dot-${segment.segment_id}-${index}`}
-                            type="button"
-                            onClick={() => goToLiveSegment(index)}
-                            disabled={isLiveBusy}
-                            aria-label={`切换到第 ${index + 1} 段分镜`}
-                            className={`h-2 w-2 rounded-full transition ${
-                              index === liveIndex
-                                ? 'bg-white ring-2 ring-white/20'
-                                : 'bg-white/20 hover:bg-white/40'
-                            } disabled:cursor-not-allowed`}
-                          />
-                        ))}
-                        <span className="ml-auto text-[11px] text-slate-500">
-                          点击圆点切换分镜
-                        </span>
-                      </div>
-                    )}
-
-                    <div className="relative mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-white/10 pt-4">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <label className="inline-flex cursor-pointer items-center gap-2 rounded-full border border-white/15 bg-white/5 px-3 py-1.5 text-[11px] text-slate-300 transition hover:border-white/25 hover:text-white">
-                          <input
-                            type="file"
-                            accept=".mp3,.wav,.m4a,audio/*"
-                            className="hidden"
-                            onChange={(event) => {
-                              setReferenceAudio(
-                                event.target.files?.[0] ?? null,
-                              )
-                              event.target.value = ''
-                            }}
-                          />
-                          <svg
-                            className="h-3.5 w-3.5"
-                            viewBox="0 0 24 24"
-                            fill="none"
-                            stroke="currentColor"
-                            strokeWidth="1.6"
-                            aria-hidden="true"
-                          >
-                            <path
-                              strokeLinecap="round"
-                              strokeLinejoin="round"
-                              d="M12 18.75a6 6 0 0 0 6-6v-1.5m-6 7.5a6 6 0 0 1-6-6v-1.5m6 7.5v3.75m-3.75 0h7.5M12 15.75a3 3 0 0 1-3-3V4.5a3 3 0 0 1 6 0v8.25a3 3 0 0 1-3 3Z"
-                            />
-                          </svg>
-                          {referenceAudio?.name ?? '上传参考音频'}
-                        </label>
-
-                        {referenceAudio && (
-                          <button
-                            type="button"
-                            onClick={() => setReferenceAudio(null)}
-                            className="text-[11px] text-slate-500 transition hover:text-red-300"
-                          >
-                            移除
-                          </button>
-                        )}
-
-                        <span
-                          className="text-[11px] text-slate-500"
-                          title={
-                            ttsInfo?.model && ttsInfo?.voice
-                              ? `${ttsInfo.model} / ${ttsInfo.voice}`
-                              : undefined
-                          }
+                      <div className="relative mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300/25 bg-amber-400/10 px-3.5 py-2 text-xs text-amber-100">
+                        <span>{liveError}</span>
+                        <button
+                          type="button"
+                          onClick={() => setLiveError('')}
+                          className="shrink-0 text-[11px] text-amber-200/80 hover:text-white"
                         >
-                          音色：{ttsInfo?.display_name ?? '龙安欢'}
-                          {ttsInfo?.model
-                            ? ` · ${ttsInfo.model}`
-                            : ' · CosyVoice'}
-                          {' · 音色克隆即将开放'}
-                        </span>
+                          知道了
+                        </button>
+                      </div>
+                    )}
+
+                    {/* 一体化底部操控台：上层分镜进度 + 主次动作，下层音色与语速分段切换 */}
+                    <div className="relative mt-3 rounded-2xl border border-white/10 bg-white/[0.035] px-3.5 py-3">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex flex-wrap items-center gap-2">
+                          {liveStoryboard.length > 0 && (
+                            <div className="flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.03] px-2.5 py-1">
+                              {liveStoryboard.map((segment, index) => (
+                                <button
+                                  key={`live-dot-${segment.segment_id}-${index}`}
+                                  type="button"
+                                  onClick={() => goToLiveSegment(index)}
+                                  disabled={isLiveBusy}
+                                  aria-label={`切换到第 ${index + 1} 段分镜`}
+                                  title={`第 ${index + 1} 段`}
+                                  className={`h-2 rounded-full transition-all ${
+                                    index === liveIndex
+                                      ? 'w-5 bg-[#f3c969]'
+                                      : 'w-2 bg-white/25 hover:bg-white/50'
+                                  } disabled:cursor-not-allowed`}
+                                />
+                              ))}
+                              <span className="ml-1 text-[11px] tabular-nums text-slate-300">
+                                {liveIndex + 1}/{liveStoryboard.length}
+                              </span>
+                            </div>
+                          )}
+                          <span className="text-xs text-slate-400">
+                            {liveState === 'waiting'
+                              ? '讲完这一段啦，听懂了吗？'
+                              : liveState === 'playing'
+                                ? '正在讲解，随时按空格举手打断'
+                                : liveState === 'ended'
+                                  ? '本节课内容已全部讲完'
+                                  : '点击开始上课，边讲边写黑板'}
+                          </span>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          {liveState === 'waiting' && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={handleUnderstood}
+                                className="inline-flex items-center gap-1.5 rounded-full bg-[#f3c969] px-4 py-1.5 text-sm font-semibold text-slate-900 shadow-xs transition hover:bg-[#f7d47d]"
+                              >
+                                {remedialActive
+                                  ? remedialMode === 'quiz'
+                                    ? '听懂了，继续下一段'
+                                    : '听懂了，回到课堂'
+                                  : '听懂了，下一步'}
+                                <kbd className="rounded border border-slate-900/15 bg-slate-900/10 px-1.5 py-0.5 text-[10px] font-normal text-slate-800">
+                                  Enter
+                                </kbd>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleNotUnderstood()}
+                                className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.05] px-3.5 py-1.5 text-sm font-medium text-slate-200 transition hover:border-white/30 hover:bg-white/[0.1]"
+                              >
+                                没听懂，再讲讲
+                                <kbd className="rounded border border-white/15 bg-white/5 px-1.5 py-0.5 text-[10px] font-normal text-slate-400">
+                                  R
+                                </kbd>
+                              </button>
+                            </>
+                          )}
+
+                          {isLiveActive ? (
+                            <button
+                              type="button"
+                              onClick={stopClass}
+                              className="rounded-full border border-rose-400/25 bg-rose-500/[0.08] px-3.5 py-1.5 text-xs font-medium text-rose-200 transition hover:border-rose-400/50 hover:bg-rose-500/15"
+                            >
+                              结束上课
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={startClass}
+                              className="inline-flex items-center gap-1.5 rounded-full bg-[#f3c969] px-5 py-1.5 text-sm font-semibold text-slate-900 transition hover:bg-[#f7d47d]"
+                            >
+                              {liveState === 'ended' ? '重新上课' : '开始上课'}
+                              <kbd className="rounded border border-slate-900/15 bg-slate-900/10 px-1.5 py-0.5 text-[10px] font-normal text-slate-800">
+                                Enter
+                              </kbd>
+                            </button>
+                          )}
+                        </div>
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-2">
+                      <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-white/8 pt-2.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-white/12 bg-white/[0.04] px-2.5 py-1 text-[11px] text-slate-300 transition hover:border-white/25 hover:text-white">
+                            <input
+                              type="file"
+                              accept=".mp3,.wav,.m4a,audio/*"
+                              className="hidden"
+                              onChange={(event) => {
+                                setReferenceAudio(
+                                  event.target.files?.[0] ?? null,
+                                )
+                                event.target.value = ''
+                              }}
+                            />
+                            <svg
+                              className="h-3 w-3"
+                              viewBox="0 0 24 24"
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth="1.6"
+                              aria-hidden="true"
+                            >
+                              <path
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                                d="M12 18.75a6 6 0 0 0 6-6v-1.5m-6 7.5a6 6 0 0 1-6-6v-1.5m6 7.5v3.75m-3.75 0h7.5M12 15.75a3 3 0 0 1-3-3V4.5a3 3 0 0 1 6 0v8.25a3 3 0 0 1-3 3Z"
+                              />
+                            </svg>
+                            {referenceAudio?.name ?? '参考音频'}
+                          </label>
+
+                          {referenceAudio && (
+                            <button
+                              type="button"
+                              onClick={() => setReferenceAudio(null)}
+                              className="text-[11px] text-slate-400 transition hover:text-rose-300"
+                            >
+                              移除
+                            </button>
+                          )}
+
+                          <span
+                            className="text-[11px] text-slate-400"
+                            title={
+                              ttsInfo?.model && ttsInfo?.voice
+                                ? `${ttsInfo.model} / ${ttsInfo.voice}`
+                                : undefined
+                            }
+                          >
+                            音色：{ttsInfo?.display_name ?? '龙安欢'}
+                            {ttsInfo?.model
+                              ? ` · ${ttsInfo.model}`
+                              : ' · CosyVoice'}
+                            {' · 克隆即将开放'}
+                          </span>
+                        </div>
+
                         <div
-                          className="flex items-center gap-1.5 rounded-full border border-white/15 bg-white/5 px-3 py-1.5"
+                          className="flex items-center gap-1 rounded-full border border-white/12 bg-white/[0.04] p-0.5"
                           title="语速由后端 CosyVoice 原生合成，从下一句开始生效，音质不失真"
                         >
-                          <span className="text-[11px] text-slate-500">语速</span>
-                          <select
-                            value={ttsSpeed}
-                            onChange={(event) =>
-                              changeTtsSpeed(Number(event.target.value))
-                            }
-                            aria-label="语速调节"
-                            className="cursor-pointer rounded-md border border-white/10 bg-[#17181b] px-2 py-1 text-xs font-medium text-slate-200 focus:border-white/30 focus:outline-none"
-                          >
-                            <option value={0.8}>慢速 0.8x</option>
-                            <option value={1}>正常 1.0x</option>
-                            <option value={1.2}>快速 1.2x</option>
-                          </select>
-                        </div>
-
-                        {liveState === 'playing' && (
-                          <span className="text-[11px] text-slate-500">
-                            正在讲解中，可随时举手打断
+                          <span className="px-2 text-[10px] text-slate-400">
+                            语速
                           </span>
-                        )}
-
-                        {isLiveActive ? (
-                          <button
-                            type="button"
-                            onClick={stopClass}
-                            className="rounded-full border border-white/15 bg-white/5 px-4 py-2 text-sm font-medium text-slate-300 transition hover:border-red-400/40 hover:text-red-300"
-                          >
-                            结束上课
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={startClass}
-                            className="rounded-full bg-white px-5 py-2 text-sm font-semibold text-slate-900 transition hover:bg-slate-100"
-                          >
-                            {liveState === 'ended' ? '重新上课' : '开始上课'}
-                          </button>
-                        )}
+                          {[0.8, 1, 1.2].map((speedOption) => (
+                            <button
+                              key={`speed-${speedOption}`}
+                              type="button"
+                              onClick={() => changeTtsSpeed(speedOption)}
+                              className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium transition ${
+                                Math.abs(ttsSpeed - speedOption) < 0.05
+                                  ? 'bg-[#f3c969] text-slate-900'
+                                  : 'text-slate-300 hover:bg-white/10 hover:text-white'
+                              }`}
+                            >
+                              {speedOption.toFixed(1)}x
+                            </button>
+                          ))}
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -4991,15 +5454,36 @@ function App() {
                   <p className="mt-3 whitespace-pre-wrap break-words text-sm leading-6 text-red-600">
                     {uploadMessage}
                   </p>
+
+                  {asrSummary && asrSummary.total_chunks > 0 && (
+                    <p className="mt-2 text-xs text-red-500/90">
+                      已完成语音转写分片 {asrSummary.done_chunks}/
+                      {asrSummary.total_chunks}，点击下方「从断点继续重试」会自动跳过已转写分片，无需重传文件。
+                    </p>
+                  )}
                 </div>
 
-                <button
-                  type="button"
-                  onClick={resetFlow}
-                  className="mt-4 rounded-full bg-slate-900 px-6 py-2.5 text-sm font-medium text-white transition hover:bg-slate-700"
-                >
-                  重新上传
-                </button>
+                <div className="mt-4 flex flex-wrap items-center gap-3">
+                  {taskId !== null && taskId > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => void retryFailedTask(taskId)}
+                      disabled={retryingTaskId === taskId}
+                      className="rounded-full bg-[#f3c969] px-6 py-2.5 text-sm font-semibold text-slate-900 transition hover:bg-[#f7d47d] disabled:opacity-50"
+                    >
+                      {retryingTaskId === taskId
+                        ? '正在恢复断点…'
+                        : '从断点继续重试'}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={resetFlow}
+                    className="rounded-full bg-slate-900 px-6 py-2.5 text-sm font-medium text-white transition hover:bg-slate-700"
+                  >
+                    重新上传
+                  </button>
+                </div>
               </div>
             )}
 
@@ -5046,15 +5530,16 @@ function App() {
                       const isActive = item.task_id === taskId
 
                       return (
-                        <li key={item.task_id}>
+                        <li
+                          key={item.task_id}
+                          className={`flex items-center gap-2 transition ${
+                            isActive ? 'bg-slate-100/70' : 'hover:bg-slate-50'
+                          }`}
+                        >
                           <button
                             type="button"
                             onClick={() => void openHistoryTask(item.task_id)}
-                            className={`flex w-full items-center gap-3 px-4 py-3 text-left transition ${
-                              isActive
-                                ? 'bg-slate-100/70'
-                                : 'hover:bg-slate-50'
-                            }`}
+                            className="flex min-w-0 flex-1 items-center gap-3 px-4 py-3 text-left"
                           >
                             <div className="min-w-0 flex-1">
                               <div className="flex items-center gap-2">
@@ -5084,6 +5569,19 @@ function App() {
                               />
                             </svg>
                           </button>
+
+                          {item.status === 'failed' && (
+                            <button
+                              type="button"
+                              onClick={() => void retryFailedTask(item.task_id)}
+                              disabled={retryingTaskId === item.task_id}
+                              className="mr-3 shrink-0 rounded-full border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11px] font-medium text-amber-800 transition hover:bg-amber-100 disabled:opacity-50"
+                            >
+                              {retryingTaskId === item.task_id
+                                ? '重试中…'
+                                : '断点重试'}
+                            </button>
+                          )}
                         </li>
                       )
                     })}
@@ -5095,190 +5593,25 @@ function App() {
         </section>
       </div>
 
-      {favoritesOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 p-4 backdrop-blur-sm">
-          <div className="flex h-[90vh] w-full max-w-6xl flex-col overflow-hidden rounded-3xl border border-slate-200 bg-[#f7f7f5] shadow-2xl md:flex-row">
-            <aside className="flex max-h-[36vh] w-full shrink-0 flex-col border-b border-slate-200/70 bg-white/80 backdrop-blur-xl md:max-h-none md:w-80 md:border-b-0 md:border-r">
-              <div className="flex items-center justify-between border-b border-slate-200/60 px-4 py-3.5">
-                <div>
-                  <p className="text-sm font-semibold text-slate-900">
-                    我的收藏
-                  </p>
-                  <p className="mt-0.5 text-[11px] text-slate-400">
-                    共 {favorites.length} 条板书快照
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setFavoritesOpen(false)}
-                  aria-label="关闭收藏"
-                  className="flex h-7 w-7 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-500 transition hover:border-slate-300 hover:text-slate-900"
-                >
-                  ×
-                </button>
-              </div>
-
-              <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-3">
-                {favoritesLoading && (
-                  <p className="px-2 py-6 text-center text-xs text-slate-400">
-                    正在加载收藏…
-                  </p>
-                )}
-
-                {!favoritesLoading && favoritesError && (
-                  <p className="rounded-xl border border-red-200/70 bg-red-50/80 px-3 py-2 text-xs text-red-600">
-                    {favoritesError}
-                  </p>
-                )}
-
-                {!favoritesLoading &&
-                  !favoritesError &&
-                  favorites.length === 0 && (
-                    <div className="px-2 py-8 text-center">
-                      <p className="text-sm text-slate-500">
-                        还没有收藏的板书
-                      </p>
-                      <p className="mt-1 text-[11px] leading-5 text-slate-400">
-                        上课时点击白板上方的「收藏当前板书」，
-                        就能在这里回放当时的动态形成过程。
-                      </p>
-                    </div>
-                  )}
-
-                {favorites.map((item) => {
-                  const active =
-                    replayFavorite?.favorite_id === item.favorite_id
-                  return (
-                    <div
-                      key={item.favorite_id}
-                      className={`group flex items-start gap-2 rounded-2xl border px-3 py-2.5 transition ${
-                        active
-                          ? 'border-slate-900/20 bg-slate-900/[0.06]'
-                          : 'border-slate-200/70 bg-white/70 hover:border-slate-300'
-                      }`}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => chooseFavorite(item)}
-                        className="min-w-0 flex-1 text-left"
-                      >
-                        <p className="truncate text-xs font-semibold text-slate-800">
-                          {item.title || '课堂板书'}
-                        </p>
-                        <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px] text-slate-400">
-                          <span className="rounded-full bg-slate-100 px-1.5 py-0.5 text-slate-500">
-                            {item.source === 'quiz'
-                              ? '错题讲解'
-                              : item.source === 'remedial'
-                                ? '补救板书'
-                                : '分镜板书'}
-                          </span>
-                          <span>{item.subject || '通用课程'}</span>
-                          <span>{formatDateTime(item.saved_at)}</span>
-                        </div>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void removeFavorite(item.favorite_id)}
-                        aria-label="删除收藏"
-                        className="mt-0.5 shrink-0 text-[10px] text-slate-300 transition hover:text-red-500"
-                      >
-                        删除
-                      </button>
-                    </div>
-                  )
-                })}
-              </div>
-            </aside>
-
-            <section className="flex min-h-0 min-w-0 flex-1 flex-col">
-              {replayFavorite ? (
-                <>
-                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/60 bg-white/60 px-5 py-3.5 backdrop-blur-xl">
-                    <div className="min-w-0">
-                      <p className="truncate text-sm font-semibold text-slate-900">
-                        {replayFavorite.title || '课堂板书'}
-                      </p>
-                      <p className="mt-0.5 text-[11px] text-slate-400">
-                        {replayFavorite.subject || '通用课程'} ·{' '}
-                        {formatDateTime(replayFavorite.saved_at)} ·{' '}
-                        {replayFavorite.filename || '收藏快照'}
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={replayFavoriteAgain}
-                      className="inline-flex items-center gap-1.5 rounded-full bg-slate-900 px-3.5 py-2 text-xs font-medium text-white transition hover:bg-slate-700"
-                    >
-                      <svg
-                        className="h-3.5 w-3.5"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="1.8"
-                        aria-hidden="true"
-                      >
-                        <path
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          d="M16.023 9.348h4.992V4.356M3.985 19.644v-4.992h4.992M4.985 9.348a7.5 7.5 0 0 1 12.366-2.75l3.664 3.75M19.015 14.652a7.5 7.5 0 0 1-12.366 2.75l-3.664-3.75"
-                        />
-                      </svg>
-                      重新播放动画
-                    </button>
-                  </div>
-
-                  <div className="min-h-0 flex-1 overflow-y-auto p-4">
-                    {replayFavorite.html_code ? (
-                      <DynamicBoard
-                        key={`replay-${replayFavorite.favorite_id}-${replayRun}`}
-                        htmlCode={replayFavorite.html_code}
-                        trigger={replayTrigger}
-                        segmentIndex={Math.max(
-                          0,
-                          replayFavorite.segment_id - 1,
-                        )}
-                        label="收藏回放"
-                        focusLabel={replayFavorite.subject}
-                      />
-                    ) : (
-                      <div className="rounded-2xl border border-white/10 bg-[#0f1114] p-6 text-sm leading-7 text-slate-200">
-                        {replayFavorite.board_content ||
-                          '这条收藏没有可回放的 HTML 板书。'}
-                      </div>
-                    )}
-                  </div>
-                </>
-              ) : (
-                <div className="flex flex-1 flex-col items-center justify-center px-6 text-center">
-                  <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-slate-900 text-[#f3c969]">
-                    <svg
-                      className="h-5 w-5"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="1.8"
-                      aria-hidden="true"
-                    >
-                      <path
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        d="M17.25 3.75H6.75A1.5 1.5 0 0 0 5.25 5.25v15l6.75-4.5 6.75 4.5v-15a1.5 1.5 0 0 0-1.5-1.5Z"
-                      />
-                    </svg>
-                  </div>
-                  <p className="mt-3 text-sm font-semibold text-slate-800">
-                    选择一条收藏开始回放
-                  </p>
-                  <p className="mt-1 max-w-sm text-xs leading-6 text-slate-400">
-                    回放会重新执行当时的板书动画，让你再看一遍知识是怎么一步步写出来的。
-                  </p>
-                </div>
-              )}
-            </section>
-          </div>
-        </div>
-      )}
+      <FavoritesModal
+        open={favoritesOpen}
+        activeTab={favoritesTab}
+        onTabChange={setFavoritesTab}
+        onClose={() => setFavoritesOpen(false)}
+        favorites={favorites}
+        favoritesLoading={favoritesLoading}
+        favoritesError={favoritesError}
+        replayFavorite={replayFavorite}
+        replayRun={replayRun}
+        replayTrigger={replayTrigger}
+        onChooseFavorite={chooseFavorite}
+        onReplayAgain={replayFavoriteAgain}
+        onRemoveFavorite={(favoriteId) => void removeFavorite(favoriteId)}
+        wrongQuestions={wrongQuestions}
+        wrongLoading={wrongLoading}
+        wrongError={wrongError}
+        onRefreshWrong={() => void loadWrongQuestions()}
+      />
     </main>
   )
 }

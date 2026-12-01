@@ -33,7 +33,7 @@ function renderHighlightedCaption(text: string, keywords: string[]) {
       return (
         <span
           key={`kw-${idx}`}
-          className="border-b border-[#f3c969]/70 text-[#fde68a]"
+          className="mx-0.5 rounded-md bg-[#f3c969]/15 px-1.5 py-0.5 font-medium text-[#fde68a] ring-1 ring-inset ring-[#f3c969]/35"
         >
           {part}
         </span>
@@ -62,26 +62,42 @@ export default function LiveCaption({
   )
 
   const showCursor = isActive && Boolean(displayText)
+  const clampedRatio =
+    progressRatio !== null
+      ? Math.max(2, Math.min(100, Math.round(progressRatio * 100)))
+      : null
 
   return (
-    <div className="relative mt-4 rounded-2xl border border-white/10 bg-white/[0.03] px-4 py-3">
-      <div className="flex items-center justify-between gap-2 text-[11px] uppercase tracking-[0.18em] text-slate-500">
-        <div className="flex items-center gap-2">
-          <span
-            className={`h-1.5 w-1.5 rounded-full ${
-              isActive ? 'animate-pulse bg-[#f3c969]' : 'bg-slate-400/70'
-            }`}
-          />
+    <div className="relative mt-3 overflow-hidden rounded-2xl border border-white/10 bg-white/[0.035] px-4 py-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] tracking-[0.14em] text-slate-400">
+        <div className="flex items-center gap-2 uppercase">
+          {isActive ? (
+            <span className="inline-flex items-end gap-0.5" aria-hidden="true">
+              <span className="voice-wave-bar bg-[#f3c969] [animation-delay:0ms]" />
+              <span className="voice-wave-bar bg-[#f3c969] [animation-delay:180ms]" />
+              <span className="voice-wave-bar bg-[#f3c969] [animation-delay:340ms]" />
+            </span>
+          ) : (
+            <span className="h-1.5 w-1.5 rounded-full bg-slate-500" />
+          )}
           实时字幕 · 关键词联动
         </div>
-        {isActive && progressRatio !== null && (
-          <span className="text-[10px] tracking-normal text-slate-500">
-            语音打字机同步中
-          </span>
-        )}
+
+        <div className="flex items-center gap-2 tracking-normal">
+          {matchedKeywords.length > 0 && (
+            <span className="rounded-full border border-[#f3c969]/25 bg-[#f3c969]/10 px-2 py-0.5 text-[10px] font-medium text-[#fde68a]">
+              已联动 {matchedKeywords.length} 词
+            </span>
+          )}
+          {isActive && (
+            <span className="text-[10px] text-slate-400">
+              {progressRatio !== null ? '语音打字机同步中' : '老师正在组织语言…'}
+            </span>
+          )}
+        </div>
       </div>
 
-      <p className="mt-1.5 min-h-[2.25rem] text-base leading-7 text-slate-100">
+      <p className="mt-1.5 min-h-[1.85rem] text-[15px] leading-7 text-slate-100">
         {displayText ? (
           renderHighlightedCaption(displayText, matchedKeywords)
         ) : (
@@ -96,10 +112,19 @@ export default function LiveCaption({
       </p>
 
       {focusLabel && (
-        <p className="mt-2 inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-1 text-[11px] text-slate-300">
+        <p className="mt-1.5 inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-0.5 text-[11px] text-slate-300">
           <span className="h-1 w-1 rounded-full bg-[#f3c969]" />
           正在聚焦：{focusLabel}
         </p>
+      )}
+
+      {isActive && clampedRatio !== null && (
+        <div className="mt-2 h-0.5 w-full overflow-hidden rounded-full bg-white/[0.06]">
+          <div
+            className="h-full rounded-full bg-[#f3c969]/70 transition-[width] duration-150 ease-out"
+            style={{ width: `${clampedRatio}%` }}
+          />
+        </div>
       )}
     </div>
   )

@@ -1,4 +1,5 @@
-import { useMemo } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
+import { BEAT_KIND_META } from '../lib/boardUtils'
 import {
   sanitizeBoardItemHtml,
   type BeatKind,
@@ -22,85 +23,6 @@ interface ChalkBoardProps {
   isActive?: boolean
 }
 
-const KIND_META: Record<
-  BeatKind,
-  { label: string; border: string; badge: string; mono: boolean }
-> = {
-  concept: {
-    label: '核心概念',
-    border: 'border-l-[#f3c969]',
-    badge: 'text-[#f3c969] bg-[#f3c969]/10 border-[#f3c969]/25',
-    mono: false,
-  },
-  formula: {
-    label: '关键公式',
-    border: 'border-l-amber-300',
-    badge: 'text-amber-200 bg-amber-300/10 border-amber-300/25',
-    mono: true,
-  },
-  code: {
-    label: '代码要点',
-    border: 'border-l-sky-300',
-    badge: 'text-sky-200 bg-sky-300/10 border-sky-300/25',
-    mono: true,
-  },
-  warning: {
-    label: '易错避坑',
-    border: 'border-l-rose-300',
-    badge: 'text-rose-200 bg-rose-300/10 border-rose-300/25',
-    mono: false,
-  },
-  step: {
-    label: '推导步骤',
-    border: 'border-l-slate-300',
-    badge: 'text-slate-200 bg-white/[0.06] border-white/15',
-    mono: false,
-  },
-}
-
-/** 把 beats 转为可持久收藏与回放的干净静态 HTML 快照。 */
-export function beatsToStaticHtml(
-  beats: TeachingBeat[],
-  trigger = 'reveal-beat',
-): string {
-  const escape = (str: string) =>
-    str
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-
-  const cards = beats
-    .map((beat, idx) => {
-      const meta = KIND_META[beat.kind] ?? KIND_META.concept
-      const isMono = meta.mono
-      const accent =
-        beat.kind === 'warning'
-          ? '#fda4af'
-          : beat.kind === 'code'
-            ? '#7dd3fc'
-            : '#f3c969'
-      const bodyHtml = sanitizeBoardItemHtml(beat.board_html || beat.board)
-      return (
-        `<div class="${trigger}" style="--i:${idx};opacity:0;border-left:3px solid ${accent};` +
-        `background:rgba(255,255,255,0.03);padding:16px 20px;border-radius:12px;">` +
-        `<div style="font-size:12px;color:#94a3b8;margin-bottom:6px;letter-spacing:0.08em;">${escape(meta.label)}</div>` +
-        `<div style="font-size:20px;line-height:1.55;color:#f4f4f5;font-family:${
-          isMono ? 'Cascadia Code,Consolas,monospace' : 'inherit'
-        };">${bodyHtml || escape(beat.board)}</div></div>`
-      )
-    })
-    .join('')
-
-  return (
-    `<style>.${trigger}{opacity:0;transform:translateY(8px);}` +
-    `.${trigger}.is-active{animation:cbIn .45s ease forwards;animation-delay:calc(var(--i) * 110ms);}` +
-    `@keyframes cbIn{from{opacity:0;transform:translateY(8px);}to{opacity:1;transform:none;}}` +
-    `mark{background:rgba(243,201,105,0.22);color:#fde68a;padding:1px 6px;border-radius:4px;}</style>` +
-    `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:18px;padding:12px 4px;">${cards}</div>`
-  )
-}
-
 /**
  * 基于关键字实时触发的极简动态黑板：
  * - 只有当老师语音/字幕命中 trigger_keywords 中任意关键词时，对应 board_html 才瞬间生长并固定在黑板上；
@@ -117,6 +39,8 @@ export default function ChalkBoard({
   label,
   isActive = false,
 }: ChalkBoardProps) {
+  const boardScrollRef = useRef<HTMLDivElement>(null)
+
   const visibleBeats = useMemo(() => {
     const byId = new Map(beats.map((item) => [item.id, item]))
     const ordered: TeachingBeat[] = []
@@ -127,14 +51,28 @@ export default function ChalkBoard({
     return ordered
   }, [beats, triggeredIds])
 
+  const triggeredSet = useMemo(() => new Set(triggeredIds), [triggeredIds])
+
+  useEffect(() => {
+    if (visibleBeats.length === 0) return
+    const frame = window.requestAnimationFrame(() => {
+      const el = boardScrollRef.current
+      if (!el) return
+      if (el.scrollHeight > el.clientHeight + 8) {
+        el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
+      }
+    })
+    return () => window.cancelAnimationFrame(frame)
+  }, [visibleBeats.length, activeBeatId])
+
   return (
     <div
       className={`lecture-board overflow-hidden rounded-2xl border transition-colors duration-300 ${
-        isActive ? 'border-white/25' : 'border-white/10'
+        isActive ? 'border-[#f3c969]/35' : 'border-white/10'
       }`}
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-white/[0.02] px-4 py-2.5">
-        <div className="flex items-center gap-2 text-[11px] font-medium uppercase tracking-[0.18em] text-slate-400">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-white/[0.025] px-4 py-2">
+        <div className="flex items-center gap-2 text-[11px] font-medium uppercase tracking-[0.16em] text-slate-400">
           <span
             className={`h-1.5 w-1.5 rounded-full ${
               isActive ? 'animate-pulse bg-[#f3c969]' : 'bg-slate-500'
@@ -157,24 +95,59 @@ export default function ChalkBoard({
           <span className="text-[11px] text-slate-500">
             {label ?? `第 ${segmentIndex + 1} 页`}
           </span>
-          <span className="rounded-full border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[11px] text-slate-300">
-            已触发 {visibleBeats.length}/{beats.length}
-          </span>
+
+          {beats.length > 0 && (
+            <div
+              className="flex items-center gap-1 rounded-full border border-white/10 bg-white/[0.03] px-2 py-1"
+              title={`本页已触发 ${visibleBeats.length} / ${beats.length} 条板书`}
+            >
+              {beats.map((beat) => {
+                const hit = triggeredSet.has(beat.id)
+                const isLatest = beat.id === activeBeatId && isActive
+                return (
+                  <span
+                    key={`slot-${beat.id}`}
+                    className={`h-1.5 w-1.5 rounded-full transition-all duration-300 ${
+                      isLatest
+                        ? 'scale-125 bg-[#f3c969] ring-2 ring-[#f3c969]/35'
+                        : hit
+                          ? 'bg-[#f3c969]/85'
+                          : 'bg-white/15'
+                    }`}
+                  />
+                )
+              })}
+              <span className="ml-1 text-[10px] tabular-nums text-slate-300">
+                {visibleBeats.length}/{beats.length}
+              </span>
+            </div>
+          )}
         </div>
       </div>
 
-      <div className="min-h-[400px] bg-[#0f1114] p-6 lg:min-h-[460px] lg:p-8">
+      <div
+        ref={boardScrollRef}
+        className="dark-scroll min-h-[220px] max-h-[clamp(240px,38vh,420px)] overflow-y-auto bg-[#0f1114] p-4 sm:p-5 lg:p-6"
+      >
         {visibleBeats.length === 0 ? (
-          <div className="flex min-h-[340px] flex-col items-center justify-center text-center">
-            <span className="h-2 w-2 animate-pulse rounded-full bg-[#f3c969]/70" />
-            <p className="mt-3 text-sm text-slate-400">
+          <div className="flex min-h-[188px] flex-col items-center justify-center text-center">
+            <span className="relative flex h-3 w-3 items-center justify-center">
+              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#f3c969]/45" />
+              <span className="relative inline-flex h-2 w-2 rounded-full bg-[#f3c969]/85" />
+            </span>
+            <p className="mt-3 text-sm font-medium text-slate-300">
               黑板已擦净，听到关键词即刻落笔书写…
+            </p>
+            <p className="mt-1 text-xs text-slate-500">
+              {beats.length > 0
+                ? `本节共备有 ${beats.length} 处核心板书要点，随李老师讲解实时浮现`
+                : '开始上课后，核心结论、公式与代码将逐条生长'}
             </p>
           </div>
         ) : (
-          <div className="grid gap-5 sm:grid-cols-2">
+          <div className="grid gap-3.5 sm:grid-cols-2">
             {visibleBeats.map((beat, index) => {
-              const meta = KIND_META[beat.kind] ?? KIND_META.concept
+              const meta = BEAT_KIND_META[beat.kind] ?? BEAT_KIND_META.concept
               const isCurrent = beat.id === activeBeatId && isActive
               const hitKeyword = triggeredKeywordMap[beat.id]
               const safeHtml = sanitizeBoardItemHtml(beat.board_html || beat.board)
@@ -182,36 +155,48 @@ export default function ChalkBoard({
               return (
                 <div
                   key={`chalk-${segmentIndex}-${beat.id}`}
-                  className={`chalk-beat-in rounded-2xl border border-white/10 border-l-4 ${meta.border} p-5 transition-all duration-300 ${
+                  className={`rounded-2xl border border-l-4 ${meta.border} p-4 transition-all duration-300 ${
                     isCurrent
-                      ? 'bg-white/[0.06] shadow-[0_0_0_1px_rgba(243,201,105,0.32)]'
-                      : 'bg-white/[0.025]'
+                      ? 'chalk-beat-active border-[#f3c969]/40 bg-white/[0.065]'
+                      : `chalk-beat-in border-white/10 ${meta.cardBg}`
                   }`}
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <span
-                        className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${meta.badge}`}
+                        className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium ${meta.badge}`}
                       >
-                        {isCurrent && (
+                        {isCurrent ? (
                           <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-current" />
+                        ) : (
+                          <span className="font-mono text-[10px] leading-none opacity-85">
+                            {meta.prefix}
+                          </span>
                         )}
                         {meta.label}
                       </span>
                       {hitKeyword && (
-                        <span className="rounded-full border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[10px] text-slate-400">
-                          词「{hitKeyword}」
+                        <span
+                          className={`rounded-full border px-2 py-0.5 text-[10px] ${
+                            isCurrent
+                              ? 'border-[#f3c969]/35 bg-[#f3c969]/12 text-[#fde68a]'
+                              : 'border-white/10 bg-white/[0.04] text-slate-400'
+                          }`}
+                        >
+                          命中「{hitKeyword}」
                         </span>
                       )}
                     </div>
                     <span className="text-[11px] tabular-nums text-slate-500">
-                      0{index + 1}
+                      {String(index + 1).padStart(2, '0')}
                     </span>
                   </div>
 
                   <div
-                    className={`chalk-board-html mt-3 break-words text-lg font-medium leading-relaxed text-slate-100 lg:text-xl ${
-                      meta.mono ? 'font-mono tracking-tight text-amber-50' : ''
+                    className={`chalk-board-html mt-2.5 break-words text-base font-medium leading-relaxed text-slate-100 lg:text-[17px] ${
+                      meta.mono
+                        ? 'font-mono code-no-ligatures tracking-tight text-sky-50'
+                        : ''
                     }`}
                     dangerouslySetInnerHTML={{ __html: safeHtml }}
                   />

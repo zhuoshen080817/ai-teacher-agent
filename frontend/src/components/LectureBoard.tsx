@@ -197,11 +197,11 @@ function sanitizeFlowchartLabels(code: string) {
     (_, id: string, text: string) => `${id}([${quoteMermaidLabel(text)}])`,
   )
   result = result.replace(
-    /([A-Za-z0-9_]+)\[\(([^\[\]\n]*?)\)\]/g,
+    /([A-Za-z0-9_]+)\[\(([^[\]\n]*?)\)\]/g,
     (_, id: string, text: string) => `${id}[(${quoteMermaidLabel(text)})]`,
   )
   result = result.replace(
-    /([A-Za-z0-9_]+)\[\[([^\[\]\n]*?)\]\]/g,
+    /([A-Za-z0-9_]+)\[\[([^[\]\n]*?)\]\]/g,
     (_, id: string, text: string) => `${id}[[${quoteMermaidLabel(text)}]]`,
   )
   result = result.replace(
@@ -213,7 +213,7 @@ function sanitizeFlowchartLabels(code: string) {
     (_, id: string, text: string) => `${id}{{${quoteMermaidLabel(text)}}}`,
   )
   result = result.replace(
-    /([A-Za-z0-9_]+)\[([^\[\]\n]*?)\]/g,
+    /([A-Za-z0-9_]+)\[([^[\]\n]*?)\]/g,
     (_, id: string, text: string) => `${id}[${quoteMermaidLabel(text)}]`,
   )
   result = result.replace(
@@ -389,8 +389,19 @@ function LectureBoard({
   focusLabel,
 }: LectureBoardProps) {
   const parsed = useMemo(() => detectBoardContent(content), [content])
-  const [svg, setSvg] = useState('')
-  const [renderError, setRenderError] = useState('')
+  const [mermaidState, setMermaidState] = useState<{
+    code: string
+    svg: string
+    error: string
+  } | null>(null)
+  const svg =
+    parsed.kind === 'mermaid' && mermaidState?.code === parsed.code
+      ? mermaidState.svg
+      : ''
+  const renderError =
+    parsed.kind === 'mermaid' && mermaidState?.code === parsed.code
+      ? mermaidState.error
+      : ''
   const highlightedLines = useMemo(
     () =>
       new Set(
@@ -404,27 +415,25 @@ function LectureBoard({
   useEffect(() => {
     if (parsed.kind !== 'mermaid') return
 
-    let alive = true
+    const targetCode = parsed.code
+    const controller = new AbortController()
     const idBase = `lecture-mermaid-${Math.random().toString(36).slice(2, 10)}`
 
     ensureMermaid()
-    setSvg('')
-    setRenderError('')
 
-    const candidates = [parsed.code, sanitizeMermaid(parsed.code)].filter(
+    const candidates = [targetCode, sanitizeMermaid(targetCode)].filter(
       (code, index, list) => list.indexOf(code) === index,
     )
 
     async function renderMermaid() {
       for (let index = 0; index < candidates.length; index += 1) {
-        if (!alive) return
+        if (controller.signal.aborted) return
 
         const id = `${idBase}-${index}`
         try {
           const result = await mermaid.render(id, candidates[index])
-          if (!alive) return
-          setSvg(result.svg)
-          setRenderError('')
+          if (controller.signal.aborted) return
+          setMermaidState({ code: targetCode, svg: result.svg, error: '' })
           return
         } catch {
           document.getElementById(id)?.remove()
@@ -432,15 +441,18 @@ function LectureBoard({
         }
       }
 
-      if (!alive) return
-      setSvg('')
-      setRenderError('图表语法无法自动修复，已为你优化为源码板书')
+      if (controller.signal.aborted) return
+      setMermaidState({
+        code: targetCode,
+        svg: '',
+        error: '图表语法无法自动修复，已为你优化为源码板书',
+      })
     }
 
     void renderMermaid()
 
     return () => {
-      alive = false
+      controller.abort()
     }
   }, [parsed])
 
@@ -481,7 +493,7 @@ function LectureBoard({
         </div>
       </div>
 
-      <div className="max-h-[560px] min-h-[420px] overflow-auto p-5 lg:p-6">
+      <div className="dark-scroll max-h-[clamp(260px,40vh,450px)] min-h-[240px] overflow-auto p-4 lg:p-6">
         {parsed.kind === 'mermaid' &&
           (svg ? (
             <div

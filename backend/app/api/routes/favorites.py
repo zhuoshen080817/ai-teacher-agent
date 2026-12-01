@@ -293,3 +293,35 @@ def record_wrong_question(
         "count": len(wrong_questions),
         "weak_point": item,
     }
+
+
+@router.get("/wrong_questions")
+def list_wrong_questions(
+    db: Session = Depends(get_db),
+) -> list[dict[str, object]]:
+    """返回所有已记录的随堂错题，按记录时间倒序，便于错题重看复习。"""
+    tasks = db.scalars(
+        select(Task)
+        .where(Task.wrong_questions.is_not(None))
+        .order_by(Task.id.desc())
+        .limit(100)
+    ).all()
+
+    items: list[dict[str, object]] = []
+    for task in tasks:
+        for idx, wrong in enumerate(_parse_list(task.wrong_questions)):
+            items.append(
+                {
+                    **wrong,
+                    "task_id": task.id,
+                    "filename": task.filename,
+                    "subject": str(wrong.get("subject") or task.subject or "通用课程"),
+                    "wrong_id": f"{task.id}-{wrong.get('segment_id', 0)}-{idx}",
+                }
+            )
+
+    items.sort(
+        key=lambda item: str(item.get("created_at") or ""),
+        reverse=True,
+    )
+    return items[:100]

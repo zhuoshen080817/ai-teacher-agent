@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
 } from 'react'
+import { validateBoardHtml } from '../lib/boardUtils'
 
 export interface BoardTrigger {
   key: number
@@ -28,14 +29,9 @@ export interface DynamicBoardProps {
   pptPage?: number | null
   highlightLines?: number[]
   fallbackText?: string
+  tall?: boolean
   onAnimationComplete?: (triggerKey: number) => void
   onRenderFallback?: (reason: string) => void
-}
-
-interface ValidationResult {
-  valid: boolean
-  reason: string
-  plainLines: string[]
 }
 
 const BASE_STYLE = `
@@ -67,134 +63,6 @@ const BASE_STYLE = `
     border-radius: 999px;
   }
 `
-
-function extractPlainLines(htmlCode: string, fallbackText?: string): string[] {
-  const withoutStyleAndScript = htmlCode
-    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '\n')
-    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '\n')
-    .replace(/<(?:br|\/p|\/div|\/li|\/tr|\/h[1-6]|\/pre)\b[^>]*>/gi, '\n')
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/&nbsp;/gi, ' ')
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>')
-    .replace(/&amp;/gi, '&')
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;/gi, "'")
-
-  const lines = withoutStyleAndScript
-    .split(/\r?\n/)
-    .map((line) => line.replace(/[ \t]+/g, ' ').trim())
-    .filter(Boolean)
-
-  if (lines.length > 0) return lines
-
-  const fallback = (fallbackText ?? '')
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean)
-  return fallback.length > 0 ? fallback : ['板书内容已转为文本模式展示。']
-}
-
-function hasBalancedCssBraces(css: string): boolean {
-  let depth = 0
-  let inSingle = false
-  let inDouble = false
-  let inComment = false
-
-  for (let i = 0; i < css.length; i += 1) {
-    const ch = css[i]
-    const next = css[i + 1]
-    if (inComment) {
-      if (ch === '*' && next === '/') {
-        inComment = false
-        i += 1
-      }
-      continue
-    }
-    if (!inSingle && !inDouble && ch === '/' && next === '*') {
-      inComment = true
-      i += 1
-      continue
-    }
-    if (ch === '\\' && (inSingle || inDouble)) {
-      i += 1
-      continue
-    }
-    if (!inDouble && ch === "'") {
-      inSingle = !inSingle
-      continue
-    }
-    if (!inSingle && ch === '"') {
-      inDouble = !inDouble
-      continue
-    }
-    if (inSingle || inDouble) continue
-    if (ch === '{') depth += 1
-    else if (ch === '}') {
-      depth -= 1
-      if (depth < 0) return false
-    }
-  }
-  return depth === 0 && !inSingle && !inDouble && !inComment
-}
-
-/** 渲染前静态防御校验：拦截未闭合 style、严重 CSS 语法错乱或无可视内容的坏 HTML。 */
-export function validateBoardHtml(
-  htmlCode: string,
-  fallbackText?: string,
-): ValidationResult {
-  const plainLines = extractPlainLines(htmlCode, fallbackText)
-  const raw = (htmlCode || '').trim()
-  if (!raw) {
-    return { valid: false, reason: '板书 HTML 内容为空', plainLines }
-  }
-
-  const styleOpens = (raw.match(/<style\b[^>]*>/gi) ?? []).length
-  const styleCloses = (raw.match(/<\/style\s*>/gi) ?? []).length
-  if (styleOpens !== styleCloses) {
-    return {
-      valid: false,
-      reason: '检测到未闭合的 <style> 标签',
-      plainLines,
-    }
-  }
-
-  const styleBlocks = raw.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/gi)
-  for (const match of styleBlocks) {
-    if (!hasBalancedCssBraces(match[1] ?? '')) {
-      return {
-        valid: false,
-        reason: '检测到板书 CSS 样式括号或注释语法异常',
-        plainLines,
-      }
-    }
-  }
-
-  if (typeof DOMParser !== 'undefined') {
-    try {
-      const parser = new DOMParser()
-      const doc = parser.parseFromString(raw, 'text/html')
-      const body = doc.body
-      const hasSvg = Boolean(body?.querySelector('svg'))
-      const textContent = (body?.textContent ?? '').replace(/\s+/g, '').trim()
-      if (!hasSvg && textContent.length === 0) {
-        return {
-          valid: false,
-          reason: '解析后未发现可视文本或图形节点',
-          plainLines,
-        }
-      }
-    } catch {
-      return {
-        valid: false,
-        reason: '浏览器 DOM 解析异常',
-        plainLines,
-      }
-    }
-  }
-
-  return { valid: true, reason: '', plainLines }
-}
 
 function buildRuntime(boardId: string): string {
   const escapedId = JSON.stringify(boardId)
@@ -488,13 +356,17 @@ export default function DynamicBoard({
   pptPage,
   highlightLines,
   fallbackText,
+  tall = false,
   onAnimationComplete,
   onRenderFallback,
 }: DynamicBoardProps) {
   const boardId = useId()
   const iframeRef = useRef<HTMLIFrameElement>(null)
-  const [ready, setReady] = useState(false)
-  const [runtimeFallbackReason, setRuntimeFallbackReason] = useState('')
+  const [readyKey, setReadyKey] = useState('')
+  const [fallbackState, setFallbackState] = useState<{
+    key: string
+    reason: string
+  } | null>(null)
   const [retrySeed, setRetrySeed] = useState(0)
 
   const validation = useMemo(
@@ -505,6 +377,11 @@ export default function DynamicBoard({
     () => (validation.valid ? buildSrcDoc(htmlCode, boardId) : ''),
     [htmlCode, boardId, validation.valid],
   )
+
+  const instanceKey = `${srcDoc}::${retrySeed}`
+  const ready = readyKey === instanceKey
+  const runtimeFallbackReason =
+    fallbackState?.key === instanceKey ? fallbackState.reason : ''
 
   const effectiveFallbackReason = !validation.valid
     ? validation.reason
@@ -517,11 +394,6 @@ export default function DynamicBoard({
         : highlightLines ?? []
     return source.filter((line) => Number.isFinite(line) && line > 0)
   }, [trigger, highlightLines])
-
-  useEffect(() => {
-    setReady(false)
-    setRuntimeFallbackReason('')
-  }, [srcDoc, retrySeed])
 
   useEffect(() => {
     if (!validation.valid) {
@@ -547,14 +419,14 @@ export default function DynamicBoard({
       if (!data || data.boardId !== boardId) return
 
       if (data.type === 'board:ready') {
-        setReady(true)
+        setReadyKey(instanceKey)
       } else if (data.type === 'board:done') {
         if (typeof data.triggerKey === 'number' && data.triggerKey > 0) {
           onAnimationComplete?.(data.triggerKey)
         }
       } else if (data.type === 'board:error') {
         const reason = data.reason || '板书渲染异常'
-        setRuntimeFallbackReason(reason)
+        setFallbackState({ key: instanceKey, reason })
         onRenderFallback?.(reason)
         if (trigger) {
           onAnimationComplete?.(trigger.key)
@@ -564,7 +436,7 @@ export default function DynamicBoard({
 
     window.addEventListener('message', handleMessage)
     return () => window.removeEventListener('message', handleMessage)
-  }, [boardId, trigger, onAnimationComplete, onRenderFallback])
+  }, [boardId, instanceKey, trigger, onAnimationComplete, onRenderFallback])
 
   useEffect(() => {
     if (effectiveFallbackReason) {
@@ -638,7 +510,11 @@ export default function DynamicBoard({
 
       <BoardErrorBoundary plainLines={validation.plainLines}>
         {effectiveFallbackReason ? (
-          <div className="h-[440px] overflow-y-auto bg-[#0f1114] p-6 lg:h-[500px]">
+          <div
+            className={`dark-scroll overflow-y-auto bg-[#0f1114] p-5 ${
+              tall ? 'h-[clamp(340px,60vh,560px)]' : 'h-[clamp(260px,40vh,450px)]'
+            }`}
+          >
             <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200/20 bg-amber-200/[0.06] px-3.5 py-2 text-xs text-amber-100/90">
               <span>
                 板书 HTML 渲染容错触发（{effectiveFallbackReason}
@@ -648,7 +524,7 @@ export default function DynamicBoard({
                 <button
                   type="button"
                   onClick={() => {
-                    setRuntimeFallbackReason('')
+                    setFallbackState(null)
                     setRetrySeed((prev) => prev + 1)
                   }}
                   className="rounded-full border border-amber-200/30 px-2.5 py-0.5 text-[11px] text-amber-100 transition hover:bg-amber-200/10"
@@ -680,8 +556,10 @@ export default function DynamicBoard({
             sandbox="allow-scripts"
             referrerPolicy="no-referrer"
             srcDoc={srcDoc}
-            onLoad={() => setReady(true)}
-            className="h-[440px] w-full border-0 bg-[#0f1114] lg:h-[500px]"
+            onLoad={() => setReadyKey(instanceKey)}
+            className={`w-full border-0 bg-[#0f1114] ${
+              tall ? 'h-[clamp(340px,60vh,560px)]' : 'h-[clamp(260px,40vh,450px)]'
+            }`}
           />
         )}
       </BoardErrorBoundary>
