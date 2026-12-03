@@ -184,6 +184,8 @@ interface QuickFeedbackState {
   streaming: boolean
   readyToContinue: boolean
   segmentIndex: number
+  retryCount?: number
+  chosenAnswer?: string
 }
 
 interface TeacherCueResponse {
@@ -398,7 +400,7 @@ function normalizeQuiz(value: unknown): StoryboardQuiz | null {
     correct_answer: letter,
     explanation_correct: explanation(
       'explanation_correct',
-      '回答正确，我们继续往下看。',
+      '完全正确，咱们继续。',
     ),
     explanation_wrong: explanation(
       'explanation_wrong',
@@ -742,6 +744,14 @@ function StatusBadge({ status }: { status: string }) {
     )
   }
 
+  if (status === 'cancelled') {
+    return (
+      <span className="shrink-0 rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-500">
+        已取消
+      </span>
+    )
+  }
+
   return (
     <span className="shrink-0 rounded-full bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-600">
       处理中
@@ -793,6 +803,7 @@ function App() {
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null)
   const [asrSummary, setAsrSummary] = useState<AsrSummary | null>(null)
   const [retryingTaskId, setRetryingTaskId] = useState<number | null>(null)
+  const [cancellingTask, setCancellingTask] = useState(false)
   const toastTimerRef = useRef<number>(0)
 
   function showToast(text: string, tone: 'ok' | 'warn' = 'ok') {
@@ -1211,6 +1222,7 @@ function App() {
     interruptClass: () => {},
     handleUnderstood: () => {},
     handleNotUnderstood: () => {},
+    handleQuizStillNotUnderstood: () => {},
     startClass: () => {},
     resumeAfterInterrupt: () => {},
     handleQuizSelect: (_letter: string) => {},
@@ -1284,6 +1296,13 @@ function App() {
           keyHandlerRef.current.startClass()
           return
         }
+      }
+
+      // 错题卡片停留时按 R：还是不懂，换更基础比喻再讲讲
+      if (qf?.kind === 'wrong' && qf.readyToContinue && event.code === 'KeyR') {
+        event.preventDefault()
+        keyHandlerRef.current.handleQuizStillNotUnderstood()
+        return
       }
 
       // 随堂小测快捷选 A-D / 1-4，及「我是蒙的」G
@@ -1406,6 +1425,26 @@ function App() {
           setPhase('failed')
           resetLiveSession(0)
           appendMessage('assistant', pickLine(FAILED_LINES), 'system')
+          void loadHistory()
+        } else if (data.status === 'cancelled') {
+          clearInterval(timer)
+          resetLiveSession(0)
+          imageUrlsRef.current.forEach((url) => URL.revokeObjectURL(url))
+          imageUrlsRef.current = []
+          setSelectedImages([])
+          setSelectedFiles([])
+          setSelectedPpt(null)
+          setPptTaskId(null)
+          setBatchCount(0)
+          setTaskId(null)
+          setAsrSummary(null)
+          setProcessingProgress(0)
+          setProcessingMessage('')
+          setUploadStage(null)
+          setUploadProgress(null)
+          setUploadMessage('')
+          setPhase('idle')
+          showToast('当前整理任务已取消，可重新上传')
           void loadHistory()
         }
       } catch (error) {
@@ -2392,11 +2431,15 @@ function App() {
   async function playQuizFeedback(
     kind: 'correct' | 'wrong' | 'guess',
     chosen = '',
+    options: { retryCount?: number; previousExplanation?: string } = {},
   ) {
     const segmentIndex = liveIndexRef.current
     const segment = liveStoryboard[segmentIndex]
     const quiz = segment?.quiz
     if (!quiz) return
+
+    const retryCount = options.retryCount ?? 0
+    const previousExplanation = (options.previousExplanation ?? '').trim()
 
     const session = liveSessionRef.current + 1
     liveSessionRef.current = session
@@ -2404,68 +2447,108 @@ function App() {
     audioBus.stopAll()
     setLiveError('')
     setLiveState('quiz-feedback')
-    setLiveCaption(pickLine(THINKING_LINES))
+    setLiveCaption(
+      retryCount >= 1
+        ? pickLine(EXPLAINING_LINES)
+        : pickLine(THINKING_LINES),
+    )
     setQuickFeedback({
       kind,
       text: '',
       streaming: true,
       readyToContinue: false,
       segmentIndex,
+      retryCount,
+      chosenAnswer: chosen,
     })
+
+    const requestPayload = {
+      question: quiz.question,
+      options: quiz.options,
+      correct_answer: quiz.correct_answer,
+      chosen_answer: chosen,
+      kind,
+      subject: subject.trim() || '通用课程',
+      retry_count: retryCount,
+      previous_explanation: previousExplanation,
+    }
 
     try {
       const finalText = await streamAndSpeak(
         `${API_BASE_URL}/api/quiz_feedback/stream`,
-        {
-          question: quiz.question,
-          options: quiz.options,
-          correct_answer: quiz.correct_answer,
-          chosen_answer: chosen,
-          kind,
-          subject: subject.trim() || '通用课程',
-        },
+        requestPayload,
         session,
         (accumulated) => {
           setQuickFeedback((prev) =>
             prev
-              ? { ...prev, text: accumulated, streaming: true }
+              ? {
+                  ...prev,
+                  text: accumulated,
+                  streaming: true,
+                  retryCount,
+                  chosenAnswer: chosen,
+                }
               : {
                   kind,
                   text: accumulated,
                   streaming: true,
                   readyToContinue: false,
                   segmentIndex,
+                  retryCount,
+                  chosenAnswer: chosen,
                 },
           )
         },
       )
       if (liveSessionRef.current !== session) return
       if (kind === 'wrong') {
-        // 答错只展示 2-3 秒极简纯文本速解 + 语音，不再生硬生成 HTML 补讲板书
+        // 答错只展示纯文本速解 + 语音，并给出「继续」与「还是不懂，再讲讲」双按钮
         setQuickFeedback({
           kind: 'wrong',
           text: finalText.trim(),
           streaming: false,
           readyToContinue: true,
           segmentIndex,
+          retryCount,
+          chosenAnswer: chosen,
         })
         return
       }
     } catch {
       if (liveSessionRef.current !== session) return
-      // 流式反馈失败时立即退回预生成极简讲解，确保 2-3 秒内响应
-      const fallbackText =
+      // 流式接口异常时优先尝试同步重讲接口（保留 retry_count 换比喻能力），最后才退回静态预设文案
+      let fallbackText =
         kind === 'correct'
           ? quiz.explanation_correct
           : kind === 'wrong'
             ? quiz.explanation_wrong
             : quiz.explanation_guess
+
+      try {
+        const resp = await fetch(`${API_BASE_URL}/api/quiz_feedback`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(requestPayload),
+        })
+        if (resp.ok) {
+          const data = (await resp.json()) as { reply?: string }
+          if (typeof data.reply === 'string' && data.reply.trim()) {
+            fallbackText = data.reply.trim()
+          }
+        }
+      } catch {
+        // 同步接口也不可用时沿用预设兜底文案
+      }
+
+      if (liveSessionRef.current !== session) return
       setQuickFeedback({
         kind,
         text: fallbackText,
         streaming: false,
-        readyToContinue: false,
+        readyToContinue: kind === 'wrong',
         segmentIndex,
+        retryCount,
+        chosenAnswer: chosen,
       })
       try {
         await speakWithTts(fallbackText, session)
@@ -2477,14 +2560,28 @@ function App() {
             streaming: false,
             readyToContinue: true,
             segmentIndex,
+            retryCount,
+            chosenAnswer: chosen,
           })
           return
         }
       } catch (error) {
         if (liveSessionRef.current !== session) return
-        setLiveError(
-          error instanceof Error ? error.message : '语音播放失败',
-        )
+        const msg = error instanceof Error ? error.message : '语音播放失败'
+        setLiveError(msg)
+        if (kind === 'wrong') {
+          // 语音失败时保留已生成的文字点拨，方便用户继续或重试
+          setQuickFeedback({
+            kind: 'wrong',
+            text: fallbackText,
+            streaming: false,
+            readyToContinue: true,
+            segmentIndex,
+            retryCount,
+            chosenAnswer: chosen,
+          })
+          return
+        }
         setQuickFeedback(null)
         setLiveState('quiz')
         return
@@ -2493,6 +2590,16 @@ function App() {
 
     if (liveSessionRef.current !== session) return
     advanceAfterQuiz(segmentIndex, session)
+  }
+
+  function handleQuizStillNotUnderstood() {
+    const current = quickFeedbackRef.current
+    if (!current || current.kind !== 'wrong' || current.streaming) return
+    const chosen = current.chosenAnswer ?? liveRef.current.quizChoice ?? ''
+    void playQuizFeedback('wrong', chosen, {
+      retryCount: (current.retryCount ?? 0) + 1,
+      previousExplanation: current.text,
+    })
   }
 
   function handleUnderstood() {
@@ -2939,6 +3046,9 @@ function App() {
       },
       handleNotUnderstood: () => {
         void handleNotUnderstood()
+      },
+      handleQuizStillNotUnderstood: () => {
+        handleQuizStillNotUnderstood()
       },
       startClass: () => {
         startClass()
@@ -3405,6 +3515,29 @@ function App() {
     setStoryboard([])
   }
 
+  async function cancelProcessingTask() {
+    if (cancellingTask) return
+    const targetId = taskId
+    setCancellingTask(true)
+    try {
+      if (targetId !== null && targetId > 0) {
+        try {
+          await fetch(`${API_BASE_URL}/api/task/${targetId}/cancel`, {
+            method: 'POST',
+          })
+        } catch {
+          // 即使网络波动，前端也立即停止轮询并清理状态让用户重新上传
+        }
+      }
+      resetFlow()
+      showToast('已取消当前整理任务，请重新选择文件')
+      appendMessage('assistant', '已取消当前整理任务，可以重新上传文件。', 'system')
+      void loadHistory()
+    } finally {
+      setCancellingTask(false)
+    }
+  }
+
   async function retryFailedTask(targetTaskId: number) {
     if (retryingTaskId === targetTaskId) return
     setRetryingTaskId(targetTaskId)
@@ -3486,6 +3619,9 @@ function App() {
       } else if (data.status === 'failed') {
         setUploadMessage(data.result ?? '该任务处理失败')
         setPhase('failed')
+      } else if (data.status === 'cancelled') {
+        setPhase('idle')
+        showToast('该任务已取消，可点击「断点重试」恢复或重新上传')
       } else {
         setProcessingProgress(
           typeof data.progress === 'number' ? data.progress : 0,
@@ -4611,7 +4747,17 @@ function App() {
                       ? ` · 语音转写分片 ${asrSummary.done_chunks}/${asrSummary.total_chunks}`
                       : ''}
                   </span>
-                  <span>长音频处理较慢，可先离开页面稍后再来看</span>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <span>长音频处理较慢，可先离开页面稍后再来看</span>
+                    <button
+                      type="button"
+                      onClick={() => void cancelProcessingTask()}
+                      disabled={cancellingTask}
+                      className="rounded-full border border-rose-200 bg-rose-50 px-3 py-1 text-xs font-medium text-rose-600 transition hover:border-rose-300 hover:bg-rose-100 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {cancellingTask ? '正在取消…' : '取消任务'}
+                    </button>
+                  </div>
                 </div>
               </div>
             )}
@@ -4938,7 +5084,9 @@ function App() {
                               }`}
                             />
                             {quickFeedback.kind === 'wrong'
-                              ? '错题一句话点拨'
+                              ? (quickFeedback.retryCount ?? 0) > 0
+                                ? `换个比喻再讲一遍（第 ${quickFeedback.retryCount} 次）`
+                                : '错题一句话点拨'
                               : quickFeedback.kind === 'explain'
                                 ? '大白话速解'
                                 : '老师即时点拨'}
@@ -4979,6 +5127,16 @@ function App() {
                                 懂了，继续下一段
                                 <kbd className="rounded border border-slate-900/15 bg-slate-900/10 px-1.5 py-0.5 text-[10px] font-normal text-slate-800">
                                   Enter
+                                </kbd>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={handleQuizStillNotUnderstood}
+                                className="inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-white/[0.06] px-4 py-1.5 text-xs font-medium text-slate-100 transition hover:border-[#f3c969]/50 hover:bg-white/[0.12]"
+                              >
+                                还是不懂，再讲讲
+                                <kbd className="rounded border border-white/15 bg-white/5 px-1.5 py-0.5 text-[10px] font-normal text-slate-400">
+                                  R
                                 </kbd>
                               </button>
                               <button
@@ -5617,7 +5775,8 @@ function App() {
                             </svg>
                           </button>
 
-                          {item.status === 'failed' && (
+                          {(item.status === 'failed' ||
+                            item.status === 'cancelled') && (
                             <button
                               type="button"
                               onClick={() => void retryFailedTask(item.task_id)}

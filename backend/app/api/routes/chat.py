@@ -76,6 +76,8 @@ class QuizFeedbackRequest(BaseModel):
     chosen_answer: str = ""
     kind: str
     subject: str = "通用课程"
+    retry_count: int = 0
+    previous_explanation: str = ""
 
 
 class TeacherCueRequest(BaseModel):
@@ -352,6 +354,8 @@ def quiz_feedback_route(payload: QuizFeedbackRequest) -> dict[str, str]:
             chosen_answer=payload.chosen_answer.strip().upper(),
             kind=kind,
             subject=payload.subject.strip() or "通用课程",
+            retry_count=max(0, payload.retry_count),
+            previous_explanation=payload.previous_explanation.strip(),
         )
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
@@ -380,6 +384,8 @@ def quiz_feedback_stream_route(payload: QuizFeedbackRequest) -> StreamingRespons
     correct_answer = payload.correct_answer.strip().upper()
     chosen_answer = payload.chosen_answer.strip().upper()
     subject = payload.subject.strip() or "通用课程"
+    retry_count = max(0, payload.retry_count)
+    previous_explanation = payload.previous_explanation.strip()
 
     def event_gen():
         chunks: list[str] = []
@@ -391,6 +397,8 @@ def quiz_feedback_stream_route(payload: QuizFeedbackRequest) -> StreamingRespons
                 chosen_answer=chosen_answer,
                 kind=kind,
                 subject=subject,
+                retry_count=retry_count,
+                previous_explanation=previous_explanation,
             ):
                 chunks.append(piece)
                 yield _sse_pack({"type": "delta", "text": piece})

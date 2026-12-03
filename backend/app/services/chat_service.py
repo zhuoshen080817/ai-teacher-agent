@@ -394,11 +394,57 @@ def _build_quiz_feedback_prompt(
     chosen_answer: str,
     kind: str,
     subject: str = "通用课程",
+    retry_count: int = 0,
+    previous_explanation: str = "",
 ) -> tuple[str, list[str]]:
     option_lines = "\n".join(
         f"{chr(65 + index)}. {option}" for index, option in enumerate(options)
     )
     kind_label = QUIZ_KIND_LABELS.get(kind, "答对了")
+
+    if kind == "correct":
+        system_prompt = (
+            f"{TEACHER_PERSONA}\n\n"
+            f"你正在 1v1 直播讲授 {subject}，学生刚答对了随堂小测。\n"
+            "【硬性要求】\n"
+            "- 如果用户答对，只需用一句极其简短的话（不超过 15 个字）表示肯定，"
+            "如“漂亮！就是这个思路。”、“完全正确，咱们继续。”\n"
+            "- 严禁长篇大论地夸奖，严禁复述题目或展开解析。\n"
+            "- 只输出这一句纯口语，禁止 Markdown、括号或表情。"
+        )
+        user_parts = [
+            f"## 题目\n{question.strip()[:180]}",
+            f"## 正确答案\n{correct_answer}",
+            "## 答题情况\n答对了（请用不超过15个字简短肯定并准备继续）",
+        ]
+        return system_prompt, user_parts
+
+    if kind == "wrong" and retry_count >= 1:
+        system_prompt = (
+            f"{TEACHER_PERSONA}\n\n"
+            f"你正在 1v1 直播讲授 {subject}。学生刚才选错了随堂小测，"
+            "听完第一遍点拨后表示「还是不懂」，需要你换一种更基础的讲法。\n"
+            "【挽回重讲硬性要求】\n"
+            "1. 用更基础、零门槛的大白话，彻底换一个全新的生活化比喻（绝不重复上一遍的比喻或说法）。\n"
+            "2. 用 3 到 4 句话讲透两点：为什么刚才选的选项不对、正确答案到底好在哪里。\n"
+            "3. 总字数控制在 80 到 130 个汉字以内，温柔耐心绝不责备。\n"
+            "4. 纯口语输出，禁止 Markdown、列表符号、括号注释或表情。"
+        )
+        user_parts = [
+            f"## 题目\n{question.strip()[:260]}",
+            f"## 选项\n{option_lines}",
+            f"## 正确答案\n{correct_answer}",
+            f"## 学生刚才错选\n{chosen_answer or '未作答'}",
+        ]
+        if previous_explanation.strip():
+            user_parts.append(
+                f"## 上一遍学生仍未听懂的讲法（请彻底换个更基础的比喻）\n"
+                f"{previous_explanation.strip()[:300]}"
+            )
+        user_parts.append(
+            "## 学生反馈\n还是不懂，请用更基础的大白话换个生活比喻再讲一遍。"
+        )
+        return system_prompt, user_parts
 
     system_prompt = (
         f"{TEACHER_PERSONA}\n\n"
@@ -406,7 +452,6 @@ def _build_quiz_feedback_prompt(
         "请用最直白的大白话给出极速口语反馈，只输出这段话本身。\n"
         "【硬性要求】\n"
         "- 总字数严格控制在 50 到 90 个汉字以内，最多 2 到 3 句话！\n"
-        "- 答对：先真诚夸一句（每次换说法），一句话点出核心原因；\n"
         "- 答错：一句轻松安慰（绝不责备），直接一句话大白话点破错因和正确思路；\n"
         "- 蒙对：幽默调侃一句，一句话补讲核心原因；\n"
         "- 纯口语，禁止 Markdown、列表符号、括号注释或表情。"
@@ -429,16 +474,25 @@ def quiz_feedback(
     chosen_answer: str,
     kind: str,
     subject: str = "通用课程",
+    retry_count: int = 0,
+    previous_explanation: str = "",
 ) -> str:
-    """随堂小测的极速现场反馈（90字以内）。"""
+    """随堂小测的极速现场反馈（答对<=15字，答错支持二次换比喻基础重讲）。"""
     system_prompt, user_parts = _build_quiz_feedback_prompt(
-        question, options, correct_answer, chosen_answer, kind, subject
+        question,
+        options,
+        correct_answer,
+        chosen_answer,
+        kind,
+        subject,
+        retry_count=retry_count,
+        previous_explanation=previous_explanation,
     )
     return _complete(
         system_prompt,
         user_parts,
-        temperature=0.85,
-        max_tokens=160,
+        temperature=0.9 if retry_count >= 1 else 0.85,
+        max_tokens=240 if retry_count >= 1 else 160,
         fast=True,
     )
 
@@ -450,16 +504,25 @@ def stream_quiz_feedback(
     chosen_answer: str,
     kind: str,
     subject: str = "通用课程",
+    retry_count: int = 0,
+    previous_explanation: str = "",
 ) -> Iterator[str]:
     """流式输出随堂小测极速反馈，实现秒级首字与逐句 TTS。"""
     system_prompt, user_parts = _build_quiz_feedback_prompt(
-        question, options, correct_answer, chosen_answer, kind, subject
+        question,
+        options,
+        correct_answer,
+        chosen_answer,
+        kind,
+        subject,
+        retry_count=retry_count,
+        previous_explanation=previous_explanation,
     )
     yield from llm_stream(
         prompt="\n\n".join(user_parts),
         system_prompt=system_prompt,
-        temperature=0.85,
-        max_tokens=160,
+        temperature=0.9 if retry_count >= 1 else 0.85,
+        max_tokens=240 if retry_count >= 1 else 160,
         scene="quiz_feedback_stream",
         fast=True,
     )

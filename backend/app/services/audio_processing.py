@@ -50,7 +50,47 @@ ASR_CHUNK_MAX_RETRIES = settings.ASR_CHUNK_MAX_RETRIES
 _ASR_POOL_LOCK = threading.Lock()
 _ASR_POOL: ThreadPoolExecutor | None = None
 _ASR_DB_LOCK = threading.Lock()
+_CANCELLED_LOCK = threading.Lock()
+_CANCELLED_TASKS: set[int] = set()
 DEFAULT_SUBJECT = "通用课程"
+
+
+class TaskCancelledError(RuntimeError):
+    """任务已被用户主动取消。"""
+
+
+def mark_task_cancelled(task_id: int) -> None:
+    """将任务标记为已取消，促使正在运行的切片与转写/生成循环尽快中止。"""
+    with _CANCELLED_LOCK:
+        _CANCELLED_TASKS.add(task_id)
+
+
+def clear_task_cancelled(task_id: int) -> None:
+    """清除内存中的取消标记（用于断点重试或任务结束清理）。"""
+    with _CANCELLED_LOCK:
+        _CANCELLED_TASKS.discard(task_id)
+
+
+def is_task_cancelled(task_id: int) -> bool:
+    """先检查内存取消标记，未命中再回查数据库状态是否已为 cancelled。"""
+    with _CANCELLED_LOCK:
+        if task_id in _CANCELLED_TASKS:
+            return True
+    try:
+        with SessionLocal() as db:
+            task = db.get(Task, task_id)
+            if task is not None and task.status == "cancelled":
+                with _CANCELLED_LOCK:
+                    _CANCELLED_TASKS.add(task_id)
+                return True
+    except Exception:  # noqa: BLE001 查询取消状态失败不阻塞主流程
+        logger.debug("检查任务 %s 取消状态失败", task_id, exc_info=True)
+    return False
+
+
+def _check_task_cancelled(task_id: int) -> None:
+    if is_task_cancelled(task_id):
+        raise TaskCancelledError("任务已由用户取消")
 
 
 class ASRFatalError(RuntimeError):
@@ -137,10 +177,12 @@ FFMPEG_MISSING_MESSAGE = (
 
 def _update_task_progress(task_id: int, progress: int, message: str) -> None:
     """把当前进度写入数据库；失败只记日志，不影响主流程。"""
+    if is_task_cancelled(task_id):
+        return
     try:
         with SessionLocal() as db:
             task = db.get(Task, task_id)
-            if task is None:
+            if task is None or task.status == "cancelled":
                 return
             task.progress = max(0, min(100, int(progress)))
             task.status_message = message[:255]
@@ -451,10 +493,11 @@ def _persist_asr_checkpoint(
                 task.asr_chunks = json.dumps(payload, ensure_ascii=False)
                 if merged_text:
                     task.transcribed_text = merged_text
-                if progress is not None:
-                    task.progress = max(0, min(100, int(progress)))
-                if status_message is not None:
-                    task.status_message = status_message[:255]
+                if task.status != "cancelled":
+                    if progress is not None:
+                        task.progress = max(0, min(100, int(progress)))
+                    if status_message is not None:
+                        task.status_message = status_message[:255]
                 db.commit()
         except Exception:  # noqa: BLE001 落库异常记录日志不中断正在进行的识别
             logger.warning("任务 %s 实时写入 ASR 分片失败", task_id, exc_info=True)
@@ -636,12 +679,15 @@ def _transcribe_chunk(
     api_key: str,
     index: int,
     total: int,
+    task_id: int | None = None,
 ) -> str:
-    """识别单个 16kHz WAV 切片；额度/鉴权错误立即停止，不做无意义重试。"""
+    """识别单个 16kHz WAV 切片；额度/鉴权错误或任务取消立即停止，不做无意义重试。"""
     attempts = max(1, ASR_CHUNK_MAX_RETRIES)
     last_exc: Exception | None = None
 
     for attempt in range(1, attempts + 1):
+        if task_id is not None:
+            _check_task_cancelled(task_id)
         print(
             f"[ASR] 第 {index}/{total} 段开始识别（第 {attempt}/{attempts} 次，"
             f"model={ASR_MODEL}）：{chunk_path.name}"
@@ -660,10 +706,12 @@ def _transcribe_chunk(
                     chunk_path,
                     api_key,
                 )
-        except ASRFatalError:
+        except (TaskCancelledError, ASRFatalError):
             raise
         except Exception as exc:  # noqa: BLE001 瞬时错误按次数重试
             last_exc = exc
+            if task_id is not None:
+                _check_task_cancelled(task_id)
 
             if _is_fatal_asr_error(exc):
                 detail = _asr_error_detail(exc)
@@ -798,6 +846,7 @@ def _transcribe_files(
     task_id: int,
 ) -> str:
     """跨文件展平切片 + 全局 8 路并发识别 + 实时落库断点续传。"""
+    _check_task_cancelled(task_id)
     saved_text, chunks_map, already_completed = _load_asr_checkpoint(task_id)
     if already_completed and saved_text:
         print(
@@ -823,6 +872,7 @@ def _transcribe_files(
         # 先对所有音频完成切片，再统一投入全局 8 路分片池实现跨文件并发
         chunk_specs: list[tuple[str, int, int, str, Path]] = []
         for file_index, audio_path in enumerate(audio_paths, start=1):
+            _check_task_cancelled(task_id)
             label = (
                 f"第 {file_index}/{total_files} 个文件 · "
                 if total_files > 1
@@ -921,6 +971,7 @@ def _transcribe_files(
         )
 
         if pending_specs:
+            _check_task_cancelled(task_id)
             pool = get_asr_pool()
             print(
                 f"[ASR] 任务 {task_id} 提交 {len(pending_specs)}/{total_chunks} 个分片"
@@ -933,6 +984,7 @@ def _transcribe_files(
                     api_key,
                     seq,
                     total_chunks,
+                    task_id,
                 ): (chunk_key, file_index, chunk_index, filename)
                 for (
                     seq,
@@ -946,6 +998,11 @@ def _transcribe_files(
 
             processed_count = completed_count
             for future in as_completed(future_map):
+                if is_task_cancelled(task_id):
+                    for pending_future in future_map:
+                        pending_future.cancel()
+                    raise TaskCancelledError("任务已由用户取消")
+
                 chunk_key, file_index, chunk_index, filename = future_map[
                     future
                 ]
@@ -974,7 +1031,9 @@ def _transcribe_files(
                             "error": "",
                             "updated_at": now_iso,
                         }
-                except ASRFatalError:
+                except (TaskCancelledError, ASRFatalError):
+                    for pending_future in future_map:
+                        pending_future.cancel()
                     raise
                 except Exception as exc:  # noqa: BLE001 单片失败落库标记，保留断点
                     errors.append(str(exc))
@@ -1248,7 +1307,7 @@ def _build_storyboard_prompt(
         '       · "question"：题干，25 到 100 字（保留 *、& 等代码符号）；\n'
         '       · "options"：4 个纯文本选项数组（不带 A/B/C/D 前缀，保留 *、& 等代码符号）；\n'
         '       · "correct_answer"："A"、"B"、"C"、"D" 之一；\n'
-        '       · "explanation_correct"：答对简评，40 到 80 字；\n'
+        '       · "explanation_correct"：答对极简肯定，不超过 15 个字（如「漂亮！就是这个思路。」「完全正确，咱们继续。」），严禁长篇大论；\n'
         '       · "explanation_wrong"：答错大白话点破错因，50 到 85 字；\n'
         '       · "explanation_guess"：蒙对幽默简评，40 到 80 字。\n\n'
         f"{weak_text}"
@@ -1654,7 +1713,7 @@ def _normalize_quiz(raw: object) -> dict[str, object] | None:
         "options": options,
         "correct_answer": letter,
         "explanation_correct": explanation(
-            "explanation_correct", "回答正确，我们继续往下看。"
+            "explanation_correct", "完全正确，咱们继续。"
         ),
         "explanation_wrong": explanation(
             "explanation_wrong", "没关系，我们重新梳理一下这个知识点。"
@@ -2224,6 +2283,9 @@ def process_audio_task(task_id: int) -> None:
                 print(f"[TASK {task_id}] 任务不存在，跳过")
                 logger.warning("任务 %s 不存在，跳过处理", task_id)
                 return
+            if task.status == "cancelled" or is_task_cancelled(task_id):
+                print(f"[TASK {task_id}] 任务已取消，跳过处理")
+                return
 
             if task.filepaths:
                 try:
@@ -2277,13 +2339,16 @@ def process_audio_task(task_id: int) -> None:
         )
 
         try:
+            _check_task_cancelled(task_id)
             transcribed_text = _transcribe_files(
                 audio_paths, dashscope_api_key, task_id
             )
-        except RuntimeError:
+        except (TaskCancelledError, RuntimeError):
             raise
         except Exception as exc:
             raise RuntimeError(f"音频预处理或识别失败：{exc}") from exc
+
+        _check_task_cancelled(task_id)
 
         # 用户不再手填课程名，这里根据 PPT 或转写内容自动识别
         if task_subject.strip() in ("", DEFAULT_SUBJECT):
@@ -2300,6 +2365,8 @@ def process_audio_task(task_id: int) -> None:
             _update_task_progress(
                 task_id, 55, "音频识别完成，准备生成笔记…"
             )
+
+        _check_task_cancelled(task_id)
 
         _update_task_progress(
             task_id,
@@ -2318,6 +2385,8 @@ def process_audio_task(task_id: int) -> None:
             raise
         except Exception as exc:
             raise RuntimeError(f"知识框架生成失败：{exc}") from exc
+
+        _check_task_cancelled(task_id)
 
         _update_task_progress(
             task_id,
@@ -2352,11 +2421,19 @@ def process_audio_task(task_id: int) -> None:
             print(f"[STORYBOARD] 分镜生成失败，改用兜底方案：{exc}")
             storyboard = _fallback_storyboard(result)
 
+        _check_task_cancelled(task_id)
         _update_task_progress(task_id, 96, "正在保存结果…")
 
         storyboard_json = json.dumps(storyboard, ensure_ascii=False)
         status = "completed"
         status_message = "处理完成"
+    except TaskCancelledError:
+        print(f"[TASK {task_id}] 已响应用户取消指令，停止后续 ASR/LLM 处理")
+        logger.info("任务 %s 已按用户要求取消并中止", task_id)
+        status = "cancelled"
+        result = None
+        storyboard_json = None
+        status_message = "任务已由用户取消"
     except ASRFatalError as exc:
         message = str(exc)
         _report_fatal_asr(f"任务 {task_id} 已停止：{message}")
@@ -2386,9 +2463,15 @@ def process_audio_task(task_id: int) -> None:
                 logger.warning("任务 %s 已不存在，结果未写入", task_id)
                 return
 
+            # 若数据库在收尾前已被标记为 cancelled，绝不覆写为 completed/failed
+            if task.status == "cancelled" and status != "cancelled":
+                logger.info("任务 %s 已被取消，保留 cancelled 状态", task_id)
+                return
+
             task.status = status
-            task.result = result
-            task.storyboard = storyboard_json
+            if status != "cancelled":
+                task.result = result
+                task.storyboard = storyboard_json
             task.subject = task_subject
             task.status_message = status_message
             if status == "completed":
@@ -2398,5 +2481,7 @@ def process_audio_task(task_id: int) -> None:
         logger.exception("任务 %s 结果写入失败", task_id)
         print(f"[TASK {task_id}] 结果写入失败")
         return
+    finally:
+        clear_task_cancelled(task_id)
 
     print(f"[TASK {task_id}] 处理结束，状态={status}")

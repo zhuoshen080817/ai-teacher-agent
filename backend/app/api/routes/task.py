@@ -11,7 +11,11 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.database import get_db
 from app.models.task import Task
-from app.services.audio_processing import process_audio_task
+from app.services.audio_processing import (
+    clear_task_cancelled,
+    mark_task_cancelled,
+    process_audio_task,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -168,6 +172,7 @@ def retry_task(
             "message": "任务已完成，无需重试",
         }
 
+    clear_task_cancelled(task.id)
     task.status = "pending"
     task.status_message = "正在从已存档断点继续处理…"
     db.commit()
@@ -178,4 +183,44 @@ def retry_task(
         "status": task.status,
         "restarted": True,
         "asr_summary": _parse_asr_summary(task.asr_chunks),
+    }
+
+
+@router.post("/task/{task_id}/cancel")
+def cancel_task(
+    task_id: int,
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    """取消正在等待或处理中的任务，立即停止后续 ASR/LLM 调用以节省 Token。"""
+    task = db.get(Task, task_id)
+    if task is None:
+        raise HTTPException(status_code=404, detail="任务不存在")
+
+    if task.status == "completed":
+        return {
+            "task_id": task.id,
+            "status": task.status,
+            "cancelled": False,
+            "message": "任务已完成，无需取消",
+        }
+
+    if task.status == "cancelled":
+        mark_task_cancelled(task.id)
+        return {
+            "task_id": task.id,
+            "status": "cancelled",
+            "cancelled": True,
+            "message": "任务已取消",
+        }
+
+    task.status = "cancelled"
+    task.status_message = "任务已由用户取消"
+    db.commit()
+    mark_task_cancelled(task.id)
+    logger.info("任务 %s 已被用户取消", task.id)
+    return {
+        "task_id": task.id,
+        "status": "cancelled",
+        "cancelled": True,
+        "message": "已取消当前整理任务",
     }
