@@ -1,0 +1,82 @@
+"""错题追踪记录与模拟考试试卷 ORM 模型。"""
+
+from datetime import datetime, timezone
+
+from sqlalchemy import DateTime, Integer, String, Text, func
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.database import Base
+
+
+class MistakeRecord(Base):
+    """用户错题记录表：统一追踪随堂小测、模拟考试与变式练习中的错题。"""
+
+    __tablename__ = "mistake_records"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    task_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    subject: Mapped[str] = mapped_column(
+        String(128),
+        nullable=False,
+        default="通用课程",
+        server_default="通用课程",
+    )
+    question: Mapped[str] = mapped_column(Text, nullable=False)
+    options_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    user_answer: Mapped[str] = mapped_column(
+        Text, nullable=False, default="", server_default=""
+    )
+    correct_answer: Mapped[str] = mapped_column(
+        Text, nullable=False, default="", server_default=""
+    )
+    error_analysis: Mapped[str] = mapped_column(
+        Text, nullable=False, default="", server_default=""
+    )
+    source: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="exam", server_default="exam"
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        server_default=func.now(),
+        nullable=False,
+    )
+
+
+class Exam(Base):
+    """模拟考试试卷表：存储 AI 组卷试题、作答记录与批改成绩。"""
+
+    __tablename__ = "exams"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    title: Mapped[str] = mapped_column(String(255), nullable=False)
+    exam_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    subject: Mapped[str] = mapped_column(
+        String(128),
+        nullable=False,
+        default="通用课程",
+        server_default="通用课程",
+    )
+    task_ids: Mapped[str] = mapped_column(
+        Text, nullable=False, default="[]", server_default="[]"
+    )
+    questions_json: Mapped[str] = mapped_column(Text, nullable=False)
+    user_answers_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    status: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="ready", server_default="ready"
+    )
+    score: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    correct_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    total_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=5, server_default="5"
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        server_default=func.now(),
+        nullable=False,
+    )
+    submitted_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )

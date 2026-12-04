@@ -138,7 +138,9 @@ def list_tasks(
         {
             "task_id": task.id,
             "filename": task.filename,
+            "subject": task.subject,
             "status": task.status,
+            "has_result": bool((task.result or "").strip()),
             "has_mindmap": bool((task.mindmap_data or "").strip()),
             "mindmap_status": _resolve_mindmap_status(task),
             "created_at": _format_utc_iso(task.created_at),

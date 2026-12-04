@@ -11,6 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.database import get_db
+from app.models.exam import MistakeRecord
 from app.models.task import Task
 from app.services.audio_processing import (
     _normalize_trigger,
@@ -286,6 +287,49 @@ def record_wrong_question(
     task.wrong_questions = json.dumps(
         wrong_questions, ensure_ascii=False
     )
+
+    # 同步双写至 MistakeRecord 错题追踪表，便于题库与变式出题联动
+    options_list = item["options"] if isinstance(item["options"], list) else []
+    options_json = json.dumps(options_list, ensure_ascii=False)
+    topic_text = str(item.get("topic") or "").strip()
+    chosen_text = str(item.get("chosen_answer") or "").strip()
+    correct_text = str(item.get("correct_answer") or "").strip()
+    analysis_parts = []
+    if topic_text:
+        analysis_parts.append(f"考点：{topic_text}")
+    if chosen_text or correct_text:
+        analysis_parts.append(
+            f"随堂错选 {chosen_text or '未作答'}，正确答案 {correct_text or '待核实'}"
+        )
+    error_analysis = "；".join(analysis_parts) or "随堂小测错题，建议巩固相关概念与变式应用"
+
+    existing_record = db.scalar(
+        select(MistakeRecord).where(
+            MistakeRecord.task_id == task.id,
+            MistakeRecord.question == str(item["question"]),
+            MistakeRecord.source == "quiz",
+        )
+    )
+    if existing_record is not None:
+        existing_record.subject = subject
+        existing_record.options_json = options_json
+        existing_record.user_answer = chosen_text
+        existing_record.correct_answer = correct_text
+        existing_record.error_analysis = error_analysis
+    else:
+        db.add(
+            MistakeRecord(
+                task_id=task.id,
+                subject=subject,
+                question=str(item["question"]),
+                options_json=options_json,
+                user_answer=chosen_text,
+                correct_answer=correct_text,
+                error_analysis=error_analysis,
+                source="quiz",
+            )
+        )
+
     db.commit()
 
     return {

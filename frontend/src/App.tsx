@@ -16,6 +16,7 @@ import FavoritesModal, {
 import LiveCaption from './components/LiveCaption'
 import MarkdownView from './components/MarkdownView'
 import MindmapModal from './components/MindmapModal'
+import ExamCenterModal from './components/ExamCenterModal'
 import { audioBus } from './lib/audioBus'
 import { beatsToStaticHtml } from './lib/boardUtils'
 import { formatDateTime } from './lib/dateTime'
@@ -252,7 +253,9 @@ interface TaskDetail {
 interface TaskSummary {
   task_id: number
   filename: string
+  subject?: string
   status: string
+  has_result?: boolean
   has_mindmap?: boolean
   mindmap_status?: string
   created_at: string
@@ -915,6 +918,10 @@ function App() {
     taskId: number | null
     title: string
   }>({ open: false, taskId: null, title: '' })
+  const [examCenterOpen, setExamCenterOpen] = useState(false)
+  const [examCenterTab, setExamCenterTab] = useState<
+    'create' | 'mistakes' | 'exams'
+  >('create')
   const [favoritesTab, setFavoritesTab] = useState<'favorites' | 'wrong'>(
     'favorites',
   )
@@ -1244,12 +1251,19 @@ function App() {
   const phaseRef = useRef(phase)
   const favoritesOpenRef = useRef(favoritesOpen)
   const mindmapOpenRef = useRef(mindmapModal.open)
+  const examCenterOpenRef = useRef(examCenterOpen)
 
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
       if (event.repeat || event.isComposing) return
       if (event.ctrlKey || event.metaKey || event.altKey) return
-      if (favoritesOpenRef.current || mindmapOpenRef.current) return
+      if (
+        favoritesOpenRef.current ||
+        mindmapOpenRef.current ||
+        examCenterOpenRef.current
+      ) {
+        return
+      }
 
       const target = event.target as HTMLElement | null
       if (
@@ -3089,6 +3103,7 @@ function App() {
     phaseRef.current = phase
     favoritesOpenRef.current = favoritesOpen
     mindmapOpenRef.current = mindmapModal.open
+    examCenterOpenRef.current = examCenterOpen
   })
 
   function goToLiveSegment(index: number) {
@@ -4247,6 +4262,31 @@ function App() {
                     + 新传课件
                   </button>
                 )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setExamCenterTab('create')
+                    setExamCenterOpen(true)
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-amber-300/80 bg-amber-50/90 px-3 py-1.5 text-xs font-medium text-amber-900 transition hover:bg-amber-100"
+                >
+                  <svg
+                    className="h-3.5 w-3.5"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.8"
+                    aria-hidden="true"
+                  >
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      d="M9 12.75 11.25 15 15 9.75M4.5 5.25A2.25 2.25 0 0 1 6.75 3h10.5a2.25 2.25 0 0 1 2.25 2.25v13.5A2.25 2.25 0 0 1 17.25 21H6.75a2.25 2.25 0 0 1-2.25-2.25V5.25Z"
+                    />
+                  </svg>
+                  题库/考试中心
+                </button>
 
                 <button
                   type="button"
@@ -5900,6 +5940,16 @@ function App() {
           setMindmapModal((prev) => ({ ...prev, open: false }))
           void loadHistory()
         }}
+        onNotify={showToast}
+      />
+
+      <ExamCenterModal
+        open={examCenterOpen}
+        initialTab={examCenterTab}
+        apiBaseUrl={API_BASE_URL}
+        tasks={history}
+        currentTaskId={taskId}
+        onClose={() => setExamCenterOpen(false)}
         onNotify={showToast}
       />
     </main>
