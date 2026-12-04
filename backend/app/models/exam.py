@@ -80,3 +80,30 @@ class Exam(Base):
         DateTime(timezone=True),
         nullable=True,
     )
+
+
+class RescuePack(Base):
+    """薄弱点靶向急救包记录：持久化大模型生成的原理精讲与极易错题 Markdown。"""
+
+    __tablename__ = "rescue_packs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    subject: Mapped[str] = mapped_column(
+        String(128),
+        nullable=False,
+        default="综合复习",
+        server_default="综合复习",
+    )
+    weak_points_json: Mapped[str] = mapped_column(
+        Text, nullable=False, default="[]", server_default="[]"
+    )
+    related_mistake_ids_json: Mapped[str] = mapped_column(
+        Text, nullable=False, default="[]", server_default="[]"
+    )
+    markdown_content: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        server_default=func.now(),
+        nullable=False,
+    )

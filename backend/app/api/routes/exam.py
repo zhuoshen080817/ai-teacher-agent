@@ -2,7 +2,7 @@
 
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -17,6 +17,7 @@ from app.services.exam_service import (
     serialize_exam,
     serialize_mistake,
 )
+from app.services.weak_point_service import tag_mistake_records_task
 
 logger = logging.getLogger(__name__)
 
@@ -123,16 +124,29 @@ def get_exam(
 def submit_exam(
     exam_id: int,
     payload: ExamSubmitRequest,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
 ) -> dict[str, object]:
-    """提交模拟试卷：判分并自动把错题追加至 MistakeRecord 表。"""
+    """提交模拟试卷：判分并自动把错题追加至 MistakeRecord 表，同时后台异步错因打标。"""
     exam = db.get(Exam, exam_id)
     if exam is None:
         raise HTTPException(status_code=404, detail="试卷不存在")
     try:
-        return grade_and_submit_exam(db, exam, payload.answers)
+        result = grade_and_submit_exam(db, exam, payload.answers)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    new_mistakes = result.get("new_mistakes")
+    if isinstance(new_mistakes, list):
+        new_ids = [
+            int(item["id"])
+            for item in new_mistakes
+            if isinstance(item, dict) and isinstance(item.get("id"), int)
+        ]
+        if new_ids:
+            background_tasks.add_task(tag_mistake_records_task, new_ids)
+
+    return result
 
 
 @router.get("/mistakes")

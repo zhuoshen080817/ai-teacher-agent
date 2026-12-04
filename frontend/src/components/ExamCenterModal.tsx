@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { formatDateTime } from '../lib/dateTime'
+import MarkdownView from './MarkdownView'
 
 interface CourseTaskOption {
   task_id: number
@@ -54,9 +55,47 @@ interface ExamSubmitResponse {
   new_mistakes_count: number
 }
 
+interface WeakPointSample {
+  id: number
+  question: string
+  subject: string
+  user_answer: string
+  correct_answer: string
+}
+
+interface WeakPointCluster {
+  rank: number
+  label: string
+  merged_aliases: string[]
+  mistake_count: number
+  percentage: number
+  subjects: string[]
+  mistake_ids: number[]
+  sample_questions: WeakPointSample[]
+}
+
+interface RescuePackRecord {
+  id: number
+  subject: string
+  weak_points: string[]
+  related_mistake_ids: number[]
+  markdown: string
+  created_at: string
+}
+
+interface WeakPointsAnalysisResponse {
+  total_mistakes: number
+  tagged_mistakes: number
+  top_weak_points: WeakPointCluster[]
+  summary: string
+  latest_rescue_pack: RescuePackRecord | null
+}
+
+type ExamCenterTab = 'create' | 'mistakes' | 'analysis' | 'exams'
+
 interface ExamCenterModalProps {
   open: boolean
-  initialTab: 'create' | 'mistakes' | 'exams'
+  initialTab: ExamCenterTab
   apiBaseUrl: string
   tasks: CourseTaskOption[]
   currentTaskId: number | null
@@ -125,6 +164,21 @@ function renderInlineCode(text: string) {
   })
 }
 
+function splitErrorAnalysisTags(raw: string): {
+  tags: string[]
+  body: string
+} {
+  const text = raw.trim()
+  const match = /^【标签：([^】]+)】\s*(.*)$/s.exec(text)
+  if (!match) return { tags: [], body: text }
+  const tags = match[1]
+    .split(/[｜|,，、/]+/)
+    .map((item) => item.trim())
+    .filter(Boolean)
+    .slice(0, 2)
+  return { tags, body: match[2].trim() }
+}
+
 function ExamCenterContent({
   initialTab,
   apiBaseUrl,
@@ -146,9 +200,7 @@ function ExamCenterContent({
     return [...completed, demoCourse]
   }, [tasks])
 
-  const [activeTab, setActiveTab] = useState<'create' | 'mistakes' | 'exams'>(
-    initialTab,
-  )
+  const [activeTab, setActiveTab] = useState<ExamCenterTab>(initialTab)
   const [selectedExamType, setSelectedExamType] =
     useState<ExamTypeValue>('单元测试')
   const [selectedTaskIds, setSelectedTaskIds] = useState<number[]>(() => {
@@ -167,6 +219,14 @@ function ExamCenterContent({
   const [mistakesLoading, setMistakesLoading] = useState(true)
   const [mistakeSubjectFilter, setMistakeSubjectFilter] = useState('全部科目')
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null)
+
+  const [analysisData, setAnalysisData] =
+    useState<WeakPointsAnalysisResponse | null>(null)
+  const [analysisLoading, setAnalysisLoading] = useState(true)
+  const [selectedWeakPoints, setSelectedWeakPoints] = useState<string[]>([])
+  const [rescuePack, setRescuePack] = useState<RescuePackRecord | null>(null)
+  const [generatingRescuePack, setGeneratingRescuePack] = useState(false)
+  const [copiedRescuePack, setCopiedRescuePack] = useState(false)
 
   const [generatingExam, setGeneratingExam] = useState(false)
   const [practicingMistakes, setPracticingMistakes] = useState(false)
@@ -213,11 +273,32 @@ function ExamCenterContent({
           return Array.isArray(data) ? data : []
         },
       ),
+      fetch(`${apiBaseUrl}/api/analysis/weak_points`, {
+        signal: controller.signal,
+      }).then(async (res) => {
+        const data = (await res.json()) as WeakPointsAnalysisResponse & {
+          detail?: string
+        }
+        if (!res.ok) {
+          throw new Error(data.detail ?? `HTTP ${res.status}`)
+        }
+        return data
+      }),
     ])
-      .then(([examList, mistakeList]) => {
+      .then(([examList, mistakeList, weakAnalysis]) => {
         if (controller.signal.aborted) return
         setExams(examList)
         setMistakes(mistakeList)
+        setAnalysisData(weakAnalysis)
+        if (weakAnalysis.latest_rescue_pack) {
+          setRescuePack(weakAnalysis.latest_rescue_pack)
+        }
+        setSelectedWeakPoints((prev) => {
+          if (prev.length > 0) return prev
+          return weakAnalysis.top_weak_points
+            .slice(0, 2)
+            .map((item) => item.label)
+        })
         setActionError('')
       })
       .catch((error: unknown) => {
@@ -230,6 +311,7 @@ function ExamCenterContent({
         if (controller.signal.aborted) return
         setExamsLoading(false)
         setMistakesLoading(false)
+        setAnalysisLoading(false)
       })
 
     return () => controller.abort()
@@ -311,7 +393,7 @@ function ExamCenterContent({
     }
   }
 
-  async function handlePracticeMistakes() {
+  async function handlePracticeMistakes(mistakeIds?: number[]) {
     if (practicingMistakes || generatingExam) return
     setPracticingMistakes(true)
     setActionError('')
@@ -322,6 +404,7 @@ function ExamCenterContent({
         body: JSON.stringify({
           subject:
             mistakeSubjectFilter === '全部科目' ? null : mistakeSubjectFilter,
+          mistake_ids: mistakeIds && mistakeIds.length > 0 ? mistakeIds : null,
         }),
       })
       const data = (await response.json()) as ExamRecord & { detail?: string }
@@ -332,13 +415,74 @@ function ExamCenterContent({
       setDraftAnswers({})
       setExams((prev) => [data, ...prev.filter((item) => item.id !== data.id)])
       setActiveTab('exams')
-      onNotify?.('已根据错题生成 5 道针对性变式题')
+      onNotify?.('已根据薄弱错题生成 5 道针对性变式特训题')
     } catch (error) {
       const msg = error instanceof Error ? error.message : '生成错题变式卷失败'
       setActionError(msg)
       onNotify?.(msg, 'warn')
     } finally {
       setPracticingMistakes(false)
+    }
+  }
+
+  function toggleWeakPointSelection(label: string) {
+    setSelectedWeakPoints((prev) => {
+      if (prev.includes(label)) {
+        return prev.filter((item) => item !== label)
+      }
+      if (prev.length >= 3) {
+        return [...prev.slice(1), label]
+      }
+      return [...prev, label]
+    })
+  }
+
+  async function handleGenerateRescuePack() {
+    if (generatingRescuePack) return
+    setGeneratingRescuePack(true)
+    setActionError('')
+    try {
+      const targetWeakPoints =
+        selectedWeakPoints.length > 0
+          ? selectedWeakPoints
+          : (analysisData?.top_weak_points.slice(0, 2).map((w) => w.label) ??
+            [])
+      const response = await fetch(`${apiBaseUrl}/api/analysis/rescue_pack`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          weak_points:
+            targetWeakPoints.length > 0 ? targetWeakPoints : undefined,
+        }),
+      })
+      const data = (await response.json()) as RescuePackRecord & {
+        detail?: string
+      }
+      if (!response.ok) {
+        throw new Error(data.detail ?? `HTTP ${response.status}`)
+      }
+      setRescuePack(data)
+      setActiveTab('analysis')
+      onNotify?.('薄弱点急救包已生成，包含原理精讲与 3 道极易错题')
+    } catch (error) {
+      const msg =
+        error instanceof Error ? error.message : '生成薄弱点急救包失败'
+      setActionError(msg)
+      onNotify?.(msg, 'warn')
+    } finally {
+      setGeneratingRescuePack(false)
+    }
+  }
+
+  async function copyRescuePackMarkdown() {
+    if (!rescuePack?.markdown) return
+    try {
+      await navigator.clipboard.writeText(rescuePack.markdown)
+      setCopiedRescuePack(true)
+      onNotify?.('已复制急救包 Markdown 内容')
+      window.setTimeout(() => setCopiedRescuePack(false), 1800)
+    } catch {
+      onNotify?.('复制失败，请检查浏览器剪贴板权限', 'warn')
     }
   }
 
@@ -427,11 +571,11 @@ function ExamCenterContent({
               </p>
             </div>
 
-            <div className="inline-flex rounded-full border border-slate-200 bg-slate-100/80 p-1">
+            <div className="inline-flex flex-wrap rounded-full border border-slate-200 bg-slate-100/80 p-1">
               <button
                 type="button"
                 onClick={() => setActiveTab('create')}
-                className={`rounded-full px-3.5 py-1 text-xs font-medium transition ${
+                className={`rounded-full px-3 py-1 text-xs font-medium transition ${
                   activeTab === 'create'
                     ? 'bg-slate-900 text-white shadow-sm'
                     : 'text-slate-600 hover:text-slate-900'
@@ -442,7 +586,7 @@ function ExamCenterContent({
               <button
                 type="button"
                 onClick={() => setActiveTab('mistakes')}
-                className={`rounded-full px-3.5 py-1 text-xs font-medium transition ${
+                className={`rounded-full px-3 py-1 text-xs font-medium transition ${
                   activeTab === 'mistakes'
                     ? 'bg-slate-900 text-white shadow-sm'
                     : 'text-slate-600 hover:text-slate-900'
@@ -452,8 +596,19 @@ function ExamCenterContent({
               </button>
               <button
                 type="button"
+                onClick={() => setActiveTab('analysis')}
+                className={`rounded-full px-3 py-1 text-xs font-medium transition ${
+                  activeTab === 'analysis'
+                    ? 'bg-slate-900 text-white shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                错因诊断 / 急救包
+              </button>
+              <button
+                type="button"
                 onClick={() => setActiveTab('exams')}
-                className={`rounded-full px-3.5 py-1 text-xs font-medium transition ${
+                className={`rounded-full px-3 py-1 text-xs font-medium transition ${
                   activeTab === 'exams'
                     ? 'bg-slate-900 text-white shadow-sm'
                     : 'text-slate-600 hover:text-slate-900'
@@ -746,7 +901,11 @@ function ExamCenterContent({
                 </div>
               ) : (
                 <div className="space-y-3">
-                  {filteredMistakes.map((item) => (
+                  {filteredMistakes.map((item) => {
+                    const parsedAnalysis = splitErrorAnalysisTags(
+                      item.error_analysis,
+                    )
+                    return (
                     <article
                       key={item.id}
                       className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm"
@@ -818,19 +977,246 @@ function ExamCenterContent({
                         </span>
                       </div>
 
-                      {item.error_analysis && (
+                      {(parsedAnalysis.tags.length > 0 || parsedAnalysis.body) && (
                         <div className="mt-2.5 rounded-xl border border-amber-200/70 bg-amber-50/50 px-3 py-2 text-xs leading-5 text-slate-700">
-                          <span className="font-semibold text-amber-900">
-                            错因分析：
-                          </span>
-                          {renderInlineCode(item.error_analysis)}
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-semibold text-amber-900">
+                              错因分析：
+                            </span>
+                            {parsedAnalysis.tags.map((tag) => (
+                              <span
+                                key={`${item.id}-${tag}`}
+                                className="rounded-full border border-amber-300/80 bg-[#f3c969]/35 px-2 py-0.5 text-[11px] font-semibold text-amber-950"
+                              >
+                                #{tag}
+                              </span>
+                            ))}
+                          </div>
+                          {parsedAnalysis.body && (
+                            <p className="mt-1">
+                              {renderInlineCode(parsedAnalysis.body)}
+                            </p>
+                          )}
                         </div>
                       )}
                     </article>
-                  ))}
+                    )
+                  })}
                 </div>
               )}
             </div>
+          </div>
+        )}
+
+        {/* 标签页 3：错因聚类诊断与薄弱点急救包 */}
+        {activeTab === 'analysis' && (
+          <div className="flex-1 overflow-y-auto p-5">
+            {analysisLoading ? (
+              <div className="flex h-full items-center justify-center text-sm text-slate-400">
+                正在运行自研错因聚类分析…
+              </div>
+            ) : !analysisData || analysisData.total_mistakes === 0 ? (
+              <div className="flex h-full flex-col items-center justify-center gap-3 text-center text-slate-400">
+                <p className="text-sm font-medium text-slate-600">
+                  暂无可诊断的错题记录
+                </p>
+                <p className="max-w-md text-xs leading-5">
+                  在课堂随堂小测或模拟考场中答错的题目会被自动打标并聚类，识别出 Top 3 高频薄弱点后即可生成专属急救包。
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('create')}
+                  className="rounded-full bg-slate-900 px-5 py-2 text-xs font-medium text-white hover:bg-slate-700"
+                >
+                  前往开始测试
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-5">
+                {/* Top 3 错因聚类概览与控制栏 */}
+                <section className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <h3 className="text-sm font-semibold text-slate-900">
+                          错因聚合 Top 3 诊断（自研聚类算法）
+                        </h3>
+                        <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-medium text-slate-600">
+                          共追踪 {analysisData.total_mistakes} 道错题
+                        </span>
+                      </div>
+                      <p className="mt-1 text-xs text-slate-500">
+                        {analysisData.summary}（可点选最多 3 个标签聚焦生成急救包）
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void handleGenerateRescuePack()}
+                        disabled={generatingRescuePack}
+                        className="rounded-full bg-slate-900 px-4 py-2 text-xs font-semibold text-white transition hover:bg-slate-700 disabled:opacity-50"
+                      >
+                        {generatingRescuePack
+                          ? '特级教师正在编写急救包…'
+                          : rescuePack
+                            ? '重新生成薄弱点急救包'
+                            : '生成薄弱点急救包'}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-3">
+                    {analysisData.top_weak_points.map((wp) => {
+                      const picked = selectedWeakPoints.includes(wp.label)
+                      return (
+                        <button
+                          key={`wp-${wp.rank}-${wp.label}`}
+                          type="button"
+                          onClick={() => toggleWeakPointSelection(wp.label)}
+                          className={`flex flex-col justify-between rounded-2xl border p-4 text-left transition ${
+                            picked
+                              ? 'border-amber-400 bg-amber-50/70 ring-1 ring-amber-300'
+                              : 'border-slate-200 bg-slate-50/60 hover:border-slate-300 hover:bg-white'
+                          }`}
+                        >
+                          <div className="w-full">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="rounded-full bg-slate-900 px-2 py-0.5 text-[10px] font-semibold text-white">
+                                TOP {wp.rank}
+                              </span>
+                              <span className="text-base font-bold text-amber-700">
+                                {wp.percentage}%
+                              </span>
+                            </div>
+                            <h4 className="mt-2 text-sm font-semibold text-slate-900">
+                              {wp.label}
+                            </h4>
+                            <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
+                              <div
+                                className="h-full rounded-full bg-[#f3c969]"
+                                style={{
+                                  width: `${Math.max(8, Math.min(100, wp.percentage))}%`,
+                                }}
+                              />
+                            </div>
+                            <p className="mt-2 text-[11px] text-slate-500">
+                              关联 {wp.mistake_count} 道错题
+                              {wp.merged_aliases.length > 1
+                                ? ` · 已合并：${wp.merged_aliases.join('、')}`
+                                : ''}
+                            </p>
+                          </div>
+
+                          {wp.sample_questions[0] && (
+                            <div className="mt-2.5 rounded-lg bg-white/80 px-2.5 py-1.5">
+                              <p className="line-clamp-2 text-[11px] leading-[1.45] text-slate-600">
+                                例：{wp.sample_questions[0].question}
+                              </p>
+                            </div>
+                          )}
+                        </button>
+                      )
+                    })}
+                  </div>
+                </section>
+
+                {/* 薄弱点急救包展示与一键特训 */}
+                <section className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm">
+                  {rescuePack ? (
+                    <>
+                      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
+                        <div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
+                              专属薄弱点急救包
+                            </span>
+                            {rescuePack.weak_points.map((wp) => (
+                              <span
+                                key={`rp-${wp}`}
+                                className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-semibold text-amber-900"
+                              >
+                                【{wp}】
+                              </span>
+                            ))}
+                          </div>
+                          <p className="mt-1 text-[11px] text-slate-400">
+                            生成于 {formatDateTime(rescuePack.created_at)} · 包含原理精讲与 3 道极易错题
+                          </p>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => void copyRescuePackMarkdown()}
+                            className="rounded-full border border-slate-200 px-3.5 py-1.5 text-xs font-medium text-slate-600 transition hover:border-slate-300 hover:text-slate-900"
+                          >
+                            {copiedRescuePack ? '已复制 Markdown' : '复制急救包'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void handlePracticeMistakes(
+                                rescuePack.related_mistake_ids,
+                              )
+                            }
+                            disabled={practicingMistakes}
+                            className="rounded-full bg-[#f3c969] px-5 py-2 text-xs font-semibold text-slate-900 shadow-sm transition hover:bg-[#f7d47d] disabled:opacity-50"
+                          >
+                            {practicingMistakes
+                              ? '正在生成特训考卷…'
+                              : '一键开始特训（针对薄弱点练 5 题）'}
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="mt-4 rounded-2xl bg-slate-50/80 p-4 lg:p-5">
+                        <MarkdownView content={rescuePack.markdown} />
+                      </div>
+                    </>
+                  ) : (
+                    <div className="flex flex-col items-center justify-center gap-3 py-8 text-center">
+                      <p className="text-sm font-semibold text-slate-800">
+                        已锁定你的高频薄弱点：
+                        {analysisData.top_weak_points
+                          .slice(0, 2)
+                          .map((w) => `【${w.label}】`)
+                          .join('、')}
+                      </p>
+                      <p className="max-w-lg text-xs leading-5 text-slate-500">
+                        点击上方「生成薄弱点急救包」，AI 将像特级教师一样提炼核心漏洞原理精讲与 3 道极易错题；也可以直接点击下方按钮立即开启 5 道变式特训。
+                      </p>
+                      <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => void handleGenerateRescuePack()}
+                          disabled={generatingRescuePack}
+                          className="rounded-full bg-slate-900 px-5 py-2 text-xs font-semibold text-white transition hover:bg-slate-700 disabled:opacity-50"
+                        >
+                          {generatingRescuePack
+                            ? '正在生成急救包…'
+                            : '生成薄弱点急救包'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void handlePracticeMistakes(
+                              analysisData.top_weak_points[0]?.mistake_ids,
+                            )
+                          }
+                          disabled={practicingMistakes}
+                          className="rounded-full bg-[#f3c969] px-5 py-2 text-xs font-semibold text-slate-900 transition hover:bg-[#f7d47d] disabled:opacity-50"
+                        >
+                          {practicingMistakes
+                            ? '正在生成特训卷…'
+                            : '一键开始特训（5 道靶向变式题）'}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </section>
+              </div>
+            )}
           </div>
         )}
 

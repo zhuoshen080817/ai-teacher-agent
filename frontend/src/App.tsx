@@ -920,7 +920,7 @@ function App() {
   }>({ open: false, taskId: null, title: '' })
   const [examCenterOpen, setExamCenterOpen] = useState(false)
   const [examCenterTab, setExamCenterTab] = useState<
-    'create' | 'mistakes' | 'exams'
+    'create' | 'mistakes' | 'analysis' | 'exams'
   >('create')
   const [favoritesTab, setFavoritesTab] = useState<'favorites' | 'wrong'>(
     'favorites',

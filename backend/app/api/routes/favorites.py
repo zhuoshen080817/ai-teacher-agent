@@ -5,7 +5,7 @@ import logging
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -17,6 +17,7 @@ from app.services.audio_processing import (
     _normalize_trigger,
     _sanitize_board_html,
 )
+from app.services.weak_point_service import tag_mistake_records_task
 
 logger = logging.getLogger(__name__)
 
@@ -242,6 +243,7 @@ def delete_favorite(
 def record_wrong_question(
     task_id: int,
     payload: WrongQuestionRequest,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
 ) -> dict[str, object]:
     """记录一道错题，供下次生成课件时做个性化薄弱点引入。"""
@@ -316,21 +318,23 @@ def record_wrong_question(
         existing_record.user_answer = chosen_text
         existing_record.correct_answer = correct_text
         existing_record.error_analysis = error_analysis
+        target_record = existing_record
     else:
-        db.add(
-            MistakeRecord(
-                task_id=task.id,
-                subject=subject,
-                question=str(item["question"]),
-                options_json=options_json,
-                user_answer=chosen_text,
-                correct_answer=correct_text,
-                error_analysis=error_analysis,
-                source="quiz",
-            )
+        target_record = MistakeRecord(
+            task_id=task.id,
+            subject=subject,
+            question=str(item["question"]),
+            options_json=options_json,
+            user_answer=chosen_text,
+            correct_answer=correct_text,
+            error_analysis=error_analysis,
+            source="quiz",
         )
+        db.add(target_record)
 
     db.commit()
+    db.refresh(target_record)
+    background_tasks.add_task(tag_mistake_records_task, [target_record.id])
 
     return {
         "saved": True,
