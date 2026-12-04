@@ -29,6 +29,10 @@ from app.config import settings
 from app.database import get_db
 from app.models.task import Task
 from app.services.audio_processing import process_audio_task
+from app.services.mindmap_service import (
+    clear_mindmap_state,
+    generate_mindmap_task,
+)
 from app.services.ppt_parser import extract_ppt_text
 from app.services.vision_service import parse_images
 
@@ -260,6 +264,8 @@ async def upload_audio(
         task.progress = 0
         task.status_message = "音频已上传，等待开始处理…"
         task.result = None
+        task.mindmap_data = None
+        clear_mindmap_state(task.id)
         print(
             f"[UPLOAD] 关联已有任务 {task.id}："
             f"subject={normalized_subject}, "
@@ -290,6 +296,7 @@ async def upload_audio(
         ) from exc
 
     background_tasks.add_task(process_audio_task, task.id)
+    background_tasks.add_task(generate_mindmap_task, task.id)
 
     return {
         "task_id": task.id,
@@ -422,6 +429,8 @@ def _create_audio_task(
         task.progress = 0
         task.status_message = "音频已合并，等待后台预处理…"
         task.result = None
+        task.mindmap_data = None
+        clear_mindmap_state(task.id)
     else:
         task = Task(
             filename=task_filename,
@@ -719,6 +728,7 @@ def finalize_chunked_audio(
         ) from exc
 
     background_tasks.add_task(process_audio_task, task.id)
+    background_tasks.add_task(generate_mindmap_task, task.id)
 
     for upload_id in upload_ids:
         shutil.rmtree(_session_dir(upload_id), ignore_errors=True)

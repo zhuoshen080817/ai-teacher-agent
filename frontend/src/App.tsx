@@ -15,6 +15,7 @@ import FavoritesModal, {
 } from './components/FavoritesModal'
 import LiveCaption from './components/LiveCaption'
 import MarkdownView from './components/MarkdownView'
+import MindmapModal from './components/MindmapModal'
 import { audioBus } from './lib/audioBus'
 import { beatsToStaticHtml } from './lib/boardUtils'
 import { formatDateTime } from './lib/dateTime'
@@ -242,6 +243,8 @@ interface TaskDetail {
   has_transcript?: boolean
   asr_summary?: AsrSummary | null
   storyboard?: StoryboardSegment[]
+  mindmap_data?: string | null
+  mindmap_status?: string
   created_at?: string
   detail?: string
 }
@@ -250,6 +253,8 @@ interface TaskSummary {
   task_id: number
   filename: string
   status: string
+  has_mindmap?: boolean
+  mindmap_status?: string
   created_at: string
 }
 
@@ -905,6 +910,11 @@ function App() {
 
   const [favorites, setFavorites] = useState<FavoriteItem[]>([])
   const [favoritesOpen, setFavoritesOpen] = useState(false)
+  const [mindmapModal, setMindmapModal] = useState<{
+    open: boolean
+    taskId: number | null
+    title: string
+  }>({ open: false, taskId: null, title: '' })
   const [favoritesTab, setFavoritesTab] = useState<'favorites' | 'wrong'>(
     'favorites',
   )
@@ -1233,12 +1243,13 @@ function App() {
   const quickFeedbackRef = useRef(quickFeedback)
   const phaseRef = useRef(phase)
   const favoritesOpenRef = useRef(favoritesOpen)
+  const mindmapOpenRef = useRef(mindmapModal.open)
 
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
       if (event.repeat || event.isComposing) return
       if (event.ctrlKey || event.metaKey || event.altKey) return
-      if (favoritesOpenRef.current) return
+      if (favoritesOpenRef.current || mindmapOpenRef.current) return
 
       const target = event.target as HTMLElement | null
       if (
@@ -1828,6 +1839,14 @@ function App() {
     } finally {
       setWrongLoading(false)
     }
+  }
+
+  function openMindmapModal(targetTaskId: number, title: string) {
+    setMindmapModal({
+      open: true,
+      taskId: targetTaskId,
+      title: title.trim() || '课堂全局思维导图',
+    })
   }
 
   async function openFavorites(initialTab: 'favorites' | 'wrong' = 'favorites') {
@@ -3069,6 +3088,7 @@ function App() {
     quickFeedbackRef.current = quickFeedback
     phaseRef.current = phase
     favoritesOpenRef.current = favoritesOpen
+    mindmapOpenRef.current = mindmapModal.open
   })
 
   function goToLiveSegment(index: number) {
@@ -5572,6 +5592,39 @@ function App() {
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
+                      {taskId !== null && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            openMindmapModal(
+                              taskId,
+                              subject.trim()
+                                ? `${subject.trim()} 知识导图`
+                                : '课堂全局思维导图',
+                            )
+                          }
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300/70 bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-800 transition hover:bg-amber-100"
+                        >
+                          <svg
+                            className="h-3.5 w-3.5"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="2"
+                            aria-hidden="true"
+                          >
+                            <circle cx="5" cy="12" r="2.5" />
+                            <circle cx="19" cy="6" r="2.5" />
+                            <circle cx="19" cy="18" r="2.5" />
+                            <path
+                              strokeLinecap="round"
+                              d="M7.5 12h4c1.5 0 2-6 5-6M7.5 12h4c1.5 0 2 6 5 6"
+                            />
+                          </svg>
+                          查看思维导图
+                        </button>
+                      )}
+
                       <button
                         type="button"
                         onClick={() => void copyResult()}
@@ -5775,6 +5828,25 @@ function App() {
                             </svg>
                           </button>
 
+                          {item.status === 'completed' && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                openMindmapModal(item.task_id, item.filename)
+                              }
+                              className="mr-3 inline-flex shrink-0 items-center gap-1.5 rounded-full border border-amber-300/70 bg-amber-50 px-2.5 py-1 text-[11px] font-medium text-amber-800 transition hover:bg-amber-100"
+                            >
+                              <span
+                                className={`h-1.5 w-1.5 rounded-full ${
+                                  item.has_mindmap
+                                    ? 'bg-emerald-500'
+                                    : 'bg-amber-400'
+                                }`}
+                              />
+                              查看思维导图
+                            </button>
+                          )}
+
                           {(item.status === 'failed' ||
                             item.status === 'cancelled') && (
                             <button
@@ -5817,6 +5889,18 @@ function App() {
         wrongLoading={wrongLoading}
         wrongError={wrongError}
         onRefreshWrong={() => void loadWrongQuestions()}
+      />
+
+      <MindmapModal
+        open={mindmapModal.open}
+        taskId={mindmapModal.taskId}
+        title={mindmapModal.title}
+        apiBaseUrl={API_BASE_URL}
+        onClose={() => {
+          setMindmapModal((prev) => ({ ...prev, open: false }))
+          void loadHistory()
+        }}
+        onNotify={showToast}
       />
     </main>
   )

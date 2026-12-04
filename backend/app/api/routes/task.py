@@ -16,6 +16,14 @@ from app.services.audio_processing import (
     mark_task_cancelled,
     process_audio_task,
 )
+from app.services.mindmap_service import (
+    acquire_mindmap_slot,
+    build_static_mindmap_from_notes,
+    clear_mindmap_state,
+    generate_mindmap_task,
+    get_mindmap_error,
+    is_mindmap_generating,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -49,6 +57,21 @@ def _parse_storyboard(raw: str | None) -> list[dict[str, object]]:
     return data if isinstance(data, list) else []
 
 
+def _resolve_mindmap_status(task: Task) -> str:
+    """推断任务当前的思维导图生成状态。"""
+    if (task.mindmap_data or "").strip():
+        return "ready"
+    if task.status in ("pending", "processing"):
+        return "pending"
+    if task.status != "completed" or not (task.result or "").strip():
+        return "unavailable"
+    if is_mindmap_generating(task.id):
+        return "generating"
+    if get_mindmap_error(task.id):
+        return "failed"
+    return "idle"
+
+
 @router.get("/mock_task")
 def get_mock_task() -> dict[str, object]:
     """免上传测试数据：直接返回项目根目录的 mock_data.json。"""
@@ -80,13 +103,20 @@ def get_mock_task() -> dict[str, object]:
             detail="mock_data.json 缺少 storyboard 数组",
         )
 
+    notes_text = str(data.get("result", "") or "")
+    subject_text = str(data.get("subject", "通用课程") or "通用课程")
     return {
         "task_id": data.get("task_id", 0),
         "filename": data.get("filename", "测试数据"),
-        "subject": data.get("subject", "通用课程"),
+        "subject": subject_text,
         "status": "completed",
-        "result": data.get("result", ""),
+        "result": notes_text,
         "storyboard": storyboard,
+        "mindmap_data": build_static_mindmap_from_notes(
+            notes_text,
+            fallback_title=f"{subject_text} 知识导图",
+        ),
+        "mindmap_status": "ready",
         "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
 
@@ -109,6 +139,8 @@ def list_tasks(
             "task_id": task.id,
             "filename": task.filename,
             "status": task.status,
+            "has_mindmap": bool((task.mindmap_data or "").strip()),
+            "mindmap_status": _resolve_mindmap_status(task),
             "created_at": _format_utc_iso(task.created_at),
         }
         for task in tasks
@@ -150,6 +182,8 @@ def get_task(task_id: int, db: Session = Depends(get_db)) -> dict[str, object]:
         "asr_summary": _parse_asr_summary(task.asr_chunks),
         "result": task.result,
         "storyboard": _parse_storyboard(task.storyboard),
+        "mindmap_data": task.mindmap_data,
+        "mindmap_status": _resolve_mindmap_status(task),
         "created_at": _format_utc_iso(task.created_at),
     }
 
@@ -173,11 +207,14 @@ def retry_task(
         }
 
     clear_task_cancelled(task.id)
+    clear_mindmap_state(task.id)
     task.status = "pending"
+    task.mindmap_data = None
     task.status_message = "正在从已存档断点继续处理…"
     db.commit()
 
     background_tasks.add_task(process_audio_task, task.id)
+    background_tasks.add_task(generate_mindmap_task, task.id)
     return {
         "task_id": task.id,
         "status": task.status,
@@ -206,6 +243,7 @@ def cancel_task(
 
     if task.status == "cancelled":
         mark_task_cancelled(task.id)
+        clear_mindmap_state(task.id)
         return {
             "task_id": task.id,
             "status": "cancelled",
@@ -217,10 +255,148 @@ def cancel_task(
     task.status_message = "任务已由用户取消"
     db.commit()
     mark_task_cancelled(task.id)
+    clear_mindmap_state(task.id)
     logger.info("任务 %s 已被用户取消", task.id)
     return {
         "task_id": task.id,
         "status": "cancelled",
         "cancelled": True,
         "message": "已取消当前整理任务",
+    }
+
+
+@router.get("/task/{task_id}/mindmap")
+def get_task_mindmap(
+    task_id: int,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    """查询任务全局思维导图；若历史任务尚未生成则在后台异步补生成。"""
+    if task_id == 0:
+        mock_payload = get_mock_task()
+        return {
+            "task_id": 0,
+            "status": "ready",
+            "mindmap_data": mock_payload["mindmap_data"],
+            "subject": mock_payload["subject"],
+            "filename": mock_payload["filename"],
+            "message": "思维导图已就绪",
+        }
+
+    task = db.get(Task, task_id)
+    if task is None:
+        raise HTTPException(status_code=404, detail="任务不存在")
+
+    mindmap_data = (task.mindmap_data or "").strip()
+    if mindmap_data:
+        return {
+            "task_id": task.id,
+            "status": "ready",
+            "mindmap_data": mindmap_data,
+            "subject": task.subject,
+            "filename": task.filename,
+            "message": "思维导图已就绪",
+        }
+
+    if task.status in ("pending", "processing"):
+        return {
+            "task_id": task.id,
+            "status": "pending",
+            "mindmap_data": None,
+            "subject": task.subject,
+            "filename": task.filename,
+            "message": "课堂笔记仍在整理中，完成后将自动在后台生成思维导图",
+        }
+
+    if task.status != "completed" or not (task.result or "").strip():
+        return {
+            "task_id": task.id,
+            "status": "unavailable",
+            "mindmap_data": None,
+            "subject": task.subject,
+            "filename": task.filename,
+            "message": "该任务暂无可用笔记，无法生成思维导图",
+        }
+
+    if is_mindmap_generating(task.id):
+        return {
+            "task_id": task.id,
+            "status": "generating",
+            "mindmap_data": None,
+            "subject": task.subject,
+            "filename": task.filename,
+            "message": "导图正在后台生成中，请稍后刷新",
+        }
+
+    last_error = get_mindmap_error(task.id)
+    if last_error:
+        return {
+            "task_id": task.id,
+            "status": "failed",
+            "mindmap_data": None,
+            "subject": task.subject,
+            "filename": task.filename,
+            "message": f"导图生成失败：{last_error}",
+        }
+
+    # 历史已完成任务尚未生成过导图：不阻塞当前响应，触发一次后台补生成
+    if acquire_mindmap_slot(task.id):
+        background_tasks.add_task(
+            generate_mindmap_task,
+            task.id,
+            _already_acquired=True,
+        )
+
+    return {
+        "task_id": task.id,
+        "status": "generating",
+        "mindmap_data": None,
+        "subject": task.subject,
+        "filename": task.filename,
+        "message": "导图正在后台生成中，请稍后刷新",
+    }
+
+
+@router.post("/task/{task_id}/mindmap/regenerate")
+def regenerate_task_mindmap(
+    task_id: int,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    """手动触发在后台重新生成全局思维导图。"""
+    if task_id == 0:
+        mock_payload = get_mock_task()
+        return {
+            "task_id": 0,
+            "status": "ready",
+            "mindmap_data": mock_payload["mindmap_data"],
+            "subject": mock_payload["subject"],
+            "filename": mock_payload["filename"],
+            "message": "思维导图已就绪",
+        }
+
+    task = db.get(Task, task_id)
+    if task is None:
+        raise HTTPException(status_code=404, detail="任务不存在")
+    if task.status != "completed" or not (task.result or "").strip():
+        raise HTTPException(
+            status_code=400,
+            detail="该任务尚未生成完整笔记，暂不支持重新生成思维导图",
+        )
+
+    if acquire_mindmap_slot(task.id):
+        background_tasks.add_task(
+            generate_mindmap_task,
+            task.id,
+            force=True,
+            _already_acquired=True,
+        )
+
+    return {
+        "task_id": task.id,
+        "status": "generating",
+        "mindmap_data": None,
+        "subject": task.subject,
+        "filename": task.filename,
+        "message": "导图正在后台生成中，请稍后刷新",
     }

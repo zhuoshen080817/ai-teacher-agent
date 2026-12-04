@@ -52,6 +52,7 @@ def ensure_task_columns() -> None:
     additions = {
         "favorites": "TEXT",
         "wrong_questions": "TEXT",
+        "mindmap_data": "TEXT",
         "image_context": "TEXT",
         "transcribed_text": "TEXT",
         "asr_chunks": "TEXT",
