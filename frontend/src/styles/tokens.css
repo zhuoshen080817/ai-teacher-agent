@@ -1,4 +1,13 @@
 @theme {
+  /* 清空 Tailwind 默认颜色、圆角、阴影命名空间，锁死自定义设计令牌 */
+  --color-*: initial;
+  --radius-*: initial;
+  --shadow-*: initial;
+
+  --color-transparent: transparent;
+  --color-current: currentColor;
+  --color-inherit: inherit;
+
   /* 颜色（深色石墨，共 19 组 / 21 个） */
   --color-canvas: #0B0C0E;
   --color-surface-1: #111215;

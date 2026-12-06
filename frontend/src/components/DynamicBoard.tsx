@@ -331,8 +331,8 @@ class BoardErrorBoundary extends Component<
   render() {
     if (this.state.hasError) {
       return (
-        <div className="min-h-[440px] space-y-2.5 bg-[#0f1114] p-6 text-sm leading-7 text-slate-200 lg:min-h-[500px]">
-          <div className="mb-3 inline-flex items-center gap-2 rounded-lg border border-amber-200/20 bg-amber-200/10 px-3 py-1.5 text-xs text-amber-100">
+        <div className="min-h-[440px] space-y-2.5 bg-stage p-6 text-body text-fg-2 lg:min-h-[500px]">
+          <div className="mb-3 inline-flex items-center gap-2 rounded-sm border border-accent/30 bg-accent-soft px-3 py-1.5 text-meta text-accent">
             板书组件出现渲染异常，已自动切换为纯文本展示
           </div>
           {this.props.plainLines.map((line, index) => (
