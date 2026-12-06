@@ -4046,6 +4046,7 @@ function App() {
         <ChatPanel
           collapsed={companionCollapsed}
           onCollapse={() => setCompanionCollapsed(true)}
+          onExpand={() => setCompanionCollapsed(false)}
           chatScrollRef={chatScrollRef}
           messages={messages}
           speakingMessageId={speakingMessageId}
