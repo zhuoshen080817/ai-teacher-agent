@@ -6,9 +6,10 @@ import {
   useState,
   type DragEvent,
 } from 'react'
-import LectureBoard from './components/LectureBoard'
-import DynamicBoard from './components/DynamicBoard'
-import ChalkBoard from './components/ChalkBoard'
+import NotesDrawer from './features/notes/NotesDrawer'
+import ChatPanel from './features/companion/ChatPanel'
+import TopBar from './features/shell/TopBar'
+import Stage from './features/stage/Stage'
 import FavoriteConfirmModal, {
   type FavoriteTargetPayload,
 } from './components/FavoriteConfirmModal'
@@ -17,8 +18,6 @@ import FavoritesModal, {
   type FolderRecord,
   type WrongQuestionRecord,
 } from './components/FavoritesModal'
-import LiveCaption from './components/LiveCaption'
-import MarkdownView from './components/MarkdownView'
 import MindmapModal from './components/MindmapModal'
 import ExamCenterModal from './components/ExamCenterModal'
 import { audioBus } from './lib/audioBus'
@@ -4058,247 +4057,24 @@ function App() {
       )}
 
       <div className="flex min-h-screen flex-col lg:h-full lg:flex-row">
-        {!companionCollapsed && (
-          <aside className="flex h-[56vh] min-h-[380px] shrink-0 flex-col border-b border-slate-200/70 bg-white/75 backdrop-blur-2xl lg:h-full lg:min-h-0 lg:w-[340px] lg:border-b-0 lg:border-r xl:w-[376px]">
-            <header className="border-b border-slate-200/60 px-4 py-3">
-              <div className="flex items-center gap-2.5">
-                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-emerald-600 text-xs font-semibold text-white">
-                  伴
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-1.5">
-                    <p className="text-sm font-semibold text-slate-900">
-                      伴读小助手
-                    </p>
-                    <span className="rounded-full border border-emerald-200/70 bg-emerald-50 px-1.5 py-0.5 text-[9px] font-semibold tracking-wide text-emerald-700">
-                      多智能体
-                    </span>
-                  </div>
-                  <p className="mt-0.5 flex items-center gap-1 truncate text-[11px] text-emerald-600">
-                    <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500" />
-                    基础我来答 · 难点举手请李老师
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setCompanionCollapsed(true)}
-                  title="收起伴读侧栏，放大右侧讲台视野"
-                  className="hidden shrink-0 rounded-full border border-slate-200/80 bg-white px-2.5 py-1 text-[11px] text-slate-500 transition hover:border-slate-300 hover:text-slate-900 lg:inline-flex"
-                >
-                  收起
-                </button>
-              </div>
-            </header>
-
-            <div
-              ref={chatScrollRef}
-              className="min-h-0 flex-1 space-y-3.5 overflow-y-auto px-3.5 py-3.5"
-            >
-              {messages.map((message) => {
-                const isUser = message.role === 'user'
-                const agent = message.agent ?? 'companion'
-
-                if (!isUser && agent === 'system') {
-                  return (
-                    <div key={message.id} className="flex justify-center">
-                      <div className="inline-flex items-center gap-1.5 rounded-full border border-amber-200/70 bg-amber-50/85 px-3 py-1 text-[11px] font-medium text-amber-700">
-                        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" />
-                        {message.content}
-                      </div>
-                    </div>
-                  )
-                }
-
-                const isTeacher = agent === 'teacher'
-                const isSpeakingThis = speakingMessageId === message.id
-
-                return (
-                  <div
-                    key={message.id}
-                    className={`flex items-start gap-2 ${
-                      isUser ? 'justify-end' : 'justify-start'
-                    }`}
-                  >
-                    {!isUser && (
-                      <div
-                        className={`mt-5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[11px] font-semibold ${
-                          isTeacher
-                            ? 'bg-slate-900 text-[#f3c969]'
-                            : 'bg-emerald-600 text-white'
-                        }`}
-                      >
-                        {isTeacher ? '李' : '伴'}
-                      </div>
-                    )}
-
-                    <div className="max-w-[85%]">
-                      {!isUser && (
-                        <div className="mb-1 flex items-center gap-1.5">
-                          <span
-                            className={`text-[11px] font-semibold ${
-                              isTeacher ? 'text-slate-800' : 'text-emerald-700'
-                            }`}
-                          >
-                            {isTeacher ? '主讲李老师' : '伴读小助手'}
-                          </span>
-                          <span
-                            className={`rounded-full px-1.5 py-0.5 text-[9px] font-medium ${
-                              isTeacher
-                                ? 'bg-amber-100 text-amber-700'
-                                : 'bg-emerald-50 text-emerald-700'
-                            }`}
-                          >
-                            {isTeacher ? '主讲' : '伴读'}
-                          </span>
-                        </div>
-                      )}
-
-                      {isUser ? (
-                        <div className="whitespace-pre-wrap rounded-2xl rounded-tr-md bg-slate-900 px-3.5 py-2 text-sm leading-6 text-white">
-                          {message.content}
-                        </div>
-                      ) : (
-                        <div
-                          className={`group chat-markdown rounded-2xl border px-3.5 py-2.5 backdrop-blur-xl ${
-                            isTeacher
-                              ? 'border-amber-200/70 bg-amber-50/70'
-                              : 'border-slate-200/75 bg-white/85'
-                          }`}
-                        >
-                          {isSpeakingThis && (
-                            <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-medium text-emerald-700">
-                              <span className="inline-flex items-end gap-0.5" aria-hidden="true">
-                                <span className="voice-wave-bar bg-emerald-600 [animation-delay:0ms]" />
-                                <span className="voice-wave-bar bg-emerald-600 [animation-delay:180ms]" />
-                                <span className="voice-wave-bar bg-emerald-600 [animation-delay:340ms]" />
-                              </span>
-                              {isTeacher
-                                ? '李老师正在讲解…'
-                                : '伴读正在语音解答…'}
-                            </div>
-                          )}
-                          <MarkdownView content={message.content} compact />
-                          <div className="mt-1.5 flex items-center justify-end gap-2 border-t border-slate-200/50 pt-1.5 text-[10px] text-slate-400">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                void copyMessageText(
-                                  message.id,
-                                  message.content,
-                                )
-                              }
-                              className="transition hover:text-slate-700"
-                            >
-                              {copiedMessageId === message.id
-                                ? '已复制 ✓'
-                                : '复制'}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (isSpeakingThis) {
-                                  audioBus.stopAll('companion')
-                                } else {
-                                  void speakChatReply(
-                                    message.content,
-                                    message.id,
-                                  )
-                                }
-                              }}
-                              className="transition hover:text-slate-700"
-                            >
-                              {isSpeakingThis ? '停止朗读' : '朗读'}
-                            </button>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                )
-              })}
-
-              {chatLoading && (
-                <div className="flex items-start gap-2">
-                  <div className="mt-5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-emerald-600 text-[11px] font-semibold text-white">
-                    伴
-                  </div>
-                  <div>
-                    <div className="mb-1 flex items-center gap-1.5">
-                      <span className="text-[11px] font-semibold text-emerald-700">
-                        伴读小助手
-                      </span>
-                      <span className="text-[10px] text-slate-400">
-                        正在思考
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-1.5 rounded-2xl border border-slate-200/70 bg-white/80 px-4 py-2.5 backdrop-blur-xl">
-                      <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-slate-400 [animation-delay:-0.3s]" />
-                      <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-slate-400 [animation-delay:-0.15s]" />
-                      <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-slate-400" />
-                    </div>
-                  </div>
-                </div>
-              )}
-            </div>
-
-            <div className="border-t border-slate-200/60 bg-white/70 p-3.5 backdrop-blur-xl">
-              <div className="flex flex-wrap gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => runQuickAction('summary')}
-                  disabled={!result || chatLoading || isEscalating}
-                  className="rounded-full border border-slate-200/80 bg-white px-2.5 py-1 text-[11px] text-slate-600 transition hover:border-slate-300 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-40"
-                >
-                  总结复习重点
-                </button>
-                <button
-                  type="button"
-                  onClick={() => runQuickAction('explain')}
-                  disabled={!result || chatLoading || isEscalating}
-                  className="rounded-full border border-slate-200/80 bg-white px-2.5 py-1 text-[11px] text-slate-600 transition hover:border-slate-300 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-40"
-                >
-                  大白话讲概念
-                </button>
-                <button
-                  type="button"
-                  onClick={() => runQuickAction('quiz')}
-                  disabled={!result || chatLoading || isEscalating}
-                  className="rounded-full border border-slate-200/80 bg-white px-2.5 py-1 text-[11px] text-slate-600 transition hover:border-slate-300 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-40"
-                >
-                  出 1 道自测题
-                </button>
-              </div>
-
-              <div className="mt-2.5 flex gap-2">
-                <input
-                  type="text"
-                  value={chatInput}
-                  onChange={(event) => setChatInput(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Enter' && !event.shiftKey) {
-                      event.preventDefault()
-                      void sendChat()
-                    }
-                  }}
-                  placeholder="问伴读：刚才那句什么意思？"
-                  disabled={chatLoading || isEscalating}
-                  className="min-w-0 flex-1 rounded-xl border border-slate-200/80 bg-white px-3.5 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-200/60 disabled:opacity-60"
-                />
-                <button
-                  type="button"
-                  onClick={() => void sendChat()}
-                  disabled={chatLoading || isEscalating || !chatInput.trim()}
-                  className="shrink-0 rounded-xl bg-slate-900 px-3.5 py-2 text-sm font-medium text-white transition hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-40"
-                >
-                  发送
-                </button>
-              </div>
-              <p className="mt-1.5 text-[10px] text-slate-400">
-                基础问题伴读直接答；遇难点会自动举手请李老师重新板书。
-              </p>
-            </div>
-          </aside>
-        )}
+        <ChatPanel
+          collapsed={companionCollapsed}
+          onCollapse={() => setCompanionCollapsed(true)}
+          chatScrollRef={chatScrollRef}
+          messages={messages}
+          speakingMessageId={speakingMessageId}
+          copiedMessageId={copiedMessageId}
+          onCopyMessage={(id, content) => void copyMessageText(id, content)}
+          onSpeakMessage={(content, id) => void speakChatReply(content, id)}
+          onStopSpeaking={() => audioBus.stopAll('companion')}
+          chatLoading={chatLoading}
+          isEscalating={isEscalating}
+          hasResult={Boolean(result)}
+          chatInput={chatInput}
+          onChatInputChange={setChatInput}
+          onSendChat={() => void sendChat()}
+          onRunQuickAction={runQuickAction}
+        />
 
         <section className="min-w-0 flex-1 overflow-y-auto bg-[#f7f7f5]">
           <div
@@ -4306,144 +4082,23 @@ function App() {
               phase === 'completed' ? 'py-3.5 lg:py-4' : 'py-6 lg:py-8'
             }`}
           >
-            <header
-              className={`flex flex-wrap items-center justify-between gap-3 ${
-                phase === 'completed' ? 'mb-3' : 'mb-5'
-              }`}
-            >
-              <div className="flex min-w-0 items-center gap-2.5">
-                {companionCollapsed && (
-                  <button
-                    type="button"
-                    onClick={() => setCompanionCollapsed(false)}
-                    className="hidden shrink-0 items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-medium text-emerald-700 transition hover:bg-emerald-100 lg:inline-flex"
-                  >
-                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                    展开伴读助手
-                  </button>
-                )}
-                <div className="min-w-0">
-                  {phase === 'completed' ? (
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h1 className="text-lg font-semibold tracking-tight text-slate-900">
-                        AI 互动私教工作台
-                      </h1>
-                      <span className="rounded-full border border-slate-200 bg-white px-2.5 py-0.5 text-[11px] font-medium text-slate-600">
-                        {subject.trim() || '通用课程'}
-                      </span>
-                    </div>
-                  ) : (
-                    <>
-                      <p className="text-[11px] font-medium uppercase tracking-[0.2em] text-slate-400">
-                        Workspace · 1v1 AI Private Tutor
-                      </p>
-                      <h1 className="mt-0.5 text-2xl font-semibold tracking-tight text-slate-900">
-                        AI 互动私教工作台
-                      </h1>
-                      <p className="mt-0.5 text-sm text-slate-500">
-                        上传课件与录音，提炼精华笔记并进入「李老师 1v1 动态课堂」
-                      </p>
-                    </>
-                  )}
-                </div>
-              </div>
-
-              <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
-                {phase === 'completed' && (
-                  <button
-                    type="button"
-                    onClick={resetFlow}
-                    className="inline-flex items-center gap-1 rounded-full border border-slate-200/80 bg-white/80 px-3 py-1.5 text-xs font-medium text-slate-600 transition hover:border-slate-300 hover:text-slate-900"
-                  >
-                    + 新传课件
-                  </button>
-                )}
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setExamCenterTab('create')
-                    setExamCenterOpen(true)
-                  }}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-amber-300/80 bg-amber-50/90 px-3 py-1.5 text-xs font-medium text-amber-900 transition hover:bg-amber-100"
-                >
-                  <svg
-                    className="h-3.5 w-3.5"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="1.8"
-                    aria-hidden="true"
-                  >
-                    <path
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      d="M9 12.75 11.25 15 15 9.75M4.5 5.25A2.25 2.25 0 0 1 6.75 3h10.5a2.25 2.25 0 0 1 2.25 2.25v13.5A2.25 2.25 0 0 1 17.25 21H6.75a2.25 2.25 0 0 1-2.25-2.25V5.25Z"
-                    />
-                  </svg>
-                  题库/考试中心
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => void openFavorites('favorites')}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-slate-200/80 bg-white/80 px-3 py-1.5 text-xs font-medium text-slate-600 backdrop-blur-xl transition hover:border-slate-300 hover:text-slate-900"
-                >
-                  <svg
-                    className="h-3.5 w-3.5"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="1.8"
-                    aria-hidden="true"
-                  >
-                    <path
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      d="M17.25 3.75H6.75A1.5 1.5 0 0 0 5.25 5.25v15l6.75-4.5 6.75 4.5v-15a1.5 1.5 0 0 0-1.5-1.5Z"
-                    />
-                  </svg>
-                  我的收藏夹
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => void loadMockTask()}
-                  disabled={mockLoading || phase === 'uploading'}
-                  title="跳过上传与 ASR/LLM 处理，直接加载固定分镜数据"
-                  className="rounded-full border border-slate-200/70 bg-white/60 px-3 py-1.5 text-xs text-slate-600 transition hover:border-slate-300 hover:bg-white hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  {mockLoading ? '加载中…' : '免上传演示课'}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => void probeHealth()}
-                  title={
-                    status === 'error'
-                      ? `点击重连（${errorMessage}）`
-                      : '后端服务连接正常，点击可重新探测'
-                  }
-                  className="flex items-center gap-1.5 rounded-full border border-slate-200/80 bg-white/80 px-3 py-1.5 text-xs backdrop-blur-xl transition hover:border-slate-300"
-                >
-                  {status === 'loading' && (
-                    <span className="text-slate-500">连接中…</span>
-                  )}
-                  {status === 'connected' && (
-                    <>
-                      <span className="h-2 w-2 rounded-full bg-emerald-500" />
-                      <span className="text-emerald-600">后端已连接</span>
-                    </>
-                  )}
-                  {status === 'error' && (
-                    <>
-                      <span className="h-2 w-2 rounded-full bg-red-500" />
-                      <span className="text-red-600">后端未连接 · 重试</span>
-                    </>
-                  )}
-                </button>
-              </div>
-            </header>
+            <TopBar
+              phase={phase}
+              companionCollapsed={companionCollapsed}
+              onExpandCompanion={() => setCompanionCollapsed(false)}
+              subject={subject}
+              status={status}
+              errorMessage={errorMessage}
+              mockLoading={mockLoading}
+              onResetFlow={resetFlow}
+              onOpenExamCenter={() => {
+                setExamCenterTab('create')
+                setExamCenterOpen(true)
+              }}
+              onOpenFavorites={() => void openFavorites('favorites')}
+              onLoadMockTask={() => void loadMockTask()}
+              onProbeHealth={() => void probeHealth()}
+            />
 
             {showUploadArea && (
               <div
@@ -4920,905 +4575,109 @@ function App() {
 
             {phase === 'completed' && (
               <div>
-                {/* 全局举手打断：固定在页面右下角，任何滚动位置都能立刻暂停并提问 */}
-                {isLiveActive && (
-                  <button
-                    type="button"
-                    onClick={() => void interruptClass()}
-                    className="fixed bottom-5 right-5 z-40 inline-flex items-center gap-2 rounded-full bg-[#f3c969] px-4 py-2.5 text-sm font-semibold text-slate-900 shadow-[0_12px_30px_-10px_rgba(243,201,105,0.45)] transition hover:bg-[#f7d47d] sm:bottom-6 sm:right-6"
-                    title="随时暂停课程并提问（空格键）"
-                  >
-                    <svg
-                      className="h-4 w-4"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2"
-                      aria-hidden="true"
-                    >
-                      <path
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        d="M12 18.75a6 6 0 0 0 6-6v-1.5m-6 7.5a6 6 0 0 1-6-6v-1.5m6 7.5v3.75m-3.75 0h7.5M12 15.75a3 3 0 0 1-3-3V4.5a3 3 0 0 1 6 0v8.25a3 3 0 0 1-3 3Z"
-                      />
-                    </svg>
-                    举手打断
-                    <kbd className="rounded border border-slate-900/15 bg-slate-900/10 px-1.5 py-0.5 text-[10px] font-medium text-slate-800">
-                      Space
-                    </kbd>
-                  </button>
-                )}
+                <Stage
+                  subject={subject}
+                  liveState={liveState}
+                  liveIndex={liveIndex}
+                  liveStepIndex={liveStepIndex}
+                  totalSteps={totalSteps}
+                  liveStoryboard={liveStoryboard}
+                  activeLiveSegment={activeLiveSegment}
+                  activeStep={activeStep}
+                  activeQuiz={activeQuiz}
+                  liveCaption={liveCaption}
+                  captionProgress={captionProgress}
+                  triggeredBeatIds={triggeredBeatIds}
+                  triggeredKeywordMap={triggeredKeywordMap}
+                  activeBeatId={activeBeatId}
+                  activeSentenceKeywords={activeSentenceKeywords}
+                  liveError={liveError}
+                  liveFocus={liveFocus}
+                  liveHighlightLines={liveHighlightLines}
+                  boardTrigger={boardTrigger}
+                  isPreparing={isPreparing}
+                  prepareLine={prepareLine}
+                  showInterruptInput={showInterruptInput}
+                  interruptInput={interruptInput}
+                  quizChoice={quizChoice}
+                  quizVerdict={quizVerdict}
+                  isEscalating={isEscalating}
+                  companionRaised={companionRaised}
+                  companionFocus={companionFocus}
+                  remedialBoard={remedialBoard}
+                  remedialActive={remedialActive}
+                  remedialKey={remedialKey}
+                  remedialMode={remedialMode}
+                  quickFeedback={quickFeedback}
+                  canFavorite={canFavorite}
+                  favoriteSaved={favoriteSaved}
+                  isLiveBusy={isLiveBusy}
+                  isLiveActive={isLiveActive}
+                  liveStatusLabel={liveStatusLabel}
+                  liveStatusTone={liveStatusTone}
+                  referenceAudio={referenceAudio}
+                  ttsInfo={ttsInfo}
+                  ttsSpeed={ttsSpeed}
+                  splitFirstSentence={(text) => splitSentences(text)[0] ?? ''}
+                  renderQuizInlineText={renderQuizInlineText}
+                  onBoardAnimationComplete={handleBoardAnimationComplete}
+                  onSaveBoard={saveCurrentBoard}
+                  onGoToSegment={goToLiveSegment}
+                  onCloseQuickFeedback={() => setQuickFeedback(null)}
+                  onAdvanceAfterQuiz={(segmentIndex) =>
+                    advanceAfterQuiz(segmentIndex, liveSessionRef.current)
+                  }
+                  onQuizStillNotUnderstood={handleQuizStillNotUnderstood}
+                  onOpenWrongBook={() => void openFavorites('wrong')}
+                  onInterruptInputChange={setInterruptInput}
+                  onSubmitInterruptQuestion={(question) =>
+                    void handleInterruptQuestion(question)
+                  }
+                  onDismissInterrupt={() =>
+                    dispatchLive({ type: 'DISMISS_INTERRUPT_INPUT' })
+                  }
+                  onResumeAfterInterrupt={resumeAfterInterrupt}
+                  onInterruptClass={() => void interruptClass()}
+                  onReplaySegment={replayCurrentSegment}
+                  onDismissError={() => setLiveError('')}
+                  onQuizSelect={handleQuizSelect}
+                  onPlayQuizFeedback={(kind, chosenAnswer) =>
+                    void playQuizFeedback(kind, chosenAnswer)
+                  }
+                  onUnderstood={handleUnderstood}
+                  onNotUnderstood={() => void handleNotUnderstood()}
+                  onStartClass={startClass}
+                  onStopClass={stopClass}
+                  onReferenceAudioChange={setReferenceAudio}
+                  onChangeTtsSpeed={changeTtsSpeed}
+                />
 
-                <div className="lecture-canvas relative overflow-hidden rounded-[24px] border border-white/12">
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 px-4 py-2.5 lg:px-5">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="inline-flex items-center gap-1.5 rounded-full bg-red-400/10 px-2.5 py-1 text-[11px] font-semibold tracking-wide text-red-300">
-                        <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-red-400/80" />
-                        LIVE
-                      </span>
-                      <span className="text-sm font-medium text-slate-100">
-                        动态板书画布
-                      </span>
-                      <span className="hidden text-xs text-slate-500 sm:inline">
-                        · {subject.trim() || '通用课程'}
-                      </span>
-                    </div>
-
-                    <div className="flex items-center gap-2 text-xs text-slate-400">
-                      <button
-                        type="button"
-                        onClick={saveCurrentBoard}
-                        disabled={!canFavorite || isEscalating}
-                        title={
-                          canFavorite
-                            ? '保存当前板书快照，可在「我的收藏」中回放'
-                            : '当前没有可收藏的 HTML 板书'
-                        }
-                        className="inline-flex items-center gap-1.5 rounded-full border border-[#f3c969]/25 bg-[#f3c969]/[0.08] px-2.5 py-1 text-[11px] font-medium text-[#f3c969] transition hover:bg-[#f3c969]/[0.14] disabled:cursor-not-allowed disabled:border-white/10 disabled:bg-white/[0.04] disabled:text-slate-500"
-                      >
-                        <svg
-                          className="h-3.5 w-3.5"
-                          viewBox="0 0 24 24"
-                          fill="none"
-                          stroke="currentColor"
-                          strokeWidth="1.8"
-                          aria-hidden="true"
-                        >
-                          <path
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            d="M17.25 3.75H6.75A1.5 1.5 0 0 0 5.25 5.25v15l6.75-4.5 6.75 4.5v-15a1.5 1.5 0 0 0-1.5-1.5Z"
-                          />
-                        </svg>
-                        {favoriteSaved ? '已收藏' : '收藏当前板书'}
-                      </button>
-
-                      <span
-                        className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] ${liveStatusTone}`}
-                      >
-                        <span
-                          className={`h-1.5 w-1.5 rounded-full ${
-                            liveState === 'playing' ||
-                            liveState === 'listening'
-                              ? 'animate-pulse bg-current'
-                              : 'bg-current opacity-60'
-                          }`}
-                        />
-                        {liveStatusLabel}
-                      </span>
-
-                      <button
-                        type="button"
-                        onClick={() => goToLiveSegment(liveIndex - 1)}
-                        disabled={isLiveBusy || liveIndex === 0}
-                        aria-label="上一个分镜"
-                        className="flex h-7 w-7 items-center justify-center rounded-full border border-white/10 bg-white/5 text-sm text-slate-300 transition hover:border-white/25 hover:text-white disabled:cursor-not-allowed disabled:opacity-30"
-                      >
-                        ‹
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => goToLiveSegment(liveIndex + 1)}
-                        disabled={
-                          isLiveBusy || liveIndex >= liveStoryboard.length - 1
-                        }
-                        aria-label="下一个分镜"
-                        className="flex h-7 w-7 items-center justify-center rounded-full border border-white/10 bg-white/5 text-sm text-slate-300 transition hover:border-white/25 hover:text-white disabled:cursor-not-allowed disabled:opacity-30"
-                      >
-                        ›
-                      </button>
-                    </div>
-                  </div>
-
-                  {companionRaised && (
-                    <div className="mx-4 mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#f3c969]/25 bg-[#f3c969]/[0.06] px-4 py-3 lg:mx-6">
-                      <div className="flex items-center gap-3">
-                        <span className="relative flex h-2.5 w-2.5">
-                          <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#f3c969]/60" />
-                          <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-[#f3c969]" />
-                        </span>
-                        <div>
-                          <p className="text-xs font-semibold tracking-wide text-[#f3c969]">
-                            {remedialMode === 'quiz'
-                              ? '错题拆解中'
-                              : '伴读向老师举手了'}
-                          </p>
-                          <p className="mt-0.5 text-[11px] text-slate-400">
-                            {remedialMode === 'quiz'
-                              ? remedialActive
-                                ? `李老师正在拆解：${
-                                    companionFocus || '这道错题'
-                                  }`
-                                : '李老师正在把这道题拆成更小的步骤…'
-                              : remedialActive
-                                ? `李老师正在单独讲解：${
-                                    companionFocus || '你的薄弱点'
-                                  }`
-                                : '李老师已暂停原进度，正在重新备课…'}
-                          </p>
-                        </div>
-                      </div>
-                      <span className="rounded-full border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[10px] uppercase tracking-[0.16em] text-slate-400">
-                        {remedialMode === 'quiz'
-                          ? 'Quiz → Teacher'
-                          : 'Companion → Teacher'}
-                      </span>
-                    </div>
-                  )}
-
-                  <div className="relative px-4 pb-4 pt-3.5 lg:px-5">
-                    <span className="lecture-canvas__number" aria-hidden="true">
-                      {String(liveIndex + 1).padStart(2, '0')}
-                    </span>
-
-                    <div className="relative flex items-end justify-between gap-3">
-                      <div className="text-[11px] uppercase tracking-[0.2em] text-slate-400">
-                        {remedialActive
-                          ? 'Remedial · 补救板书'
-                          : `Segment ${String(liveIndex + 1).padStart(2, '0')}`}
-                        {liveStepIndex >= 0 && totalSteps > 0 && (
-                          <span className="ml-2 normal-case tracking-normal text-slate-400">
-                            步骤 {liveStepIndex + 1}/{totalSteps}
-                          </span>
-                        )}
-                      </div>
-                      <span className="text-[11px] text-slate-400">
-                        {remedialActive
-                          ? '伴读举手后新增'
-                          : `分镜 ${liveIndex + 1} / ${
-                              liveStoryboard.length || 1
-                            }`}
-                      </span>
-                    </div>
-
-                    <div className="relative mt-2.5">
-                      {remedialActive && remedialBoard ? (
-                        remedialBoard.beats && remedialBoard.beats.length > 0 ? (
-                          <ChalkBoard
-                            key={`remedial-chalk-${remedialKey}`}
-                            beats={remedialBoard.beats}
-                            triggeredIds={triggeredBeatIds}
-                            triggeredKeywordMap={triggeredKeywordMap}
-                            activeBeatId={activeBeatId}
-                            segmentIndex={liveIndex}
-                            focusLabel={
-                              companionFocus
-                                ? `补救：${companionFocus}`
-                                : '补救板书'
-                            }
-                            label="极速补救板书"
-                            isActive={
-                              liveState === 'playing' ||
-                              liveState === 'explaining' ||
-                              liveState === 'interrupting' ||
-                              liveState === 'resuming'
-                            }
-                          />
-                        ) : (
-                          <DynamicBoard
-                            key={`remedial-${remedialKey}`}
-                            htmlCode={remedialBoard.html_code}
-                            trigger={boardTrigger}
-                            segmentIndex={liveIndex}
-                            focusLabel={
-                              companionFocus
-                                ? `补救：${companionFocus}`
-                                : '补救板书'
-                            }
-                            label="补救板书"
-                            fallbackText={remedialBoard.speech_intro}
-                            onAnimationComplete={handleBoardAnimationComplete}
-                            isActive={
-                              liveState === 'playing' ||
-                              liveState === 'explaining' ||
-                              liveState === 'interrupting' ||
-                              liveState === 'resuming'
-                            }
-                          />
-                        )
-                      ) : activeLiveSegment?.beats &&
-                        activeLiveSegment.beats.length > 0 ? (
-                        <ChalkBoard
-                          key={`chalk-${liveIndex}`}
-                          beats={activeLiveSegment.beats}
-                          triggeredIds={triggeredBeatIds}
-                          triggeredKeywordMap={triggeredKeywordMap}
-                          activeBeatId={activeBeatId}
-                          segmentIndex={liveIndex}
-                          pptPage={activeLiveSegment.ppt_page}
-                          focusLabel={liveFocus}
-                          isActive={
-                            liveState === 'playing' ||
-                            liveState === 'explaining' ||
-                            liveState === 'interrupting' ||
-                            liveState === 'resuming'
-                          }
-                        />
-                      ) : activeLiveSegment?.html_code ? (
-                        <DynamicBoard
-                          key={`dynamic-${liveIndex}`}
-                          htmlCode={activeLiveSegment.html_code}
-                          trigger={boardTrigger}
-                          segmentIndex={liveIndex}
-                          focusLabel={liveFocus}
-                          pptPage={activeLiveSegment.ppt_page}
-                          highlightLines={activeLiveSegment.highlight_lines}
-                          fallbackText={activeLiveSegment.speech_intro}
-                          onAnimationComplete={handleBoardAnimationComplete}
-                          isActive={
-                            liveState === 'playing' ||
-                            liveState === 'explaining' ||
-                            liveState === 'interrupting' ||
-                            liveState === 'resuming'
-                          }
-                        />
-                      ) : (
-                        <LectureBoard
-                          content={activeLiveSegment?.board_content ?? ''}
-                          segmentIndex={liveIndex}
-                          highlightLines={liveHighlightLines}
-                          focusLabel={liveFocus}
-                          isActive={
-                            liveState === 'playing' ||
-                            liveState === 'explaining' ||
-                            liveState === 'interrupting' ||
-                            liveState === 'resuming'
-                          }
-                        />
-                      )}
-
-                      {isPreparing && (
-                        <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-5 rounded-2xl bg-[#0f1114]/90 backdrop-blur-sm">
-                          <span className="prep-breath" aria-hidden="true" />
-                          <div className="text-center">
-                            <p className="text-sm font-medium text-slate-100">
-                              {prepareLine || '李老师正在准备讲稿与语音...'}
-                            </p>
-                            <p className="mt-1 text-xs text-slate-500">
-                              首次合成需要几秒，请稍候
-                            </p>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-
-                    <LiveCaption
-                      sentence={liveCaption}
-                      progressRatio={captionProgress}
-                      matchedKeywords={activeSentenceKeywords}
-                      isActive={
-                        liveState === 'playing' ||
-                        liveState === 'explaining' ||
-                        liveState === 'quiz-feedback' ||
-                        liveState === 'interrupting' ||
-                        liveState === 'resuming'
-                      }
-                      focusLabel={liveFocus}
-                      placeholder={
-                        activeStep?.speech_text
-                          ? splitSentences(activeStep.speech_text)[0]
-                          : '点击「开始上课」，老师会边讲边凭关键词书写黑板'
-                      }
-                    />
-
-                    {/* 极速纯文本反馈卡片：点“没听懂”或答错题后 1-2 秒直接出字+语音，不生成 HTML */}
-                    {quickFeedback && (
-                      <div className="caption-fade relative mt-3 rounded-2xl border border-[#f3c969]/30 bg-[#f3c969]/[0.07] px-4 py-3 backdrop-blur-sm">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#fde68a]">
-                            <span
-                              className={`h-1.5 w-1.5 rounded-full ${
-                                quickFeedback.streaming
-                                  ? 'animate-pulse bg-[#f3c969]'
-                                  : 'bg-emerald-300'
-                              }`}
-                            />
-                            {quickFeedback.kind === 'wrong'
-                              ? (quickFeedback.retryCount ?? 0) > 0
-                                ? `换个比喻再讲一遍（第 ${quickFeedback.retryCount} 次）`
-                                : '错题一句话点拨'
-                              : quickFeedback.kind === 'explain'
-                                ? '大白话速解'
-                                : '老师即时点拨'}
-                            <span className="font-normal text-slate-400">
-                              {quickFeedback.streaming ? '· 正在组织语言' : '· 讲解完毕'}
-                            </span>
-                          </span>
-                          {!quickFeedback.streaming &&
-                            !quickFeedback.readyToContinue && (
-                              <button
-                                type="button"
-                                onClick={() => setQuickFeedback(null)}
-                                className="rounded-full px-2 py-0.5 text-[11px] text-slate-400 transition hover:bg-white/10 hover:text-slate-200"
-                              >
-                                收起
-                              </button>
-                            )}
-                        </div>
-                        <p className="mt-1.5 text-[15px] leading-6 text-slate-100">
-                          {quickFeedback.text || '正在用大白话为你提炼要点…'}
-                          {quickFeedback.streaming && (
-                            <span className="caption-cursor ml-1 inline-block h-4 w-0.5 bg-[#f3c969] align-middle" />
-                          )}
-                        </p>
-                        {quickFeedback.kind === 'wrong' &&
-                          quickFeedback.readyToContinue && (
-                            <div className="mt-2.5 flex flex-wrap items-center gap-2">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  advanceAfterQuiz(
-                                    quickFeedback.segmentIndex,
-                                    liveSessionRef.current,
-                                  )
-                                }
-                                className="inline-flex items-center gap-1.5 rounded-full bg-[#f3c969] px-4 py-1.5 text-xs font-semibold text-slate-900 transition hover:bg-[#f7d47d]"
-                              >
-                                懂了，继续下一段
-                                <kbd className="rounded border border-slate-900/15 bg-slate-900/10 px-1.5 py-0.5 text-[10px] font-normal text-slate-800">
-                                  Enter
-                                </kbd>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={handleQuizStillNotUnderstood}
-                                className="inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-white/[0.06] px-4 py-1.5 text-xs font-medium text-slate-100 transition hover:border-[#f3c969]/50 hover:bg-white/[0.12]"
-                              >
-                                还是不懂，再讲讲
-                                <kbd className="rounded border border-white/15 bg-white/5 px-1.5 py-0.5 text-[10px] font-normal text-slate-400">
-                                  R
-                                </kbd>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => void openFavorites('wrong')}
-                                className="rounded-full border border-white/15 bg-white/[0.04] px-3 py-1.5 text-[11px] text-slate-300 transition hover:bg-white/[0.08] hover:text-white"
-                              >
-                                已记入错题本 · 查看
-                              </button>
-                            </div>
-                          )}
-                      </div>
-                    )}
-
-                    {/* 举手打断：语音没听清或麦克风不可用时，改为文字提问 */}
-                    {showInterruptInput && (
-                      <div className="relative mt-4 rounded-2xl border border-amber-200/15 bg-amber-100/[0.04] p-4 backdrop-blur-sm">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <p className="text-sm font-medium text-amber-50/90">
-                            同学，怎么啦？
-                          </p>
-                          <span className="text-[11px] text-slate-400">
-                            说“等我一下”也可以
-                          </span>
-                        </div>
-
-                        <div className="mt-2.5 flex gap-2">
-                          <input
-                            autoFocus
-                            type="text"
-                            value={interruptInput}
-                            onChange={(event) =>
-                              setInterruptInput(event.target.value)
-                            }
-                            onKeyDown={(event) => {
-                              if (event.key === 'Enter' && !event.shiftKey) {
-                                event.preventDefault()
-                                const question = interruptInput.trim()
-                                if (question) {
-                                  void handleInterruptQuestion(question)
-                                }
-                              }
-                            }}
-                            placeholder="例如：老师我去上厕所 / 等我一下 / 这里为什么这样推导？"
-                            className="min-w-0 flex-1 rounded-xl border border-white/10 bg-[#17181b] px-3 py-2 text-sm text-slate-100 placeholder:text-slate-500 focus:border-amber-200/30 focus:outline-none"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const question = interruptInput.trim()
-                              if (question) {
-                                void handleInterruptQuestion(question)
-                              }
-                            }}
-                            disabled={!interruptInput.trim()}
-                            className="shrink-0 rounded-xl bg-[#f3c969] px-4 py-2 text-sm font-semibold text-slate-900 transition hover:bg-[#f7d47d] disabled:cursor-not-allowed disabled:opacity-40"
-                          >
-                            发送
-                          </button>
-                        </div>
-
-                        <button
-                          type="button"
-                          onClick={() =>
-                            dispatchLive({ type: 'DISMISS_INTERRUPT_INPUT' })
-                          }
-                          className="mt-2 text-[11px] text-slate-400 underline decoration-dotted underline-offset-4 transition hover:text-slate-200"
-                        >
-                          先不问了
-                        </button>
-                      </div>
-                    )}
-
-                    {/* 暂停状态：等学生准备好再继续 */}
-                    {liveState === 'paused' && !showInterruptInput && (
-                      <div className="relative mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200/15 bg-amber-100/[0.04] p-4 backdrop-blur-sm">
-                        <div>
-                          <p className="text-sm font-medium text-amber-50/90">
-                            要继续刚才的内容吗？
-                          </p>
-                          <p className="mt-0.5 text-[11px] text-slate-400">
-                            老师的语音已经暂停，等你准备好了再继续
-                          </p>
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={resumeAfterInterrupt}
-                            className="inline-flex items-center gap-1.5 rounded-full bg-[#f3c969] px-4 py-1.5 text-sm font-semibold text-slate-900 transition hover:bg-[#f7d47d]"
-                          >
-                            继续刚才的内容
-                            <kbd className="rounded border border-slate-900/15 bg-slate-900/10 px-1.5 py-0.5 text-[10px] font-normal text-slate-800">
-                              Enter
-                            </kbd>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => void interruptClass()}
-                            className="rounded-full border border-white/15 bg-white/5 px-3.5 py-1.5 text-xs font-medium text-slate-300 transition hover:bg-white/10 hover:text-white"
-                          >
-                            我还有问题
-                          </button>
-                        </div>
-                      </div>
-                    )}
-
-                    {/* 随堂小测：每个分镜讲完后作答，再继续下一段 */}
-                    {(liveState === 'quiz' || liveState === 'quiz-feedback') &&
-                      activeQuiz && (
-                        <div className="relative mt-4 rounded-2xl border border-white/10 bg-white/[0.03] p-4 backdrop-blur-sm">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <span className="inline-flex items-center gap-1.5 rounded-full bg-white/[0.06] px-2.5 py-1 text-[11px] font-semibold text-slate-200">
-                              <span className="h-1.5 w-1.5 rounded-full bg-slate-400" />
-                              随堂小测
-                            </span>
-                            <span className="text-[11px] text-slate-400">
-                              {liveState === 'quiz-feedback'
-                                ? ''
-                                : quizVerdict === 'correct'
-                                  ? '答对了，是真懂还是蒙的？'
-                                  : '点击选项或按 A-D 作答'}
-                            </span>
-                          </div>
-
-                          <p className="mt-2.5 text-sm leading-7 text-slate-100">
-                            {renderQuizInlineText(activeQuiz.question)}
-                          </p>
-
-                          <div className="mt-3 grid gap-2 sm:grid-cols-2">
-                            {activeQuiz.options.map((option, index) => {
-                              const letter = String.fromCharCode(65 + index)
-                              const isChosen = quizChoice === letter
-                              const isAnswer =
-                                letter === activeQuiz.correct_answer
-                              const revealed = quizVerdict !== null
-
-                              let tone =
-                                'border-white/10 bg-white/[0.03] text-slate-200 hover:border-white/25 hover:bg-white/[0.07]'
-                              if (revealed && isAnswer) {
-                                tone =
-                                  'border-emerald-300/50 bg-emerald-400/[0.14] text-emerald-50 ring-1 ring-emerald-300/30'
-                              } else if (
-                                revealed &&
-                                isChosen &&
-                                !isAnswer
-                              ) {
-                                tone =
-                                  'border-red-300/45 bg-red-400/[0.14] text-red-50'
-                              } else if (isChosen) {
-                                tone =
-                                  'border-white/40 bg-white/[0.1] text-white'
-                              }
-
-                              return (
-                                <button
-                                  key={`${letter}-${index}`}
-                                  type="button"
-                                  onClick={() => handleQuizSelect(letter)}
-                                  disabled={quizChoice !== null}
-                                  className={`flex items-start justify-between gap-2.5 rounded-xl border px-3 py-2 text-left text-sm leading-6 transition disabled:cursor-not-allowed ${tone}`}
-                                >
-                                  <span className="flex min-w-0 items-start gap-2.5">
-                                    <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-current/35 text-[11px] font-semibold">
-                                      {letter}
-                                    </span>
-                                    <span className="min-w-0 break-words text-[13.5px] leading-6">
-                                      {renderQuizInlineText(option)}
-                                    </span>
-                                  </span>
-                                  {revealed && isAnswer && (
-                                    <span className="mt-0.5 shrink-0 rounded-full bg-emerald-400/20 px-2 py-0.5 text-[10px] font-semibold text-emerald-200">
-                                      ✓ 正确答案
-                                    </span>
-                                  )}
-                                  {revealed && isChosen && !isAnswer && (
-                                    <span className="mt-0.5 shrink-0 rounded-full bg-red-400/20 px-2 py-0.5 text-[10px] font-semibold text-red-200">
-                                      ✕ 你的选择
-                                    </span>
-                                  )}
-                                </button>
-                              )
-                            })}
-                          </div>
-
-                          {quizVerdict === 'correct' && liveState === 'quiz' && (
-                            <div className="mt-3 flex flex-wrap items-center gap-2">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  void playQuizFeedback(
-                                    'correct',
-                                    quizChoice ?? activeQuiz.correct_answer,
-                                  )
-                                }
-                                className="inline-flex items-center gap-1.5 rounded-full bg-[#f3c969] px-4 py-1.5 text-xs font-semibold text-slate-900 transition hover:bg-[#f7d47d]"
-                              >
-                                我真懂了
-                                <kbd className="rounded border border-slate-900/15 bg-slate-900/10 px-1.5 py-0.5 text-[10px] font-normal text-slate-800">
-                                  Enter
-                                </kbd>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  void playQuizFeedback(
-                                    'guess',
-                                    quizChoice ?? activeQuiz.correct_answer,
-                                  )
-                                }
-                                className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/5 px-4 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-white/10 hover:text-white"
-                              >
-                                我是蒙的
-                                <kbd className="rounded border border-white/15 bg-white/5 px-1.5 py-0.5 text-[10px] font-normal text-slate-400">
-                                  G
-                                </kbd>
-                              </button>
-                              <span className="text-[11px] text-slate-400">
-                                答对也要听李老师讲清原理
-                              </span>
-                            </div>
-                          )}
-                        </div>
-                      )}
-
-                    {liveError && (
-                      <div className="relative mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300/25 bg-amber-400/10 px-3.5 py-2 text-xs text-amber-100">
-                        <span className="min-w-0 flex-1">{liveError}</span>
-                        <div className="flex shrink-0 items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={replayCurrentSegment}
-                            className="rounded-full bg-[#f3c969] px-3 py-1 text-[11px] font-semibold text-slate-900 transition hover:bg-[#f7d47d]"
-                          >
-                            重试本段语音
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setLiveError('')}
-                            className="text-[11px] text-amber-200/80 hover:text-white"
-                          >
-                            知道了
-                          </button>
-                        </div>
-                      </div>
-                    )}
-
-                    {/* 一体化底部操控台：上层分镜进度 + 主次动作，下层音色与语速分段切换 */}
-                    <div className="relative mt-3 rounded-2xl border border-white/10 bg-white/[0.035] px-3.5 py-3">
-                      <div className="flex flex-wrap items-center justify-between gap-3">
-                        <div className="flex flex-wrap items-center gap-2">
-                          {liveStoryboard.length > 0 && (
-                            <div className="flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.03] px-2.5 py-1">
-                              {liveStoryboard.map((segment, index) => (
-                                <button
-                                  key={`live-dot-${segment.segment_id}-${index}`}
-                                  type="button"
-                                  onClick={() => goToLiveSegment(index)}
-                                  disabled={isLiveBusy}
-                                  aria-label={`切换到第 ${index + 1} 段分镜`}
-                                  title={`第 ${index + 1} 段`}
-                                  className={`h-2 rounded-full transition-all ${
-                                    index === liveIndex
-                                      ? 'w-5 bg-[#f3c969]'
-                                      : 'w-2 bg-white/25 hover:bg-white/50'
-                                  } disabled:cursor-not-allowed`}
-                                />
-                              ))}
-                              <span className="ml-1 text-[11px] tabular-nums text-slate-300">
-                                {liveIndex + 1}/{liveStoryboard.length}
-                              </span>
-                            </div>
-                          )}
-                          <span className="text-xs text-slate-400">
-                            {liveState === 'waiting'
-                              ? '讲完这一段啦，听懂了吗？'
-                              : liveState === 'playing'
-                                ? '正在讲解，随时按空格举手打断'
-                                : liveState === 'ended'
-                                  ? '本节课内容已全部讲完'
-                                  : '点击开始上课，边讲边写黑板'}
-                          </span>
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-2">
-                          {liveState === 'waiting' && (
-                            <>
-                              <button
-                                type="button"
-                                onClick={handleUnderstood}
-                                className="inline-flex items-center gap-1.5 rounded-full bg-[#f3c969] px-4 py-1.5 text-sm font-semibold text-slate-900 shadow-xs transition hover:bg-[#f7d47d]"
-                              >
-                                {remedialActive
-                                  ? remedialMode === 'quiz'
-                                    ? '听懂了，继续下一段'
-                                    : '听懂了，回到课堂'
-                                  : '听懂了，下一步'}
-                                <kbd className="rounded border border-slate-900/15 bg-slate-900/10 px-1.5 py-0.5 text-[10px] font-normal text-slate-800">
-                                  Enter
-                                </kbd>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => void handleNotUnderstood()}
-                                className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.05] px-3.5 py-1.5 text-sm font-medium text-slate-200 transition hover:border-white/30 hover:bg-white/[0.1]"
-                              >
-                                没听懂，再讲讲
-                                <kbd className="rounded border border-white/15 bg-white/5 px-1.5 py-0.5 text-[10px] font-normal text-slate-400">
-                                  R
-                                </kbd>
-                              </button>
-                            </>
-                          )}
-
-                          {isLiveActive ? (
-                            <button
-                              type="button"
-                              onClick={stopClass}
-                              className="rounded-full border border-rose-400/25 bg-rose-500/[0.08] px-3.5 py-1.5 text-xs font-medium text-rose-200 transition hover:border-rose-400/50 hover:bg-rose-500/15"
-                            >
-                              结束上课
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={startClass}
-                              className="inline-flex items-center gap-1.5 rounded-full bg-[#f3c969] px-5 py-1.5 text-sm font-semibold text-slate-900 transition hover:bg-[#f7d47d]"
-                            >
-                              {liveState === 'ended' ? '重新上课' : '开始上课'}
-                              <kbd className="rounded border border-slate-900/15 bg-slate-900/10 px-1.5 py-0.5 text-[10px] font-normal text-slate-800">
-                                Enter
-                              </kbd>
-                            </button>
-                          )}
-                        </div>
-                      </div>
-
-                      <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-white/8 pt-2.5">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-white/12 bg-white/[0.04] px-2.5 py-1 text-[11px] text-slate-300 transition hover:border-white/25 hover:text-white">
-                            <input
-                              type="file"
-                              accept=".mp3,.wav,.m4a,audio/*"
-                              className="hidden"
-                              onChange={(event) => {
-                                setReferenceAudio(
-                                  event.target.files?.[0] ?? null,
-                                )
-                                event.target.value = ''
-                              }}
-                            />
-                            <svg
-                              className="h-3 w-3"
-                              viewBox="0 0 24 24"
-                              fill="none"
-                              stroke="currentColor"
-                              strokeWidth="1.6"
-                              aria-hidden="true"
-                            >
-                              <path
-                                strokeLinecap="round"
-                                strokeLinejoin="round"
-                                d="M12 18.75a6 6 0 0 0 6-6v-1.5m-6 7.5a6 6 0 0 1-6-6v-1.5m6 7.5v3.75m-3.75 0h7.5M12 15.75a3 3 0 0 1-3-3V4.5a3 3 0 0 1 6 0v8.25a3 3 0 0 1-3 3Z"
-                              />
-                            </svg>
-                            {referenceAudio?.name ?? '参考音频'}
-                          </label>
-
-                          {referenceAudio && (
-                            <button
-                              type="button"
-                              onClick={() => setReferenceAudio(null)}
-                              className="text-[11px] text-slate-400 transition hover:text-rose-300"
-                            >
-                              移除
-                            </button>
-                          )}
-
-                          <span
-                            className="text-[11px] text-slate-400"
-                            title={
-                              ttsInfo?.model && ttsInfo?.voice
-                                ? `${ttsInfo.model} / ${ttsInfo.voice}`
-                                : undefined
-                            }
-                          >
-                            音色：{ttsInfo?.display_name ?? '龙安欢'}
-                            {ttsInfo?.model
-                              ? ` · ${ttsInfo.model}`
-                              : ' · CosyVoice'}
-                            {' · 克隆即将开放'}
-                          </span>
-                        </div>
-
-                        <div
-                          className="flex items-center gap-1 rounded-full border border-white/12 bg-white/[0.04] p-0.5"
-                          title="语速由后端 CosyVoice 原生合成，从下一句开始生效，音质不失真"
-                        >
-                          <span className="px-2 text-[10px] text-slate-400">
-                            语速
-                          </span>
-                          {[0.8, 1, 1.2].map((speedOption) => (
-                            <button
-                              key={`speed-${speedOption}`}
-                              type="button"
-                              onClick={() => changeTtsSpeed(speedOption)}
-                              className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium transition ${
-                                Math.abs(ttsSpeed - speedOption) < 0.05
-                                  ? 'bg-[#f3c969] text-slate-900'
-                                  : 'text-slate-300 hover:bg-white/10 hover:text-white'
-                              }`}
-                            >
-                              {speedOption.toFixed(1)}x
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="mt-4 rounded-3xl border border-slate-200/70 bg-white/70 p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] backdrop-blur-xl lg:p-6">
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div>
-                      <h2 className="text-xl font-semibold tracking-tight text-slate-900">
-                        {courseName.trim() || '复习笔记'}
-                      </h2>
-                      <p className="mt-1 text-xs text-slate-400">
-                        {subject.trim()
-                          ? `${subject.trim()} · AI 自动提炼课程名与干货笔记`
-                          : '由 AI 自动整理生成'}
-                      </p>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2">
-                      {result.trim() && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            openCourseFavoriteConfirm(
-                              taskId ?? 0,
-                              courseName.trim() ||
-                                subject.trim() ||
-                                '课堂精华课程',
-                              subject.trim() || '通用课程',
-                              result,
-                            )
-                          }
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-medium text-indigo-800 transition hover:bg-indigo-100"
-                        >
-                          收藏整门课
-                        </button>
-                      )}
-                      {taskId !== null && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            openMindmapModal(
-                              taskId,
-                              subject.trim()
-                                ? `${subject.trim()} 知识导图`
-                                : '课堂全局思维导图',
-                            )
-                          }
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300/70 bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-800 transition hover:bg-amber-100"
-                        >
-                          <svg
-                            className="h-3.5 w-3.5"
-                            viewBox="0 0 24 24"
-                            fill="none"
-                            stroke="currentColor"
-                            strokeWidth="2"
-                            aria-hidden="true"
-                          >
-                            <circle cx="5" cy="12" r="2.5" />
-                            <circle cx="19" cy="6" r="2.5" />
-                            <circle cx="19" cy="18" r="2.5" />
-                            <path
-                              strokeLinecap="round"
-                              d="M7.5 12h4c1.5 0 2-6 5-6M7.5 12h4c1.5 0 2 6 5 6"
-                            />
-                          </svg>
-                          查看思维导图
-                        </button>
-                      )}
-
-                      <button
-                        type="button"
-                        onClick={() => void copyResult()}
-                        className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition ${
-                          copyState === 'copied'
-                            ? 'border-emerald-200 bg-emerald-50 text-emerald-600'
-                            : copyState === 'error'
-                              ? 'border-red-200 bg-red-50 text-red-600'
-                              : 'border-slate-200 text-slate-500 hover:border-slate-300 hover:text-slate-900'
-                        }`}
-                      >
-                        {copyState === 'copied'
-                          ? '已复制'
-                          : copyState === 'error'
-                            ? '复制失败'
-                            : '复制结果'}
-                      </button>
-
-                      {/* 预留：后续可接入 Seedance 视频生成接口，
-                          因视频生成延迟较高，当前版本暂不启用。 */}
-                      <button
-                        type="button"
-                        disabled
-                        title="预留 Seedance 视频生成接口，暂未启用"
-                        className="cursor-not-allowed rounded-lg border border-slate-200 bg-slate-100 px-3 py-1.5 text-xs font-medium text-slate-400"
-                      >
-                        生成讲解视频
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="mt-4 space-y-1 rounded-xl bg-slate-50 p-3 lg:p-4">
-                    {noteSegments.length > 0 ? (
-                      noteSegments.map((segment, index) => (
-                        <div
-                          key={`segment-${index}`}
-                          className="rounded-xl px-3 py-1"
-                        >
-                          <MarkdownView content={segment} />
-                        </div>
-                      ))
-                    ) : (
-                      <p className="text-sm text-slate-500">暂无笔记内容</p>
-                    )}
-                  </div>
-                </div>
+                <NotesDrawer
+                  courseName={courseName}
+                  subject={subject}
+                  result={result}
+                  taskId={taskId}
+                  noteSegments={noteSegments}
+                  copyState={copyState}
+                  onFavoriteCourse={() =>
+                    openCourseFavoriteConfirm(
+                      taskId ?? 0,
+                      courseName.trim() || subject.trim() || '课堂精华课程',
+                      subject.trim() || '通用课程',
+                      result,
+                    )
+                  }
+                  onOpenMindmap={() =>
+                    taskId !== null &&
+                    openMindmapModal(
+                      taskId,
+                      subject.trim()
+                        ? `${subject.trim()} 知识导图`
+                        : '课堂全局思维导图',
+                    )
+                  }
+                  onCopyResult={() => void copyResult()}
+                />
 
                 <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
                   <button
