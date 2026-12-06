@@ -9,6 +9,7 @@ import {
   useState,
 } from 'react'
 import { validateBoardHtml } from '../lib/boardUtils'
+import { COLORS, FONTS } from '../styles/tokens'
 
 export interface BoardTrigger {
   key: number
@@ -30,6 +31,9 @@ export interface DynamicBoardProps {
   highlightLines?: number[]
   fallbackText?: string
   tall?: boolean
+  fill?: boolean
+  headless?: boolean
+  onReady?: () => void
   onAnimationComplete?: (triggerKey: number) => void
   onRenderFallback?: (reason: string) => void
 }
@@ -39,27 +43,24 @@ const BASE_STYLE = `
     margin: 0;
     min-height: 100%;
     background: transparent;
-    color: #e4e4e7;
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
-      "Microsoft YaHei", sans-serif;
+    color: ${COLORS.fg1};
+    font-family: ${FONTS.sans};
     -webkit-font-smoothing: antialiased;
   }
   * { box-sizing: border-box; }
-  body { padding: 26px 30px; overflow: auto; }
+  body { padding: 32px 40px; overflow: auto; }
   pre, code {
-    font-family: "Cascadia Code", "JetBrains Mono", Consolas, monospace;
+    font-family: ${FONTS.mono};
   }
   .board-code-line-highlight {
-    background: rgba(243, 201, 105, 0.16) !important;
-    border-left: 3px solid #f3c969 !important;
-    padding-left: 8px !important;
-    border-radius: 4px;
-    transition: background 240ms ease;
+    background: ${COLORS.accentSoft} !important;
+    border-radius: 6px;
+    transition: background 150ms cubic-bezier(0.2, 0.9, 0.3, 1);
   }
-  ::selection { background: rgba(243, 201, 105, 0.25); }
+  ::selection { background: ${COLORS.accentSoft}; }
   ::-webkit-scrollbar { width: 8px; height: 8px; }
   ::-webkit-scrollbar-thumb {
-    background: rgba(255, 255, 255, 0.12);
+    background: ${COLORS.lineStrong};
     border-radius: 999px;
   }
 `
@@ -357,6 +358,9 @@ export default function DynamicBoard({
   highlightLines,
   fallbackText,
   tall = false,
+  fill = false,
+  headless = false,
+  onReady,
   onAnimationComplete,
   onRenderFallback,
 }: DynamicBoardProps) {
@@ -386,6 +390,13 @@ export default function DynamicBoard({
   const effectiveFallbackReason = !validation.valid
     ? validation.reason
     : runtimeFallbackReason
+
+  const isBoardReady = ready || Boolean(effectiveFallbackReason)
+  useEffect(() => {
+    if (isBoardReady) {
+      onReady?.()
+    }
+  }, [isBoardReady, onReady])
 
   const activeHighlightLines = useMemo(() => {
     const source =
@@ -468,54 +479,59 @@ export default function DynamicBoard({
     onAnimationComplete,
   ])
 
+  const heightClass = fill
+    ? 'h-full w-full'
+    : tall
+      ? 'h-[clamp(340px,60vh,560px)]'
+      : 'h-[clamp(260px,40vh,450px)]'
+
   return (
     <div
-      className={`lecture-board overflow-hidden rounded-2xl border transition-colors duration-300 ${
-        isActive ? 'border-white/25' : 'border-white/10'
-      }`}
+      className={
+        headless
+          ? `lecture-board ${fill ? 'h-full w-full' : ''}`
+          : `lecture-board overflow-hidden rounded-md border transition-colors duration-300 ${
+              isActive ? 'border-line-strong' : 'border-line-subtle'
+            } ${fill ? 'h-full w-full' : ''}`
+      }
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-white/[0.02] px-4 py-2.5">
-        <div className="flex items-center gap-2 text-[11px] font-medium uppercase tracking-[0.18em] text-slate-400">
-          <span
-            className={`h-1.5 w-1.5 rounded-full ${
-              isActive ? 'animate-pulse bg-slate-200' : 'bg-slate-500'
-            }`}
-          />
-          Board · 动态板书
+      {!headless && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line-subtle bg-surface-2 px-4 py-2">
+          <div className="flex items-center gap-2 text-meta text-fg-3">
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${
+                isActive ? 'bg-accent' : 'bg-fg-3'
+              }`}
+            />
+            动态板书
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {typeof pptPage === 'number' && pptPage > 0 && (
+              <span className="rounded-xs bg-accent-soft px-2 py-0.5 text-meta text-accent">
+                PPT p.{pptPage}
+              </span>
+            )}
+            {activeHighlightLines.length > 0 && (
+              <span className="rounded-xs bg-surface-3 px-2 py-0.5 text-meta text-fg-2">
+                高亮第 {activeHighlightLines.join(', ')} 行
+              </span>
+            )}
+            {focusLabel && (
+              <span className="max-w-[220px] truncate rounded-xs bg-surface-3 px-2 py-0.5 text-meta text-fg-2">
+                {focusLabel}
+              </span>
+            )}
+            <span className="text-meta text-fg-3">
+              {label ?? `第 ${segmentIndex + 1} 段`}
+            </span>
+          </div>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          {typeof pptPage === 'number' && pptPage > 0 && (
-            <span className="rounded-full border border-amber-200/20 bg-amber-200/10 px-2 py-0.5 text-[11px] text-amber-100">
-              PPT 第 {pptPage} 页
-            </span>
-          )}
-          {activeHighlightLines.length > 0 && (
-            <span className="rounded-full border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[11px] text-slate-300">
-              高亮第 {activeHighlightLines.join(', ')} 行
-            </span>
-          )}
-          {focusLabel && (
-            <span className="max-w-[220px] truncate rounded-full border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[11px] text-slate-300">
-              {focusLabel}
-            </span>
-          )}
-          <span className="text-[11px] text-slate-500">
-            {label ?? `第 ${segmentIndex + 1} 段`}
-          </span>
-          <span className="rounded-full border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[11px] text-slate-300">
-            {effectiveFallbackReason ? '纯文本兜底' : 'HTML 动画'}
-          </span>
-        </div>
-      </div>
+      )}
 
       <BoardErrorBoundary plainLines={validation.plainLines}>
         {effectiveFallbackReason ? (
-          <div
-            className={`dark-scroll overflow-y-auto bg-[#0f1114] p-5 ${
-              tall ? 'h-[clamp(340px,60vh,560px)]' : 'h-[clamp(260px,40vh,450px)]'
-            }`}
-          >
-            <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200/20 bg-amber-200/[0.06] px-3.5 py-2 text-xs text-amber-100/90">
+          <div className={`dark-scroll overflow-y-auto bg-stage p-8 ${heightClass}`}>
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-sm bg-surface-2 px-4 py-2 text-meta text-fg-2">
               <span>
                 板书 HTML 渲染容错触发（{effectiveFallbackReason}
                 ），已自动降级为纯文本板书
@@ -527,19 +543,19 @@ export default function DynamicBoard({
                     setFallbackState(null)
                     setRetrySeed((prev) => prev + 1)
                   }}
-                  className="rounded-full border border-amber-200/30 px-2.5 py-0.5 text-[11px] text-amber-100 transition hover:bg-amber-200/10"
+                  className="rounded-xs bg-surface-3 px-2.5 py-0.5 text-meta text-accent transition hover:text-fg-1"
                 >
                   重试渲染
                 </button>
               )}
             </div>
-            <div className="space-y-3 text-base leading-8 text-slate-200">
+            <div className="space-y-3 text-read text-fg-1">
               {validation.plainLines.map((line, index) => (
                 <p
                   key={`fallback-line-${index}`}
-                  className={`whitespace-pre-wrap rounded px-2 py-0.5 ${
+                  className={`whitespace-pre-wrap rounded-xs px-2 py-0.5 ${
                     activeHighlightLines.includes(index + 1)
-                      ? 'border-l-2 border-[#f3c969] bg-[#f3c969]/10'
+                      ? 'bg-accent-soft'
                       : ''
                   }`}
                 >
@@ -557,9 +573,7 @@ export default function DynamicBoard({
             referrerPolicy="no-referrer"
             srcDoc={srcDoc}
             onLoad={() => setReadyKey(instanceKey)}
-            className={`w-full border-0 bg-[#0f1114] ${
-              tall ? 'h-[clamp(340px,60vh,560px)]' : 'h-[clamp(260px,40vh,450px)]'
-            }`}
+            className={`w-full border-0 bg-stage ${heightClass}`}
           />
         )}
       </BoardErrorBoundary>

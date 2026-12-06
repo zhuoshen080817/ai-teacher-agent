@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import mermaid from 'mermaid'
 import MarkdownView from './MarkdownView'
+import { FONTS, MERMAID_THEME_VARS } from '../styles/tokens'
 
 const MERMAID_STARTERS = [
   'flowchart',
@@ -142,21 +143,10 @@ function ensureMermaid() {
     startOnLoad: false,
     securityLevel: 'loose',
     theme: 'dark',
-    fontFamily: '"PingFang SC", "Microsoft YaHei", system-ui, sans-serif',
+    fontFamily: FONTS.sans,
     themeVariables: {
       background: 'transparent',
-      primaryColor: '#1a1c20',
-      primaryTextColor: '#e4e4e7',
-      primaryBorderColor: '#4b5563',
-      lineColor: '#6b7280',
-      secondaryColor: '#16181c',
-      tertiaryColor: '#141619',
-      mainBkg: '#1a1c20',
-      nodeBorder: '#4b5563',
-      clusterBkg: '#16181c',
-      clusterBorder: '#2b2f36',
-      edgeLabelBackground: '#16181c',
-      titleColor: '#e4e4e7',
+      ...MERMAID_THEME_VARS,
     },
     flowchart: { curve: 'basis', padding: 12 },
     mindmap: { padding: 8 },
@@ -379,6 +369,8 @@ interface LectureBoardProps {
   isActive?: boolean
   highlightLines?: number[]
   focusLabel?: string
+  fill?: boolean
+  headless?: boolean
 }
 
 function LectureBoard({
@@ -387,6 +379,8 @@ function LectureBoard({
   isActive = false,
   highlightLines,
   focusLabel,
+  fill = false,
+  headless = false,
 }: LectureBoardProps) {
   const parsed = useMemo(() => detectBoardContent(content), [content])
   const [mermaidState, setMermaidState] = useState<{
@@ -465,52 +459,62 @@ function LectureBoard({
 
   return (
     <div
-      className={`lecture-board overflow-hidden rounded-2xl border transition-colors duration-300 ${
-        isActive ? 'border-white/25' : 'border-white/10'
-      }`}
+      className={
+        headless
+          ? `lecture-board ${fill ? 'flex h-full w-full flex-col' : ''}`
+          : `lecture-board overflow-hidden rounded-md border transition-colors duration-300 ${
+              isActive ? 'border-line-strong' : 'border-line-subtle'
+            } ${fill ? 'flex h-full w-full flex-col' : ''}`
+      }
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-white/[0.02] px-4 py-2.5">
-        <div className="flex items-center gap-2 text-[11px] font-medium uppercase tracking-[0.18em] text-slate-400">
-          <span
-            className={`h-1.5 w-1.5 rounded-full ${
-              isActive ? 'animate-pulse bg-slate-200' : 'bg-slate-500'
-            }`}
-          />
-          Board · 动态板书
-        </div>
-        <div className="flex items-center gap-2">
-          {focusLabel && (
-            <span className="max-w-[220px] truncate rounded-full border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[11px] text-slate-300">
-              {focusLabel}
+      {!headless && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line-subtle bg-surface-2 px-4 py-2">
+          <div className="flex items-center gap-2 text-meta text-fg-3">
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${
+                isActive ? 'bg-accent' : 'bg-fg-3'
+              }`}
+            />
+            动态板书
+          </div>
+          <div className="flex items-center gap-2">
+            {focusLabel && (
+              <span className="max-w-[220px] truncate rounded-xs bg-surface-3 px-2 py-0.5 text-meta text-fg-2">
+                {focusLabel}
+              </span>
+            )}
+            <span className="text-meta text-fg-3">
+              第 {segmentIndex + 1} 段
             </span>
-          )}
-          <span className="text-[11px] text-slate-500">
-            第 {segmentIndex + 1} 段
-          </span>
-          <span className="rounded-full border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[11px] text-slate-300">
-            {badge}
-          </span>
+            <span className="rounded-xs bg-surface-3 px-2 py-0.5 text-meta text-fg-2">
+              {badge}
+            </span>
+          </div>
         </div>
-      </div>
+      )}
 
-      <div className="dark-scroll max-h-[clamp(260px,40vh,450px)] min-h-[240px] overflow-auto p-4 lg:p-6">
+      <div
+        className={`dark-scroll overflow-auto bg-stage ${
+          fill ? 'flex-1 px-8 py-6' : 'max-h-[450px] min-h-[240px] p-6'
+        }`}
+      >
         {parsed.kind === 'mermaid' &&
           (svg ? (
             <div
-              className="board-mermaid flex min-h-[340px] items-center justify-center"
+              className="board-mermaid flex min-h-[320px] items-center justify-center"
               dangerouslySetInnerHTML={{ __html: svg }}
             />
           ) : (
             <div>
               {renderError ? (
-                <div className="mb-3 flex items-center gap-2 rounded-lg border border-amber-200/15 bg-amber-200/[0.04] px-3 py-2 text-xs text-amber-100/80">
-                  <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-200/70" />
+                <div className="mb-3 flex items-center gap-2 rounded-sm bg-surface-2 px-3 py-2 text-meta text-fg-2">
+                  <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent" />
                   {renderError}
                 </div>
               ) : (
-                <p className="mb-3 text-xs text-slate-500">正在渲染图表…</p>
+                <p className="mb-3 text-meta text-fg-3">正在渲染图表…</p>
               )}
-              <pre className="board-code rounded-xl border border-white/10 bg-black/20 p-3">
+              <pre className="board-code rounded-md border border-line-subtle bg-surface-1 p-3">
                 <code
                   dangerouslySetInnerHTML={{
                     __html: highlightMermaidSource(
@@ -530,13 +534,13 @@ function LectureBoard({
               return (
                 <div
                   key={`code-line-${index}`}
-                  className={`flex gap-3 rounded px-2 py-0.5 transition-colors ${
+                  className={`flex gap-3 rounded-xs px-2 py-0.5 transition-colors ${
                     isHighlighted ? 'board-line-highlight' : ''
                   }`}
                 >
                   <span
-                    className={`w-7 shrink-0 select-none text-right ${
-                      isHighlighted ? 'text-slate-200' : 'text-slate-600'
+                    className={`w-7 shrink-0 select-none text-right tabular-nums ${
+                      isHighlighted ? 'text-fg-1' : 'text-fg-3'
                     }`}
                   >
                     {index + 1}
@@ -560,7 +564,7 @@ function LectureBoard({
               <MarkdownView content={content} variant="dark" />
             </div>
           ) : (
-            <p className="text-sm text-slate-500">等待讲师书写板书…</p>
+            <p className="text-ui text-fg-3">等待讲师书写板书…</p>
           ))}
       </div>
     </div>

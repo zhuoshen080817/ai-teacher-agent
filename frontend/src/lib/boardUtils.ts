@@ -1,59 +1,42 @@
 import { sanitizeBoardItemHtml, type BeatKind, type TeachingBeat } from './keywordTrigger'
+import { COLORS, FONTS } from '../styles/tokens'
 
 export interface BeatKindMeta {
   label: string
   prefix: string
-  border: string
-  badge: string
-  cardBg: string
-  accentHex: string
+  textClass: string
   mono: boolean
 }
 
 export const BEAT_KIND_META: Record<BeatKind, BeatKindMeta> = {
   concept: {
-    label: '核心概念',
+    label: '概念',
     prefix: '◆',
-    border: 'border-l-[#f3c969]',
-    badge: 'text-[#f3c969] bg-[#f3c969]/12 border-[#f3c969]/30',
-    cardBg: 'bg-white/[0.03]',
-    accentHex: '#f3c969',
+    textClass: 'text-fg-3',
     mono: false,
   },
   formula: {
-    label: '关键公式',
+    label: '公式',
     prefix: '∑',
-    border: 'border-l-amber-400',
-    badge: 'text-amber-200 bg-amber-400/12 border-amber-400/30',
-    cardBg: 'bg-amber-400/[0.03]',
-    accentHex: '#fbbf24',
+    textClass: 'text-fg-3',
     mono: true,
   },
   code: {
-    label: '代码要点',
+    label: '代码',
     prefix: '</>',
-    border: 'border-l-sky-400',
-    badge: 'text-sky-200 bg-sky-400/12 border-sky-400/30',
-    cardBg: 'bg-[#090b0e]/85',
-    accentHex: '#38bdf8',
+    textClass: 'text-fg-3',
     mono: true,
   },
   warning: {
-    label: '易错避坑',
+    label: '易错',
     prefix: '!',
-    border: 'border-l-rose-400',
-    badge: 'text-rose-200 bg-rose-400/12 border-rose-400/30',
-    cardBg: 'bg-rose-500/[0.04]',
-    accentHex: '#fb7185',
+    textClass: 'text-danger',
     mono: false,
   },
   step: {
-    label: '推导步骤',
+    label: '推导',
     prefix: '→',
-    border: 'border-l-emerald-400',
-    badge: 'text-emerald-200 bg-emerald-400/12 border-emerald-400/30',
-    cardBg: 'bg-emerald-500/[0.03]',
-    accentHex: '#34d399',
+    textClass: 'text-fg-3',
     mono: false,
   },
 }
@@ -75,24 +58,15 @@ export function beatsToStaticHtml(
       const meta = BEAT_KIND_META[beat.kind] ?? BEAT_KIND_META.concept
       const isMono = meta.mono
       const bodyHtml = sanitizeBoardItemHtml(beat.board_html || beat.board)
-      const bgStyle =
-        beat.kind === 'code'
-          ? 'rgba(9,11,14,0.85)'
-          : beat.kind === 'warning'
-            ? 'rgba(244,63,94,0.05)'
-            : beat.kind === 'formula'
-              ? 'rgba(251,191,36,0.04)'
-              : beat.kind === 'step'
-                ? 'rgba(52,211,153,0.04)'
-                : 'rgba(255,255,255,0.03)'
+      const labelColor = beat.kind === 'warning' ? COLORS.danger : COLORS.fg3
+      const borderColor = idx === 0 ? COLORS.accent : COLORS.lineSubtle
       return (
-        `<div class="${trigger}" style="--i:${idx};opacity:0;border-left:3px solid ${meta.accentHex};` +
-        `background:${bgStyle};padding:16px 20px;border-radius:12px;border-top:1px solid rgba(255,255,255,0.07);` +
-        `border-right:1px solid rgba(255,255,255,0.07);border-bottom:1px solid rgba(255,255,255,0.07);">` +
-        `<div style="font-size:12px;color:${meta.accentHex};margin-bottom:6px;letter-spacing:0.06em;font-weight:600;">` +
-        `${escape(meta.prefix)} ${escape(meta.label)}</div>` +
-        `<div style="font-size:18px;line-height:1.6;color:#f4f4f5;font-variant-ligatures:none;font-feature-settings:'liga' 0,'calt' 0;font-family:${
-          isMono ? "'Cascadia Code','JetBrains Mono',Consolas,monospace" : 'inherit'
+        `<div class="${trigger}" style="--i:${idx};opacity:0;border-left:2px solid ${borderColor};` +
+        `background:${COLORS.surface2};padding:16px 20px;border-radius:10px;">` +
+        `<div style="font-size:12px;color:${labelColor};margin-bottom:6px;font-weight:500;">` +
+        `${escape(meta.label)}</div>` +
+        `<div style="font-size:16px;line-height:1.75;color:${COLORS.fg1};font-variant-ligatures:none;font-feature-settings:'liga' 0,'calt' 0;font-family:${
+          isMono ? FONTS.mono : 'inherit'
         };">${bodyHtml || escape(beat.board)}</div></div>`
       )
     })
@@ -100,11 +74,11 @@ export function beatsToStaticHtml(
 
   return (
     `<style>.${trigger}{opacity:0;transform:translateY(8px);}` +
-    `.${trigger}.is-active{animation:cbIn .45s ease forwards;animation-delay:calc(var(--i) * 110ms);}` +
+    `.${trigger}.is-active{animation:cbIn .42s cubic-bezier(0.22,1,0.36,1) forwards;animation-delay:calc(var(--i) * 110ms);}` +
     `@keyframes cbIn{from{opacity:0;transform:translateY(8px);}to{opacity:1;transform:none;}}` +
-    `code{font-family:'Cascadia Code','JetBrains Mono',Consolas,monospace;font-variant-ligatures:none;font-feature-settings:'liga' 0,'calt' 0;` +
-    `background:rgba(255,255,255,0.08);padding:2px 6px;border-radius:6px;font-size:0.92em;}` +
-    `mark{background:rgba(243,201,105,0.22);color:#fde68a;padding:1px 6px;border-radius:4px;}</style>` +
+    `code{font-family:${FONTS.mono};font-variant-ligatures:none;font-feature-settings:'liga' 0,'calt' 0;` +
+    `background:${COLORS.surface3};padding:2px 6px;border-radius:6px;font-size:0.92em;}` +
+    `mark{background:${COLORS.accentSoft};color:${COLORS.accent};padding:1px 6px;border-radius:6px;}</style>` +
     `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px;padding:12px 4px;">${cards}</div>`
   )
 }
