@@ -22,15 +22,15 @@ class ErrorBoundary extends Component<Props, State> {
   render() {
     if (this.state.hasError) {
       return (
-        <main className="flex min-h-screen items-center justify-center bg-slate-50 px-6">
-          <div className="w-full max-w-md rounded-2xl border border-red-200 bg-white p-8 text-center shadow-sm">
-            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-red-50 text-red-500">
+        <main className="flex min-h-screen items-center justify-center bg-canvas px-6 text-fg-1">
+          <div className="w-full max-w-md rounded-lg bg-surface-1 p-8 text-center shadow-e3">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-danger-soft text-danger">
               <svg
                 className="h-6 w-6"
                 viewBox="0 0 24 24"
                 fill="none"
                 stroke="currentColor"
-                strokeWidth="2"
+                strokeWidth="1.5"
                 aria-hidden="true"
               >
                 <path
@@ -40,16 +40,16 @@ class ErrorBoundary extends Component<Props, State> {
                 />
               </svg>
             </div>
-            <h1 className="mt-4 text-lg font-semibold text-slate-900">
+            <h1 className="mt-4 text-read font-semibold text-fg-1">
               页面出现了意外错误
             </h1>
-            <p className="mt-2 text-sm text-slate-500">
+            <p className="mt-2 text-body text-fg-2">
               请刷新页面重试，已上传的任务不会丢失。
             </p>
             <button
               type="button"
               onClick={() => window.location.reload()}
-              className="mt-6 rounded-full bg-slate-900 px-5 py-2 text-sm font-medium text-white transition hover:bg-slate-700"
+              className="mt-6 cursor-pointer rounded-sm bg-accent px-5 py-2 text-ui font-semibold text-on-accent transition-colors hover:bg-accent-hover"
             >
               刷新页面
             </button>

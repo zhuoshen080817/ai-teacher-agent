@@ -6,6 +6,9 @@ import {
   useState,
   type DragEvent,
 } from 'react'
+import { motion } from 'motion/react'
+import { Icon, Toast } from './components/ui'
+import { SPRINGS } from './styles/tokens'
 import NotesDrawer from './features/notes/NotesDrawer'
 import ChatPanel from './features/companion/ChatPanel'
 import TopBar from './features/shell/TopBar'
@@ -742,7 +745,7 @@ function buildResumeCommand(focus: string): AgentCommand {
 function StatusBadge({ status }: { status: string }) {
   if (status === 'completed') {
     return (
-      <span className="shrink-0 rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-600">
+      <span className="shrink-0 rounded-xs bg-success-soft px-2 py-0.5 text-meta text-success">
         已完成
       </span>
     )
@@ -750,7 +753,7 @@ function StatusBadge({ status }: { status: string }) {
 
   if (status === 'failed') {
     return (
-      <span className="shrink-0 rounded-full bg-red-50 px-2 py-0.5 text-xs font-medium text-red-600">
+      <span className="shrink-0 rounded-xs bg-danger-soft px-2 py-0.5 text-meta text-danger">
         失败
       </span>
     )
@@ -758,14 +761,14 @@ function StatusBadge({ status }: { status: string }) {
 
   if (status === 'cancelled') {
     return (
-      <span className="shrink-0 rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-500">
+      <span className="shrink-0 rounded-xs bg-surface-3 px-2 py-0.5 text-meta text-fg-3">
         已取消
       </span>
     )
   }
 
   return (
-    <span className="shrink-0 rounded-full bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-600">
+    <span className="shrink-0 rounded-xs bg-accent-soft px-2 py-0.5 text-meta text-accent">
       处理中
     </span>
   )
@@ -3993,19 +3996,7 @@ function App() {
 
   return (
     <main className="flex h-screen flex-col overflow-hidden bg-canvas text-fg-1">
-      {toastMessage && (
-        <div
-          role="status"
-          className="pointer-events-none fixed bottom-20 left-1/2 z-toast flex -translate-x-1/2 items-center gap-2 rounded-md bg-surface-3 px-4 py-2 text-ui text-fg-1 shadow-e3"
-        >
-          <span
-            className={`h-1.5 w-1.5 rounded-full ${
-              toastMessage.tone === 'warn' ? 'bg-accent' : 'bg-fg-2'
-            }`}
-          />
-          {toastMessage.text}
-        </div>
-      )}
+      <Toast message={toastMessage} />
 
       <TopBar
         phase={phase}
@@ -4081,41 +4072,44 @@ function App() {
           >
 
             {showUploadArea && (
-              <div
-                className="rounded-3xl border border-slate-200/70 bg-white/70 p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] backdrop-blur-xl lg:p-6"
+              <motion.div
+                animate={{ scale: dragTarget ? 1.01 : 1 }}
+                transition={SPRINGS.ui}
+                className={`rounded-lg border border-dashed bg-stage p-6 shadow-e2 transition-colors ${
+                  dragTarget ? 'border-accent/50' : 'border-line'
+                }`}
                 onDragOver={(event) => event.preventDefault()}
                 onDrop={(event) => event.preventDefault()}
               >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="text-sm text-slate-500">
-                    课程科目会自动识别，无需手动填写；上传课堂录音即可开启 1 对 1 授课。
-                  </p>
-                  <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
-                    <span className="rounded-full bg-slate-100 px-2.5 py-0.5 font-medium text-slate-700">
-                      ① 拖入录音/PPT/板书图
-                    </span>
+                <div className="flex flex-wrap items-end justify-between gap-4">
+                  <div>
+                    <h1 className="text-display font-semibold text-fg-1">
+                      上传课堂资料
+                    </h1>
+                    <p className="mt-1 text-body text-fg-2">
+                      上传课堂录音（可选配 PPT 与板书图片），自动提炼笔记并进入 1 对 1 动态课堂。
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 text-meta text-fg-3">
+                    <span>① 拖入资料</span>
                     <span aria-hidden="true">→</span>
-                    <span className="rounded-full bg-slate-100 px-2.5 py-0.5 font-medium text-slate-700">
-                      ② AI 提炼笔记与节拍
-                    </span>
+                    <span>② 提炼笔记与节拍</span>
                     <span aria-hidden="true">→</span>
-                    <span className="rounded-full bg-amber-50 px-2.5 py-0.5 font-medium text-amber-800">
-                      ③ 李老师边讲边写
-                    </span>
+                    <span className="text-accent">③ 边讲边写</span>
                   </div>
                 </div>
 
-                <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-3">
                   <label
                     htmlFor="ppt-upload"
                     onDragEnter={(event) => handleUploadDragOver(event, 'ppt')}
                     onDragOver={(event) => handleUploadDragOver(event, 'ppt')}
                     onDragLeave={(event) => handleUploadDragLeave(event, 'ppt')}
                     onDrop={(event) => handleUploadDrop(event, 'ppt')}
-                    className={`flex cursor-pointer items-center gap-3 rounded-2xl border px-4 py-3 transition ${
+                    className={`flex cursor-pointer items-center gap-3 rounded-md border px-4 py-3 transition-colors ${
                       dragTarget === 'ppt'
-                        ? 'border-slate-400/70 bg-slate-100/80 ring-1 ring-slate-300/60'
-                        : 'border-slate-200/80 bg-white/60 hover:border-slate-300 hover:bg-white'
+                        ? 'border-accent/50 bg-surface-3'
+                        : 'border-line-subtle bg-surface-2 hover:border-line hover:bg-surface-3'
                     } ${
                       phase === 'uploading'
                         ? 'pointer-events-none opacity-60'
@@ -4132,29 +4126,13 @@ function App() {
                         event.target.value = ''
                       }}
                     />
-                    <svg
-                      className="h-6 w-6 shrink-0 text-slate-500"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="1.5"
-                      aria-hidden="true"
-                    >
-                      <path
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        d="M19.5 14.25v-2.625a3.375 3.375 0 0 0-3.375-3.375h-1.5A1.125 1.125 0 0 1 13.5 7.125v-1.5a3.375 3.375 0 0 0-3.375-3.375H4.5m6 6.75h3.75m-3.75 3h7.5m-7.5 3h4.5"
-                      />
-                    </svg>
+                    <Icon name="file" className="h-5 w-5 text-fg-2" />
                     <div className="min-w-0">
-                      <p className="text-sm font-medium text-slate-700">
+                      <p className="text-body font-medium text-fg-1">
                         上传 PPT 课件
                       </p>
-                      <p className="mt-0.5 text-xs text-slate-400">
-                        {selectedPpt ? selectedPpt.name : '可选 · .pptx'}
-                      </p>
-                      <p className="mt-1 text-[11px] font-medium leading-4 text-slate-500">
-                        💡 提示：您可以直接从微信聊天窗口将文件拖拽到此处上传
+                      <p className="mt-0.5 truncate text-meta text-fg-3">
+                        {selectedPpt ? selectedPpt.name : '可选 · .pptx · 支持直接拖拽'}
                       </p>
                     </div>
                   </label>
@@ -4171,10 +4149,10 @@ function App() {
                       handleUploadDragLeave(event, 'audio')
                     }
                     onDrop={(event) => handleUploadDrop(event, 'audio')}
-                    className={`flex cursor-pointer items-center gap-3 rounded-2xl border px-4 py-3 transition ${
+                    className={`flex cursor-pointer items-center gap-3 rounded-md border px-4 py-3 transition-colors ${
                       dragTarget === 'audio'
-                        ? 'border-slate-400/70 bg-slate-100/80 ring-1 ring-slate-300/60'
-                        : 'border-slate-200/80 bg-white/60 hover:border-slate-300 hover:bg-white'
+                        ? 'border-accent/50 bg-surface-3'
+                        : 'border-line-subtle bg-surface-2 hover:border-line hover:bg-surface-3'
                     } ${
                       phase === 'uploading'
                         ? 'pointer-events-none opacity-60'
@@ -4192,31 +4170,15 @@ function App() {
                         event.target.value = ''
                       }}
                     />
-                    <svg
-                      className="h-6 w-6 shrink-0 text-slate-500"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="1.5"
-                      aria-hidden="true"
-                    >
-                      <path
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        d="M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75v-2.25M16.5 7.5 12 3m0 0-4.5 4.5M12 3v13.5"
-                      />
-                    </svg>
+                    <Icon name="upload" className="h-5 w-5 text-fg-2" />
                     <div className="min-w-0">
-                      <p className="text-sm font-medium text-slate-700">
-                        上传音频
+                      <p className="text-body font-medium text-fg-1">
+                        上传课堂录音
                       </p>
-                      <p className="mt-0.5 text-xs text-slate-400">
+                      <p className="mt-0.5 truncate text-meta text-fg-3">
                         {selectedFiles.length > 0
-                          ? `已选择 ${selectedFiles.length} 个文件`
-                          : `可多选 · MP3 / WAV / M4A · 单文件 ≤ ${MAX_UPLOAD_SIZE_LABEL}`}
-                      </p>
-                      <p className="mt-1 text-[11px] font-medium leading-4 text-slate-500">
-                        💡 提示：您可以直接从微信聊天窗口将文件拖拽到此处上传
+                          ? `已选择 ${selectedFiles.length} 个音频`
+                          : `MP3 / WAV / M4A · ≤ ${MAX_UPLOAD_SIZE_LABEL}`}
                       </p>
                     </div>
                   </label>
@@ -4233,10 +4195,10 @@ function App() {
                       handleUploadDragLeave(event, 'image')
                     }
                     onDrop={(event) => handleUploadDrop(event, 'image')}
-                    className={`flex cursor-pointer items-center gap-3 rounded-2xl border px-4 py-3 transition ${
+                    className={`flex cursor-pointer items-center gap-3 rounded-md border px-4 py-3 transition-colors ${
                       dragTarget === 'image'
-                        ? 'border-slate-400/70 bg-slate-100/80 ring-1 ring-slate-300/60'
-                        : 'border-slate-200/80 bg-white/60 hover:border-slate-300 hover:bg-white'
+                        ? 'border-accent/50 bg-surface-3'
+                        : 'border-line-subtle bg-surface-2 hover:border-line hover:bg-surface-3'
                     } ${
                       phase === 'uploading'
                         ? 'pointer-events-none opacity-60'
@@ -4254,38 +4216,22 @@ function App() {
                         event.target.value = ''
                       }}
                     />
-                    <svg
-                      className="h-6 w-6 shrink-0 text-slate-500"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="1.5"
-                      aria-hidden="true"
-                    >
-                      <path
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        d="m2.25 15.75 5.159-5.159a2.25 2.25 0 0 1 3.182 0l5.159 5.159m-1.5-1.5 1.409-1.409a2.25 2.25 0 0 1 3.182 0l2.909 2.909M3.75 21h16.5A1.5 1.5 0 0 0 21.75 19.5V4.5A1.5 1.5 0 0 0 20.25 3H3.75A1.5 1.5 0 0 0 2.25 4.5v15A1.5 1.5 0 0 0 3.75 21Z"
-                      />
-                    </svg>
+                    <Icon name="image" className="h-5 w-5 text-fg-2" />
                     <div className="min-w-0">
-                      <p className="text-sm font-medium text-slate-700">
+                      <p className="text-body font-medium text-fg-1">
                         上传补充图片
                       </p>
-                      <p className="mt-0.5 text-xs text-slate-400">
+                      <p className="mt-0.5 truncate text-meta text-fg-3">
                         {selectedImages.length > 0
                           ? `已选择 ${selectedImages.length} 张图片`
-                          : '可选 · JPG / PNG / WEBP · 单张 ≤ 20MB'}
-                      </p>
-                      <p className="mt-1 text-[11px] font-medium leading-4 text-slate-500">
-                        拍黑板、拍练习题，李老师会结合图片讲解
+                          : '可选 · 拍黑板 / 练习题 ≤ 20MB'}
                       </p>
                     </div>
                   </label>
                 </div>
 
                 {selectedPpt && (
-                  <div className="mt-3 flex items-center justify-between gap-3 rounded-xl bg-emerald-50 px-3 py-2 text-xs text-emerald-700">
+                  <div className="mt-3 flex items-center justify-between gap-3 rounded-sm bg-surface-2 px-4 py-2 text-ui text-fg-2">
                     <span className="truncate">
                       PPT：{selectedPpt.name}（{formatFileSize(selectedPpt.size)}）
                     </span>
@@ -4295,7 +4241,7 @@ function App() {
                         setSelectedPpt(null)
                         setPptTaskId(null)
                       }}
-                      className="shrink-0 text-emerald-600 transition hover:text-red-500"
+                      className="shrink-0 cursor-pointer text-meta text-fg-3 transition-colors hover:text-danger"
                     >
                       移除
                     </button>
@@ -4303,15 +4249,15 @@ function App() {
                 )}
 
                 {selectedImages.length > 0 && (
-                  <div className="mt-3 rounded-xl border border-slate-200/70 bg-white/60 p-3">
-                    <div className="flex items-center justify-between gap-3 text-xs">
-                      <span className="font-medium text-slate-600">
+                  <div className="mt-3 rounded-md border border-line-subtle bg-surface-1 p-3">
+                    <div className="flex items-center justify-between gap-3 text-meta">
+                      <span className="text-fg-2">
                         补充图片 {selectedImages.length} 张
                       </span>
                       <button
                         type="button"
                         onClick={clearSelectedImages}
-                        className="text-[11px] text-slate-400 transition hover:text-red-500"
+                        className="cursor-pointer text-meta text-fg-3 transition-colors hover:text-danger"
                       >
                         清空
                       </button>
@@ -4320,7 +4266,7 @@ function App() {
                       {selectedImages.map((item) => (
                         <div
                           key={item.key}
-                          className="group relative aspect-square overflow-hidden rounded-lg border border-slate-200 bg-slate-100"
+                          className="group relative aspect-square overflow-hidden rounded-xs border border-line-subtle bg-surface-2"
                           title={item.file.name}
                         >
                           <img
@@ -4332,30 +4278,27 @@ function App() {
                             type="button"
                             onClick={() => removeImage(item.key)}
                             aria-label={`移除图片 ${item.file.name}`}
-                            className="absolute right-1 top-1 flex h-5 w-5 items-center justify-center rounded-full bg-slate-900/70 text-xs text-white opacity-0 transition group-hover:opacity-100"
+                            className="absolute right-1 top-1 flex h-5 w-5 cursor-pointer items-center justify-center rounded-full bg-surface-1 text-meta text-fg-1 opacity-0 transition-opacity group-hover:opacity-100"
                           >
                             ×
                           </button>
                         </div>
                       ))}
                     </div>
-                    <p className="mt-2 text-[10px] text-slate-400">
-                      图片需要和课堂录音一起提交；会先由视觉模型提取文字与题目信息，再交给李老师备课。
-                    </p>
                   </div>
                 )}
 
                 {largeFileHint && (
-                  <p className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-700">
+                  <p className="mt-3 rounded-sm bg-accent-soft px-3 py-2 text-meta text-accent">
                     {largeFileHint}
                   </p>
                 )}
 
                 {selectedFiles.length > 0 && (
-                  <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50 p-3">
-                    <div className="flex items-center justify-between text-xs text-slate-500">
+                  <div className="mt-3 rounded-md border border-line-subtle bg-surface-1 p-3">
+                    <div className="flex items-center justify-between text-meta text-fg-3">
                       <span>已选择 {selectedFiles.length} 个音频</span>
-                      <span>
+                      <span className="tabular-nums">
                         共{' '}
                         {formatFileSize(
                           selectedFiles.reduce(
@@ -4365,25 +4308,24 @@ function App() {
                         )}
                       </span>
                     </div>
-                    <ul className="mt-2 max-h-36 divide-y divide-slate-200 overflow-y-auto">
+                    <ul className="dark-scroll mt-2 max-h-36 divide-y divide-line-subtle overflow-y-auto">
                       {selectedFiles.map((file, index) => (
                         <li
                           key={audioFileKey(file)}
-                          className="flex items-center justify-between gap-3 py-1.5 text-xs"
+                          className="flex items-center justify-between gap-3 py-1.5 text-meta"
                         >
-                          <span className="truncate text-slate-600">
+                          <span className="truncate text-fg-2">
                             {index + 1}. {file.name}
                           </span>
                           <span className="flex shrink-0 items-center gap-2">
-                            <span className="text-slate-400">
+                            <span className="tabular-nums text-fg-3">
                               {formatFileSize(file.size)}
                             </span>
                             <button
                               type="button"
                               onClick={() => removeAudioFile(index)}
                               aria-label={`移除 ${file.name}`}
-                              title="移除这个文件"
-                              className="flex h-5 w-5 items-center justify-center rounded-full text-slate-400 transition hover:bg-red-50 hover:text-red-500"
+                              className="flex h-5 w-5 cursor-pointer items-center justify-center rounded-full text-fg-3 transition-colors hover:bg-danger-soft hover:text-danger"
                             >
                               ×
                             </button>
@@ -4398,11 +4340,8 @@ function App() {
                   type="button"
                   onClick={() => void uploadFiles()}
                   disabled={!canStart}
-                  className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-slate-900 px-5 py-3 text-sm font-medium text-white transition hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-40"
+                  className="mt-5 flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-sm bg-accent px-5 text-ui font-semibold text-on-accent transition-colors hover:bg-accent-hover active:bg-accent-press disabled:cursor-not-allowed disabled:bg-surface-2 disabled:text-fg-disabled"
                 >
-                  {phase === 'uploading' && (
-                    <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" />
-                  )}
                   {phase === 'uploading'
                     ? `正在上传${selectedPpt ? '课件、' : ''}${
                         selectedImages.length ? '图片与' : ''
@@ -4413,9 +4352,9 @@ function App() {
                 </button>
 
                 {phase === 'uploading' && (
-                  <div className="mt-3 rounded-2xl border border-slate-200/70 bg-white/60 px-3 py-2.5">
-                    <div className="flex items-center justify-between gap-3 text-xs">
-                      <span className="text-slate-600">
+                  <div className="mt-4 rounded-md bg-surface-1 p-4">
+                    <div className="flex items-center justify-between gap-3 text-meta">
+                      <span className="text-fg-2">
                         {uploadStage === 'ppt'
                           ? uploadProgress?.phase === 'merging'
                             ? 'PPT 分片已上传，服务器正在合并文件…'
@@ -4438,25 +4377,24 @@ function App() {
                                     : `正在分片并行上传 ${selectedFiles.length} 个音频…`
                               : '正在准备上传…'}
                       </span>
-                      <span className="font-semibold tabular-nums text-slate-700">
+                      <span className="font-semibold tabular-nums text-fg-1">
                         {uploadProgress ? `${uploadPercent}%` : '—'}
                       </span>
                     </div>
 
-                    <div className="mt-2 h-2 overflow-hidden rounded-full bg-slate-200">
-                      <div
-                        className={`h-full rounded-full bg-slate-900 transition-[width] duration-200 ${
-                          uploadProgress ? '' : 'w-1/4 animate-pulse'
-                        }`}
-                        style={
-                          uploadProgress
-                            ? { width: `${Math.max(uploadPercent, 2)}%` }
-                            : undefined
-                        }
+                    <div className="mt-2 h-0.5 overflow-hidden rounded-full bg-line-subtle">
+                      <motion.div
+                        className="h-full bg-accent"
+                        animate={{
+                          width: uploadProgress
+                            ? `${Math.max(uploadPercent, 2)}%`
+                            : '25%',
+                        }}
+                        transition={SPRINGS.ui}
                       />
                     </div>
 
-                    <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1 text-[11px] text-slate-500">
+                    <div className="mt-2 flex flex-wrap items-center justify-between gap-1 text-meta text-fg-3">
                       <span className="tabular-nums">
                         {uploadProgress?.phase === 'merging'
                           ? '分片已全部到达 · 服务器正在合并'
@@ -4482,73 +4420,66 @@ function App() {
                                 }`
                               : '等待浏览器开始传输…'}
                       </span>
-                      <span>已启用 4 路分片并行上传，可保持页面打开</span>
+                      <span>4 路分片并行上传</span>
                     </div>
                   </div>
                 )}
 
                 {phase === 'error' && uploadMessage && (
-                  <div className="mt-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-600">
+                  <div className="mt-3 rounded-sm bg-danger-soft px-3 py-2 text-body text-danger">
                     {uploadMessage}
                   </div>
                 )}
-              </div>
+              </motion.div>
             )}
 
             {phase === 'processing' && (
-              <div className="rounded-3xl border border-slate-200/70 bg-white/70 px-6 py-8 shadow-[0_1px_2px_rgba(15,23,42,0.04)] backdrop-blur-xl lg:px-8">
-                <div className="flex flex-wrap items-end justify-between gap-3">
+              <div className="rounded-lg bg-stage px-8 py-8 shadow-e2">
+                <div className="flex flex-wrap items-end justify-between gap-4">
                   <div className="min-w-0">
-                    <p className="text-xs font-medium uppercase tracking-[0.2em] text-slate-400">
-                      Preparing
-                    </p>
-                    <h2 className="mt-1 text-xl font-semibold tracking-tight text-slate-900">
+                    <h2 className="text-subtitle font-medium text-fg-1">
                       AI 正在整理你的课堂
                     </h2>
-                    <p className="mt-1.5 min-h-[1.25rem] text-sm text-slate-500">
+                    <p className="mt-1.5 min-h-[22px] text-body text-fg-2">
                       {processingMessage || '正在准备处理…'}
                     </p>
                   </div>
 
                   <div className="shrink-0 text-right">
-                    <p className="text-3xl font-semibold tabular-nums text-slate-900">
+                    <p className="text-display font-semibold tabular-nums text-fg-1">
                       {processingProgress}
-                      <span className="ml-0.5 text-base font-medium text-slate-400">
+                      <span className="ml-0.5 text-read font-medium text-fg-3">
                         %
                       </span>
                     </p>
                   </div>
                 </div>
 
-                <div className="mt-5 h-2.5 w-full overflow-hidden rounded-full bg-slate-100">
-                  <div
-                    className="h-full rounded-full bg-slate-900 transition-[width] duration-700 ease-out"
-                    style={{
-                      width: `${Math.max(processingProgress, 2)}%`,
-                    }}
+                <div className="mt-6 h-0.5 w-full overflow-hidden rounded-full bg-line-subtle">
+                  <motion.div
+                    className="h-full bg-accent"
+                    animate={{ width: `${Math.max(processingProgress, 2)}%` }}
+                    transition={SPRINGS.ui}
                   />
                 </div>
 
-                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
-                  <span>
+                <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-meta text-fg-3">
+                  <span className="tabular-nums">
                     {batchCount > 0
                       ? `共 ${batchCount} 个音频${selectedPpt ? ' · 已结合 PPT' : ''}`
                       : '正在合并整理'}
                     {asrSummary && asrSummary.total_chunks > 0
-                      ? ` · 语音转写分片 ${asrSummary.done_chunks}/${asrSummary.total_chunks}`
+                      ? ` · 转写分片 ${asrSummary.done_chunks}/${asrSummary.total_chunks}`
                       : ''}
                   </span>
-                  <div className="flex flex-wrap items-center gap-3">
-                    <span>长音频处理较慢，可先离开页面稍后再来看</span>
-                    <button
-                      type="button"
-                      onClick={() => void cancelProcessingTask()}
-                      disabled={cancellingTask}
-                      className="rounded-full border border-rose-200 bg-rose-50 px-3 py-1 text-xs font-medium text-rose-600 transition hover:border-rose-300 hover:bg-rose-100 disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                      {cancellingTask ? '正在取消…' : '取消任务'}
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void cancelProcessingTask()}
+                    disabled={cancellingTask}
+                    className="cursor-pointer text-ui text-fg-3 transition-colors hover:text-danger disabled:cursor-not-allowed disabled:opacity-45"
+                  >
+                    {cancellingTask ? '正在取消…' : '取消任务'}
+                  </button>
                 </div>
               </div>
             )}
@@ -4664,33 +4595,20 @@ function App() {
 
             {phase === 'failed' && (
               <div>
-                <div className="rounded-2xl border border-red-200 bg-red-50 p-6">
-                  <div className="flex flex-wrap items-center gap-2 text-red-600">
-                    <svg
-                      className="h-5 w-5"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2"
-                      aria-hidden="true"
-                    >
-                      <path
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        d="M6 18L18 6M6 6l12 12"
-                      />
-                    </svg>
-                    <span className="text-sm font-medium">处理失败</span>
+                <div className="rounded-lg border border-danger/30 bg-danger-soft p-6">
+                  <div className="flex items-center gap-2 text-danger">
+                    <Icon name="alert" className="h-5 w-5" />
+                    <span className="text-body font-semibold">处理失败</span>
                   </div>
 
-                  <p className="mt-3 whitespace-pre-wrap break-words text-sm leading-6 text-red-600">
+                  <p className="mt-3 whitespace-pre-wrap break-words text-body text-fg-1">
                     {uploadMessage}
                   </p>
 
                   {asrSummary && asrSummary.total_chunks > 0 && (
-                    <p className="mt-2 text-xs text-red-500/90">
+                    <p className="mt-2 text-meta text-fg-2">
                       已完成语音转写分片 {asrSummary.done_chunks}/
-                      {asrSummary.total_chunks}，点击下方「从断点继续重试」会自动跳过已转写分片，无需重传文件。
+                      {asrSummary.total_chunks}，点击下方「从断点继续重试」会自动跳过已转写分片。
                     </p>
                   )}
                 </div>
@@ -4701,7 +4619,7 @@ function App() {
                       type="button"
                       onClick={() => void retryFailedTask(taskId)}
                       disabled={retryingTaskId === taskId}
-                      className="rounded-full bg-[#f3c969] px-6 py-2.5 text-sm font-semibold text-slate-900 transition hover:bg-[#f7d47d] disabled:opacity-50"
+                      className="cursor-pointer rounded-sm bg-accent px-5 py-2.5 text-ui font-semibold text-on-accent transition-colors hover:bg-accent-hover disabled:opacity-45"
                     >
                       {retryingTaskId === taskId
                         ? '正在恢复断点…'
@@ -4711,7 +4629,7 @@ function App() {
                   <button
                     type="button"
                     onClick={resetFlow}
-                    className="rounded-full bg-slate-900 px-6 py-2.5 text-sm font-medium text-white transition hover:bg-slate-700"
+                    className="cursor-pointer rounded-sm bg-surface-2 px-5 py-2.5 text-ui font-medium text-fg-1 shadow-e1 transition-colors hover:bg-surface-3"
                   >
                     重新上传
                   </button>
@@ -4721,177 +4639,166 @@ function App() {
 
             {phase !== 'completed' && (
               <section className="mt-8 pb-4">
-              <div className="flex items-end justify-between gap-4">
-                <div>
-                  <h2 className="text-base font-semibold text-slate-900">
-                    历史记录
-                  </h2>
-                  <p className="mt-0.5 text-xs text-slate-400">
-                    最近 20 条任务，点击可查看历史结果
-                  </p>
+                <div className="flex items-end justify-between gap-4">
+                  <div>
+                    <h2 className="text-read font-semibold text-fg-1">
+                      历史记录
+                    </h2>
+                    <p className="mt-0.5 text-meta text-fg-3">
+                      最近 20 条任务，点击可继续学习
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void openFavorites('favorites')}
+                      className="shrink-0 cursor-pointer rounded-sm bg-surface-2 px-3 py-1.5 text-meta font-medium text-fg-2 shadow-e1 transition-colors hover:bg-surface-3 hover:text-fg-1"
+                    >
+                      我的收藏夹
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void loadHistory()}
+                      disabled={historyLoading}
+                      className="shrink-0 cursor-pointer rounded-sm bg-surface-2 px-3 py-1.5 text-meta font-medium text-fg-2 shadow-e1 transition-colors hover:bg-surface-3 hover:text-fg-1 disabled:cursor-not-allowed disabled:opacity-45"
+                    >
+                      {historyLoading ? '刷新中…' : '刷新'}
+                    </button>
+                  </div>
                 </div>
 
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => void openFavorites('favorites')}
-                    className="shrink-0 rounded-full border border-slate-200 bg-white/80 px-3 py-1 text-xs font-medium text-slate-700 transition hover:border-slate-300 hover:text-slate-900"
-                  >
-                    📁 我的收藏夹
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void loadHistory()}
-                    disabled={historyLoading}
-                    className="shrink-0 rounded-full border border-slate-200 bg-white/70 px-3 py-1 text-xs font-medium text-slate-500 transition hover:border-slate-300 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    {historyLoading ? '刷新中…' : '刷新'}
-                  </button>
-                </div>
-              </div>
+                {historyError && (
+                  <div className="mt-3 rounded-sm bg-danger-soft px-3 py-2 text-meta text-danger">
+                    {historyError}
+                  </div>
+                )}
 
-              {historyError && (
-                <div className="mt-3 rounded-lg bg-red-50 px-3 py-2 text-xs text-red-600">
-                  {historyError}
-                </div>
-              )}
+                {historyLoading && history.length === 0 ? (
+                  <div className="mt-4 flex items-center justify-center gap-2 rounded-lg bg-surface-1 px-4 py-8 text-ui text-fg-3">
+                    正在加载历史记录…
+                  </div>
+                ) : history.length === 0 ? (
+                  <div className="mt-4 rounded-lg border border-dashed border-line bg-surface-1 px-4 py-8 text-center text-ui text-fg-3">
+                    暂无历史记录，上传一段录音开始体验吧
+                  </div>
+                ) : (
+                  <div className="mt-4 overflow-hidden rounded-lg border border-line-subtle bg-surface-1">
+                    <ul className="divide-y divide-line-subtle">
+                      {history.map((item) => {
+                        const isActive = item.task_id === taskId
 
-              {historyLoading && history.length === 0 ? (
-                <div className="mt-4 flex items-center justify-center gap-2 rounded-3xl border border-slate-200/70 bg-white/60 px-4 py-8 text-sm text-slate-400 backdrop-blur-xl">
-                  <span className="h-4 w-4 animate-spin rounded-full border-2 border-slate-200 border-t-slate-500" />
-                  正在加载历史记录…
-                </div>
-              ) : history.length === 0 ? (
-                <div className="mt-4 rounded-3xl border border-dashed border-slate-300/80 bg-white/50 px-4 py-8 text-center text-sm text-slate-400 backdrop-blur-xl">
-                  暂无历史记录，上传一段录音开始体验吧
-                </div>
-              ) : (
-                <div className="mt-4 overflow-hidden rounded-3xl border border-slate-200/70 bg-white/70 backdrop-blur-xl">
-                  <ul className="divide-y divide-slate-100">
-                    {history.map((item) => {
-                      const isActive = item.task_id === taskId
-
-                      return (
-                        <li
-                          key={item.task_id}
-                          className={`flex items-center gap-2 transition ${
-                            isActive ? 'bg-slate-100/70' : 'hover:bg-slate-50'
-                          }`}
-                        >
-                          <button
-                            type="button"
-                            onClick={() => void openHistoryTask(item.task_id)}
-                            className="flex min-w-0 flex-1 items-center gap-3 px-4 py-3 text-left"
+                        return (
+                          <li
+                            key={item.task_id}
+                            className={`flex items-center gap-2 transition-colors ${
+                              isActive ? 'bg-surface-3' : 'hover:bg-surface-2'
+                            }`}
                           >
-                            <div className="min-w-0 flex-1">
-                              <div className="flex items-center gap-2">
-                                <span className="truncate text-sm font-medium text-slate-700">
-                                  {item.course_name?.trim() || item.filename}
-                                </span>
-                                <StatusBadge status={item.status} />
-                                {item.folder_name && (
-                                  <span className="shrink-0 rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-medium text-amber-800">
-                                    📁 {item.folder_name}
-                                  </span>
-                                )}
-                              </div>
-                              <div className="mt-1 flex flex-wrap items-center gap-2.5 text-xs text-slate-400">
-                                {item.subject && (
-                                  <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-600">
-                                    {item.subject}
-                                  </span>
-                                )}
-                                <span>{formatDateTime(item.created_at)}</span>
-                                {item.course_name?.trim() && (
-                                  <span className="max-w-[180px] truncate text-[11px]">
-                                    {item.filename}
-                                  </span>
-                                )}
-                              </div>
-                            </div>
-
-                            <svg
-                              className="h-4 w-4 shrink-0 text-slate-300"
-                              viewBox="0 0 24 24"
-                              fill="none"
-                              stroke="currentColor"
-                              strokeWidth="2"
-                              aria-hidden="true"
-                            >
-                              <path
-                                strokeLinecap="round"
-                                strokeLinejoin="round"
-                                d="m8.25 4.5 7.5 7.5-7.5 7.5"
-                              />
-                            </svg>
-                          </button>
-
-                          {item.status === 'completed' && (
-                            <div className="mr-3 flex shrink-0 items-center gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  openCourseFavoriteConfirm(
-                                    item.task_id,
-                                    item.course_name?.trim() ||
-                                      item.subject?.trim() ||
-                                      item.filename,
-                                    item.subject?.trim() || '通用课程',
-                                    `${item.course_name || item.subject || ''}（${item.filename}）`,
-                                  )
-                                }
-                                className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
-                                  item.is_course_favorited
-                                    ? 'border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100'
-                                    : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:text-slate-900'
-                                }`}
-                              >
-                                {item.is_course_favorited
-                                  ? '★ 已收藏'
-                                  : '☆ 收藏课程'}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  openMindmapModal(
-                                    item.task_id,
-                                    item.course_name?.trim() || item.filename,
-                                  )
-                                }
-                                className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-amber-300/70 bg-amber-50 px-2.5 py-1 text-[11px] font-medium text-amber-800 transition hover:bg-amber-100"
-                              >
-                                <span
-                                  className={`h-1.5 w-1.5 rounded-full ${
-                                    item.has_mindmap
-                                      ? 'bg-emerald-500'
-                                      : 'bg-amber-400'
-                                  }`}
-                                />
-                                查看思维导图
-                              </button>
-                            </div>
-                          )}
-
-                          {(item.status === 'failed' ||
-                            item.status === 'cancelled') && (
                             <button
                               type="button"
-                              onClick={() => void retryFailedTask(item.task_id)}
-                              disabled={retryingTaskId === item.task_id}
-                              className="mr-3 shrink-0 rounded-full border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11px] font-medium text-amber-800 transition hover:bg-amber-100 disabled:opacity-50"
+                              onClick={() => void openHistoryTask(item.task_id)}
+                              className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 px-4 py-3 text-left"
                             >
-                              {retryingTaskId === item.task_id
-                                ? '重试中…'
-                                : '断点重试'}
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-2">
+                                  <span className="truncate text-body font-medium text-fg-1">
+                                    {item.course_name?.trim() || item.filename}
+                                  </span>
+                                  <StatusBadge status={item.status} />
+                                  {item.folder_name && (
+                                    <span className="shrink-0 rounded-xs bg-accent-soft px-2 py-0.5 text-meta text-accent">
+                                      {item.folder_name}
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="mt-1 flex flex-wrap items-center gap-2.5 text-meta text-fg-3">
+                                  {item.subject && (
+                                    <span className="rounded-xs bg-surface-3 px-1.5 py-0.5 text-meta text-fg-2">
+                                      {item.subject}
+                                    </span>
+                                  )}
+                                  <span className="tabular-nums">
+                                    {formatDateTime(item.created_at)}
+                                  </span>
+                                  {item.course_name?.trim() && (
+                                    <span className="max-w-[180px] truncate text-meta">
+                                      {item.filename}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+
+                              <Icon
+                                name="chevron-right"
+                                className="text-fg-3"
+                              />
                             </button>
-                          )}
-                        </li>
-                      )
-                    })}
-                  </ul>
-                </div>
-              )}
-            </section>
+
+                            {item.status === 'completed' && (
+                              <div className="mr-3 flex shrink-0 items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    openCourseFavoriteConfirm(
+                                      item.task_id,
+                                      item.course_name?.trim() ||
+                                        item.subject?.trim() ||
+                                        item.filename,
+                                      item.subject?.trim() || '通用课程',
+                                      `${item.course_name || item.subject || ''}（${item.filename}）`,
+                                    )
+                                  }
+                                  className={`inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-xs px-2.5 py-1 text-meta font-medium transition-colors ${
+                                    item.is_course_favorited
+                                      ? 'bg-accent-soft text-accent'
+                                      : 'bg-surface-2 text-fg-2 hover:bg-surface-3 hover:text-fg-1'
+                                  }`}
+                                >
+                                  {item.is_course_favorited ? '已收藏' : '收藏课程'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    openMindmapModal(
+                                      item.task_id,
+                                      item.course_name?.trim() || item.filename,
+                                    )
+                                  }
+                                  className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-xs bg-surface-2 px-2.5 py-1 text-meta font-medium text-fg-2 transition-colors hover:bg-surface-3 hover:text-fg-1"
+                                >
+                                  <span
+                                    className={`h-1.5 w-1.5 rounded-full ${
+                                      item.has_mindmap
+                                        ? 'bg-success'
+                                        : 'bg-accent'
+                                    }`}
+                                  />
+                                  思维导图
+                                </button>
+                              </div>
+                            )}
+
+                            {(item.status === 'failed' ||
+                              item.status === 'cancelled') && (
+                              <button
+                                type="button"
+                                onClick={() => void retryFailedTask(item.task_id)}
+                                disabled={retryingTaskId === item.task_id}
+                                className="mr-3 shrink-0 cursor-pointer rounded-xs bg-accent-soft px-2.5 py-1 text-meta font-medium text-accent transition-colors hover:bg-accent hover:text-on-accent disabled:opacity-45"
+                              >
+                                {retryingTaskId === item.task_id
+                                  ? '重试中…'
+                                  : '断点重试'}
+                              </button>
+                            )}
+                          </li>
+                        )
+                      })}
+                    </ul>
+                  </div>
+                )}
+              </section>
             )}
           </div>
         </section>

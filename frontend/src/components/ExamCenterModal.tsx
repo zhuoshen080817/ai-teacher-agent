@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
+import { motion } from 'motion/react'
+import { SPRINGS } from '../styles/tokens'
 import { formatDateTime } from '../lib/dateTime'
 import MarkdownView from './MarkdownView'
 
@@ -161,18 +163,18 @@ const SOURCE_LABELS: Record<string, string> = {
 function getPriorityBadgeClass(tier: string | undefined): string {
   switch (tier) {
     case '极端高危题':
-      return 'border border-red-200 bg-red-50 text-red-700'
+      return 'border border-danger/40 bg-danger-soft text-danger'
     case '难题做对巩固':
     case '高阶难题':
-      return 'border border-indigo-200 bg-indigo-50 text-indigo-700'
+      return 'border border-accent/40 bg-accent-soft text-accent'
     case '累计高频错题':
-      return 'border border-orange-200 bg-orange-50 text-orange-700'
+      return 'border border-accent/40 bg-accent-soft text-accent'
     case '易错题':
-      return 'border border-amber-200 bg-amber-50 text-amber-800'
+      return 'border border-accent/40 bg-accent-soft text-accent'
     case '多知识点综合题':
-      return 'border border-sky-200 bg-sky-50 text-sky-700'
+      return 'border border-accent/40 bg-accent-soft text-accent'
     default:
-      return 'border border-slate-200 bg-slate-100 text-slate-600'
+      return 'border border-line-subtle bg-surface-2 text-fg-2'
   }
 }
 
@@ -183,7 +185,7 @@ function renderInlineCode(text: string) {
       return (
         <code
           key={`ec-${idx}`}
-          className="code-no-ligatures mx-0.5 rounded bg-slate-200/80 px-1.5 py-0.5 font-mono text-[0.9em] text-slate-900"
+          className="code-no-ligatures mx-0.5 rounded-xs bg-surface-3 px-1.5 py-0.5 font-mono text-meta text-fg-1"
         >
           {part.slice(1, -1)}
         </code>
@@ -586,32 +588,37 @@ function ExamCenterContent({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-2.5 backdrop-blur-sm sm:p-4"
+      className="modal-scrim fixed inset-0 z-modal flex items-center justify-center p-2.5 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label="题库与模拟考试中心"
     >
-      <div className="flex h-[92vh] w-full max-w-6xl flex-col overflow-hidden rounded-3xl border border-slate-200 bg-[#f7f7f5] shadow-2xl">
+      <motion.div
+        initial={{ opacity: 0, scale: 0.96 }}
+        animate={{ opacity: 1, scale: 1 }}
+        transition={SPRINGS.ui}
+        className="flex h-[92vh] w-full max-w-6xl flex-col overflow-hidden rounded-lg bg-surface-1 text-fg-1 shadow-e3"
+      >
         {/* 顶栏导航 */}
-        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/80 bg-white/90 px-5 py-3 backdrop-blur-xl">
+        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-line-subtle bg-surface-2 px-5 py-3 ">
           <div className="flex flex-wrap items-center gap-3">
             <div>
-              <h2 className="text-base font-semibold text-slate-900">
+              <h2 className="text-read font-semibold text-fg-1">
                 题库与模拟考试中心
               </h2>
-              <p className="text-[11px] text-slate-400">
+              <p className="text-meta text-fg-3">
                 按考试规格智能组卷 · MistakeRecord 错题追踪 · 针对性变式巩固
               </p>
             </div>
 
-            <div className="inline-flex flex-wrap rounded-full border border-slate-200 bg-slate-100/80 p-1">
+            <div className="inline-flex flex-wrap rounded-full border border-line-subtle bg-surface-2 p-1">
               <button
                 type="button"
                 onClick={() => setActiveTab('create')}
-                className={`rounded-full px-3 py-1 text-xs font-medium transition ${
+                className={`rounded-full px-3 py-1 text-meta font-medium transition ${
                   activeTab === 'create'
-                    ? 'bg-slate-900 text-white shadow-sm'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-accent text-fg-1 shadow-e1'
+                    : 'text-fg-2 hover:text-on-accent'
                 }`}
               >
                 开始新测试
@@ -619,10 +626,10 @@ function ExamCenterContent({
               <button
                 type="button"
                 onClick={() => setActiveTab('mistakes')}
-                className={`rounded-full px-3 py-1 text-xs font-medium transition ${
+                className={`rounded-full px-3 py-1 text-meta font-medium transition ${
                   activeTab === 'mistakes'
-                    ? 'bg-slate-900 text-white shadow-sm'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-accent text-fg-1 shadow-e1'
+                    : 'text-fg-2 hover:text-on-accent'
                 }`}
               >
                 错题追踪本 ({mistakes.length})
@@ -630,10 +637,10 @@ function ExamCenterContent({
               <button
                 type="button"
                 onClick={() => setActiveTab('analysis')}
-                className={`rounded-full px-3 py-1 text-xs font-medium transition ${
+                className={`rounded-full px-3 py-1 text-meta font-medium transition ${
                   activeTab === 'analysis'
-                    ? 'bg-slate-900 text-white shadow-sm'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-accent text-fg-1 shadow-e1'
+                    : 'text-fg-2 hover:text-on-accent'
                 }`}
               >
                 错因诊断 / 急救包
@@ -641,10 +648,10 @@ function ExamCenterContent({
               <button
                 type="button"
                 onClick={() => setActiveTab('exams')}
-                className={`rounded-full px-3 py-1 text-xs font-medium transition ${
+                className={`rounded-full px-3 py-1 text-meta font-medium transition ${
                   activeTab === 'exams'
-                    ? 'bg-slate-900 text-white shadow-sm'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-accent text-fg-1 shadow-e1'
+                    : 'text-fg-2 hover:text-on-accent'
                 }`}
               >
                 模拟考场 / 试卷 ({exams.length})
@@ -656,14 +663,14 @@ function ExamCenterContent({
             <button
               type="button"
               onClick={() => setReloadTick((tick) => tick + 1)}
-              className="rounded-full border border-slate-200 bg-white px-3 py-1 text-xs font-medium text-slate-600 transition hover:border-slate-300 hover:text-slate-900"
+              className="rounded-full border border-line-subtle bg-surface-2 px-3 py-1 text-meta font-medium text-fg-2 transition hover:border-line-subtle hover:text-fg-1"
             >
               刷新数据
             </button>
             <button
               type="button"
               onClick={onClose}
-              className="rounded-full border border-slate-200 bg-white px-3.5 py-1 text-xs font-medium text-slate-700 transition hover:border-slate-300 hover:bg-slate-50"
+              className="rounded-full border border-line-subtle bg-surface-2 px-3.5 py-1 text-meta font-medium text-fg-2 transition hover:border-line-subtle hover:bg-surface-2"
             >
               关闭 Esc
             </button>
@@ -671,7 +678,7 @@ function ExamCenterContent({
         </header>
 
         {actionError && (
-          <div className="border-b border-red-200 bg-red-50 px-5 py-2 text-xs text-red-700">
+          <div className="border-b border-danger/40 bg-danger-soft px-5 py-2 text-meta text-danger">
             {actionError}
           </div>
         )}
@@ -681,12 +688,12 @@ function ExamCenterContent({
           <div className="flex-1 overflow-y-auto p-5">
             <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
               <div className="space-y-5 lg:col-span-8">
-                <section className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm">
+                <section className="rounded-md border border-line-subtle bg-surface-2 p-5 shadow-e1">
                   <div className="flex items-center justify-between gap-2">
-                    <h3 className="text-sm font-semibold text-slate-900">
+                    <h3 className="text-body font-semibold text-fg-1">
                       1. 选择考试类型
                     </h3>
-                    <span className="text-xs text-slate-400">
+                    <span className="text-meta text-fg-3">
                       不同规格自动调整题量与压轴深度
                     </span>
                   </div>
@@ -699,27 +706,27 @@ function ExamCenterContent({
                           key={card.value}
                           type="button"
                           onClick={() => setSelectedExamType(card.value)}
-                          className={`rounded-2xl border p-4 text-left transition ${
+                          className={`rounded-md border p-4 text-left transition ${
                             active
-                              ? 'border-amber-400 bg-amber-50/70 shadow-sm ring-1 ring-amber-300'
-                              : 'border-slate-200 bg-slate-50/50 hover:border-slate-300 hover:bg-white'
+                              ? 'border-accent/40 bg-accent-soft shadow-e1 ring-1 ring-line-strong'
+                              : 'border-line-subtle bg-surface-2 hover:border-line-subtle hover:bg-surface-2'
                           }`}
                         >
                           <div className="flex items-center justify-between gap-2">
-                            <span className="text-sm font-semibold text-slate-900">
+                            <span className="text-body font-semibold text-fg-1">
                               {card.value}
                             </span>
                             <span
-                              className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                              className={`rounded-full px-2 py-0.5 text-meta font-medium ${
                                 active
-                                  ? 'bg-[#f3c969] text-slate-900'
-                                  : 'bg-slate-200/70 text-slate-600'
+                                  ? 'bg-accent text-on-accent'
+                                  : 'bg-surface-3 text-fg-2'
                               }`}
                             >
                               {card.questionRange} · {card.badge}
                             </span>
                           </div>
-                          <p className="mt-2 text-xs leading-5 text-slate-500">
+                          <p className="mt-2 text-meta leading-5 text-fg-3">
                             {card.summary}
                           </p>
                         </button>
@@ -728,12 +735,12 @@ function ExamCenterContent({
                   </div>
                 </section>
 
-                <section className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm">
+                <section className="rounded-md border border-line-subtle bg-surface-2 p-5 shadow-e1">
                   <div className="flex items-center justify-between gap-2">
-                    <h3 className="text-sm font-semibold text-slate-900">
+                    <h3 className="text-body font-semibold text-fg-1">
                       2. 选择关联课程（可多选历史课程笔记合并出题）
                     </h3>
-                    <span className="text-xs text-slate-500">
+                    <span className="text-meta text-fg-3">
                       已选 {selectedTaskIds.length} 门课程
                     </span>
                   </div>
@@ -744,10 +751,10 @@ function ExamCenterContent({
                       return (
                         <label
                           key={course.task_id}
-                          className={`flex cursor-pointer items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-sm transition ${
+                          className={`flex cursor-pointer items-center justify-between gap-3 rounded-sm border px-3.5 py-2.5 text-body transition ${
                             checked
-                              ? 'border-slate-900 bg-slate-900/5'
-                              : 'border-slate-200 hover:border-slate-300'
+                              ? 'border-accent bg-accent'
+                              : 'border-line-subtle hover:border-line-subtle'
                           }`}
                         >
                           <div className="flex min-w-0 items-center gap-2.5">
@@ -757,14 +764,14 @@ function ExamCenterContent({
                               onChange={() =>
                                 toggleCourseSelection(course.task_id)
                               }
-                              className="h-4 w-4 rounded border-slate-300 accent-slate-900"
+                              className="h-4 w-4 rounded-xs border-line-subtle accent-slate-900"
                             />
-                            <span className="truncate font-medium text-slate-800">
+                            <span className="truncate font-medium text-fg-1">
                               {course.filename}
                             </span>
                           </div>
-                          <div className="flex shrink-0 items-center gap-2 text-xs text-slate-400">
-                            <span className="rounded-full bg-slate-100 px-2 py-0.5 text-slate-600">
+                          <div className="flex shrink-0 items-center gap-2 text-meta text-fg-3">
+                            <span className="rounded-full bg-surface-2 px-2 py-0.5 text-fg-2">
                               {course.subject?.trim() || '通用课程'}
                             </span>
                             <span>
@@ -778,10 +785,10 @@ function ExamCenterContent({
                     })}
                   </div>
 
-                  <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
-                    <p className="text-xs text-slate-500">
+                  <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-line-subtle pt-4">
+                    <p className="text-meta text-fg-3">
                       当前配置：
-                      <strong className="text-slate-800">
+                      <strong className="text-fg-1">
                         {selectedExamType}
                       </strong>
                       ，基于所选课程全部笔记生成 5–10 道题
@@ -790,7 +797,7 @@ function ExamCenterContent({
                       type="button"
                       onClick={() => void handleGenerateExam()}
                       disabled={generatingExam || selectedTaskIds.length === 0}
-                      className="rounded-full bg-slate-900 px-6 py-2.5 text-sm font-semibold text-white transition hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-50"
+                      className="rounded-full bg-accent px-6 py-2.5 text-body font-semibold text-on-accent transition hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       {generatingExam ? 'AI 正在命题组卷…' : '立即生成试卷'}
                     </button>
@@ -800,16 +807,16 @@ function ExamCenterContent({
 
               {/* 右侧：错题联动快捷入口 + 最近考卷 */}
               <div className="space-y-4 lg:col-span-4">
-                <section className="rounded-2xl border border-amber-200 bg-gradient-to-br from-[#0f1114] to-[#1a1f28] p-5 text-white shadow-md">
-                  <span className="inline-flex rounded-full border border-[#f3c969]/40 bg-[#f3c969]/15 px-2.5 py-0.5 text-[11px] font-medium text-[#f3c969]">
+                <section className="rounded-md border border-accent/40 bg-stage p-5 text-fg-1 shadow-e1">
+                  <span className="inline-flex rounded-full border border-accent/40 bg-accent-soft px-2.5 py-0.5 text-meta font-medium text-accent">
                     错题靶向强化
                   </span>
-                  <h3 className="mt-2.5 text-base font-semibold text-white">
+                  <h3 className="mt-2.5 text-read font-semibold text-fg-1">
                     错题联动变式训练
                   </h3>
-                  <p className="mt-1.5 text-xs leading-5 text-slate-300">
+                  <p className="mt-1.5 text-meta leading-5 text-fg-3">
                     系统已追踪到{' '}
-                    <strong className="text-[#f3c969]">{mistakes.length}</strong>{' '}
+                    <strong className="text-accent">{mistakes.length}</strong>{' '}
                     条历史错题记录。点击下方按钮，AI 将提取所有历史错因，生成 5
                     道全新变式题帮你彻底扫盲。
                   </p>
@@ -817,7 +824,7 @@ function ExamCenterContent({
                     type="button"
                     onClick={() => void handlePracticeMistakes()}
                     disabled={practicingMistakes || mistakes.length === 0}
-                    className="mt-4 w-full rounded-full bg-[#f3c969] px-4 py-2.5 text-xs font-semibold text-slate-900 transition hover:bg-[#f7d47d] disabled:cursor-not-allowed disabled:opacity-45"
+                    className="mt-4 w-full rounded-full bg-accent px-4 py-2.5 text-meta font-semibold text-on-accent transition hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-45"
                   >
                     {practicingMistakes
                       ? '正在针对错题出变式卷…'
@@ -827,24 +834,24 @@ function ExamCenterContent({
                   </button>
                 </section>
 
-                <section className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm">
+                <section className="rounded-md border border-line-subtle bg-surface-2 p-4 shadow-e1">
                   <div className="flex items-center justify-between">
-                    <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                    <h3 className="text-meta font-semibold uppercase tracking-wider text-fg-3">
                       最近试卷记录
                     </h3>
                     <button
                       type="button"
                       onClick={() => setActiveTab('exams')}
-                      className="text-xs font-medium text-slate-600 hover:text-slate-900"
+                      className="text-meta font-medium text-fg-2 hover:text-fg-1"
                     >
                       查看全部
                     </button>
                   </div>
                   <div className="mt-3 space-y-2">
                     {examsLoading ? (
-                      <p className="text-xs text-slate-400">正在加载试卷…</p>
+                      <p className="text-meta text-fg-3">正在加载试卷…</p>
                     ) : exams.length === 0 ? (
-                      <p className="text-xs text-slate-400">
+                      <p className="text-meta text-fg-3">
                         暂无历史试卷，选好课程马上生成第一份吧
                       </p>
                     ) : (
@@ -853,21 +860,21 @@ function ExamCenterContent({
                           key={item.id}
                           type="button"
                           onClick={() => void openExamDetail(item.id)}
-                          className="flex w-full items-center justify-between gap-2 rounded-xl border border-slate-100 bg-slate-50/70 px-3 py-2 text-left transition hover:border-slate-300 hover:bg-white"
+                          className="flex w-full items-center justify-between gap-2 rounded-sm border border-line-subtle bg-surface-2 px-3 py-2 text-left transition hover:border-line-subtle hover:bg-surface-2"
                         >
                           <div className="min-w-0">
-                            <p className="truncate text-xs font-medium text-slate-800">
+                            <p className="truncate text-meta font-medium text-fg-1">
                               {item.title}
                             </p>
-                            <p className="mt-0.5 text-[11px] text-slate-400">
+                            <p className="mt-0.5 text-meta text-fg-3">
                               {formatDateTime(item.created_at)}
                             </p>
                           </div>
                           <span
-                            className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                            className={`shrink-0 rounded-full px-2 py-0.5 text-meta font-medium ${
                               item.status === 'submitted'
-                                ? 'bg-emerald-50 text-emerald-700'
-                                : 'bg-amber-50 text-amber-700'
+                                ? 'bg-success-soft text-success'
+                                : 'bg-accent-soft text-accent'
                             }`}
                           >
                             {item.status === 'submitted'
@@ -887,17 +894,17 @@ function ExamCenterContent({
         {/* 标签页 2：错题追踪本 */}
         {activeTab === 'mistakes' && (
           <div className="flex flex-1 flex-col overflow-hidden">
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/70 bg-white/75 px-5 py-3">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line-subtle bg-surface-2 px-5 py-3">
               <div className="flex flex-wrap items-center gap-1.5">
                 {mistakeSubjects.map((subj) => (
                   <button
                     key={subj}
                     type="button"
                     onClick={() => setMistakeSubjectFilter(subj)}
-                    className={`rounded-full px-3 py-1 text-xs font-medium transition ${
+                    className={`rounded-full px-3 py-1 text-meta font-medium transition ${
                       mistakeSubjectFilter === subj
-                        ? 'bg-slate-900 text-white'
-                        : 'border border-slate-200 bg-white text-slate-600 hover:border-slate-300'
+                        ? 'bg-accent text-on-accent'
+                        : 'border border-line-subtle bg-surface-2 text-fg-2 hover:border-line-subtle'
                     }`}
                   >
                     {subj}
@@ -909,7 +916,7 @@ function ExamCenterContent({
                 type="button"
                 onClick={() => void handlePracticeMistakes()}
                 disabled={practicingMistakes || filteredMistakes.length === 0}
-                className="rounded-full bg-[#f3c969] px-4 py-1.5 text-xs font-semibold text-slate-900 transition hover:bg-[#f7d47d] disabled:cursor-not-allowed disabled:opacity-45"
+                className="rounded-full bg-accent px-4 py-1.5 text-meta font-semibold text-on-accent transition hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-45"
               >
                 {practicingMistakes
                   ? '正在生成变式题…'
@@ -919,15 +926,15 @@ function ExamCenterContent({
 
             <div className="flex-1 overflow-y-auto p-5">
               {mistakesLoading ? (
-                <div className="flex h-full items-center justify-center text-sm text-slate-400">
+                <div className="flex h-full items-center justify-center text-body text-fg-3">
                   正在加载错题记录…
                 </div>
               ) : filteredMistakes.length === 0 ? (
-                <div className="flex h-full flex-col items-center justify-center gap-2 text-center text-slate-400">
-                  <p className="text-sm font-medium text-slate-600">
+                <div className="flex h-full flex-col items-center justify-center gap-2 text-center text-fg-3">
+                  <p className="text-body font-medium text-fg-2">
                     当前暂无错题记录
                   </p>
-                  <p className="text-xs">
+                  <p className="text-meta">
                     随堂小测或模拟考试做错的题目会自动沉淀到这里，随时可一键生成 5
                     道变式题强化。
                   </p>
@@ -941,14 +948,14 @@ function ExamCenterContent({
                     return (
                     <article
                       key={item.id}
-                      className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm"
+                      className="rounded-md border border-line-subtle bg-surface-2 p-4 shadow-e1"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex flex-wrap items-center gap-2 text-xs">
-                          <span className="rounded-full bg-slate-900 px-2.5 py-0.5 font-medium text-white">
+                        <div className="flex flex-wrap items-center gap-2 text-meta">
+                          <span className="rounded-full bg-accent px-2.5 py-0.5 font-medium text-on-accent">
                             {item.subject}
                           </span>
-                          <span className="rounded-full bg-amber-50 px-2.5 py-0.5 text-amber-800">
+                          <span className="rounded-full bg-accent-soft px-2.5 py-0.5 text-accent">
                             {SOURCE_LABELS[item.source] ?? item.source}
                           </span>
                           {typeof item.weight === 'number' && (
@@ -963,28 +970,28 @@ function ExamCenterContent({
                           )}
                           {(typeof item.wrong_count === 'number' ||
                             typeof item.correct_count === 'number') && (
-                            <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] text-slate-600">
+                            <span className="rounded-full bg-surface-2 px-2 py-0.5 text-meta text-fg-2">
                               错 {item.wrong_count ?? 0} 次 / 对{' '}
                               {item.correct_count ?? 0} 次
                             </span>
                           )}
                           {item.is_hard && (
-                            <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-700">
+                            <span className="rounded-full bg-accent-soft px-2 py-0.5 text-meta font-medium text-accent">
                               难题
                             </span>
                           )}
                           {item.is_error_prone && (
-                            <span className="rounded-full bg-rose-50 px-2 py-0.5 text-[11px] font-medium text-rose-700">
+                            <span className="rounded-full bg-danger-soft px-2 py-0.5 text-meta font-medium text-danger">
                               易错题
                             </span>
                           )}
                           {item.knowledge_points &&
                             item.knowledge_points.length >= 2 && (
-                              <span className="rounded-full bg-sky-50 px-2 py-0.5 text-[11px] font-medium text-sky-700">
+                              <span className="rounded-full bg-accent-soft px-2 py-0.5 text-meta font-medium text-accent">
                                 多知识点({item.knowledge_points.length})
                               </span>
                             )}
-                          <span className="text-slate-400">
+                          <span className="text-fg-3">
                             {formatDateTime(item.created_at)}
                           </span>
                         </div>
@@ -994,14 +1001,14 @@ function ExamCenterContent({
                             <button
                               type="button"
                               onClick={() => void handleDeleteMistake(item.id)}
-                              className="rounded-full bg-emerald-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-emerald-700"
+                              className="rounded-full bg-success-soft px-2.5 py-1 text-meta font-medium text-fg-1 hover:bg-success-soft"
                             >
                               确认已掌握移除
                             </button>
                             <button
                               type="button"
                               onClick={() => setConfirmDeleteId(null)}
-                              className="rounded-full border border-slate-200 px-2.5 py-1 text-[11px] text-slate-500 hover:text-slate-800"
+                              className="rounded-full border border-line-subtle px-2.5 py-1 text-meta text-fg-3 hover:text-fg-1"
                             >
                               取消
                             </button>
@@ -1010,14 +1017,14 @@ function ExamCenterContent({
                           <button
                             type="button"
                             onClick={() => setConfirmDeleteId(item.id)}
-                            className="rounded-full border border-slate-200 px-3 py-1 text-[11px] font-medium text-slate-500 transition hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-700"
+                            className="rounded-full border border-line-subtle px-3 py-1 text-meta font-medium text-fg-3 transition hover:border-success/40 hover:bg-success-soft hover:text-success"
                           >
                             已掌握移除
                           </button>
                         )}
                       </div>
 
-                      <p className="mt-3 text-sm font-medium leading-6 text-slate-900">
+                      <p className="mt-3 text-body font-medium leading-6 text-fg-1">
                         {renderInlineCode(item.question)}
                       </p>
 
@@ -1026,7 +1033,7 @@ function ExamCenterContent({
                           {item.options.map((opt, idx) => (
                             <div
                               key={`${item.id}-opt-${idx}`}
-                              className="rounded-lg border border-slate-100 bg-slate-50 px-3 py-1.5 text-xs text-slate-700"
+                              className="rounded-sm border border-line-subtle bg-surface-2 px-3 py-1.5 text-meta text-fg-2"
                             >
                               {renderInlineCode(opt)}
                             </div>
@@ -1034,32 +1041,32 @@ function ExamCenterContent({
                         </div>
                       )}
 
-                      <div className="mt-3 flex flex-wrap items-center gap-3 text-xs">
+                      <div className="mt-3 flex flex-wrap items-center gap-3 text-meta">
                         {item.last_is_correct &&
                         (item.wrong_count ?? 0) === 0 ? (
-                          <span className="rounded-md bg-indigo-50 px-2.5 py-1 font-medium text-indigo-700">
+                          <span className="rounded-md bg-accent-soft px-2.5 py-1 font-medium text-accent">
                             高阶巩固（已做对：{item.user_answer || item.correct_answer || '正确'}）
                           </span>
                         ) : (
-                          <span className="rounded-md bg-red-50 px-2.5 py-1 font-medium text-red-700">
+                          <span className="rounded-md bg-danger-soft px-2.5 py-1 font-medium text-danger">
                             你的错选：{item.user_answer || '未作答'}
                           </span>
                         )}
-                        <span className="rounded-md bg-emerald-50 px-2.5 py-1 font-medium text-emerald-700">
+                        <span className="rounded-md bg-success-soft px-2.5 py-1 font-medium text-success">
                           正确答案：{item.correct_answer || '待核实'}
                         </span>
                       </div>
 
                       {(parsedAnalysis.tags.length > 0 || parsedAnalysis.body) && (
-                        <div className="mt-2.5 rounded-xl border border-amber-200/70 bg-amber-50/50 px-3 py-2 text-xs leading-5 text-slate-700">
+                        <div className="mt-2.5 rounded-sm border border-accent/40 bg-accent-soft px-3 py-2 text-meta leading-5 text-fg-2">
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="font-semibold text-amber-900">
+                            <span className="font-semibold text-accent">
                               错因分析：
                             </span>
                             {parsedAnalysis.tags.map((tag) => (
                               <span
                                 key={`${item.id}-${tag}`}
-                                className="rounded-full border border-amber-300/80 bg-[#f3c969]/35 px-2 py-0.5 text-[11px] font-semibold text-amber-950"
+                                className="rounded-full border border-accent/40 bg-accent-soft px-2 py-0.5 text-meta font-semibold text-accent"
                               >
                                 #{tag}
                               </span>
@@ -1085,21 +1092,21 @@ function ExamCenterContent({
         {activeTab === 'analysis' && (
           <div className="flex-1 overflow-y-auto p-5">
             {analysisLoading ? (
-              <div className="flex h-full items-center justify-center text-sm text-slate-400">
+              <div className="flex h-full items-center justify-center text-body text-fg-3">
                 正在运行自研错因聚类分析…
               </div>
             ) : !analysisData || analysisData.total_mistakes === 0 ? (
-              <div className="flex h-full flex-col items-center justify-center gap-3 text-center text-slate-400">
-                <p className="text-sm font-medium text-slate-600">
+              <div className="flex h-full flex-col items-center justify-center gap-3 text-center text-fg-3">
+                <p className="text-body font-medium text-fg-2">
                   暂无可诊断的错题记录
                 </p>
-                <p className="max-w-md text-xs leading-5">
+                <p className="max-w-md text-meta leading-5">
                   在课堂随堂小测或模拟考场中答错的题目会被自动打标并聚类，识别出 Top 3 高频薄弱点后即可生成专属急救包。
                 </p>
                 <button
                   type="button"
                   onClick={() => setActiveTab('create')}
-                  className="rounded-full bg-slate-900 px-5 py-2 text-xs font-medium text-white hover:bg-slate-700"
+                  className="rounded-full bg-accent px-5 py-2 text-meta font-medium text-on-accent hover:bg-accent-hover"
                 >
                   前往开始测试
                 </button>
@@ -1107,18 +1114,18 @@ function ExamCenterContent({
             ) : (
               <div className="space-y-5">
                 {/* Top 3 错因聚类概览与控制栏 */}
-                <section className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm">
+                <section className="rounded-md border border-line-subtle bg-surface-2 p-5 shadow-e1">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
                       <div className="flex items-center gap-2">
-                        <h3 className="text-sm font-semibold text-slate-900">
+                        <h3 className="text-body font-semibold text-fg-1">
                           错因聚合 Top 3 诊断（自研聚类算法）
                         </h3>
-                        <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-medium text-slate-600">
+                        <span className="rounded-full bg-surface-2 px-2.5 py-0.5 text-meta font-medium text-fg-2">
                           共追踪 {analysisData.total_mistakes} 道错题
                         </span>
                       </div>
-                      <p className="mt-1 text-xs text-slate-500">
+                      <p className="mt-1 text-meta text-fg-3">
                         {analysisData.summary}（可点选最多 3 个标签聚焦生成急救包）
                       </p>
                     </div>
@@ -1128,7 +1135,7 @@ function ExamCenterContent({
                         type="button"
                         onClick={() => void handleGenerateRescuePack()}
                         disabled={generatingRescuePack}
-                        className="rounded-full bg-slate-900 px-4 py-2 text-xs font-semibold text-white transition hover:bg-slate-700 disabled:opacity-50"
+                        className="rounded-full bg-accent px-4 py-2 text-meta font-semibold text-on-accent transition hover:bg-accent-hover disabled:opacity-50"
                       >
                         {generatingRescuePack
                           ? '特级教师正在编写急救包…'
@@ -1147,33 +1154,33 @@ function ExamCenterContent({
                           key={`wp-${wp.rank}-${wp.label}`}
                           type="button"
                           onClick={() => toggleWeakPointSelection(wp.label)}
-                          className={`flex flex-col justify-between rounded-2xl border p-4 text-left transition ${
+                          className={`flex flex-col justify-between rounded-md border p-4 text-left transition ${
                             picked
-                              ? 'border-amber-400 bg-amber-50/70 ring-1 ring-amber-300'
-                              : 'border-slate-200 bg-slate-50/60 hover:border-slate-300 hover:bg-white'
+                              ? 'border-accent/40 bg-accent-soft ring-1 ring-line-strong'
+                              : 'border-line-subtle bg-surface-2 hover:border-line-subtle hover:bg-surface-2'
                           }`}
                         >
                           <div className="w-full">
                             <div className="flex items-center justify-between gap-2">
-                              <span className="rounded-full bg-slate-900 px-2 py-0.5 text-[10px] font-semibold text-white">
+                              <span className="rounded-full bg-accent px-2 py-0.5 text-meta font-semibold text-on-accent">
                                 TOP {wp.rank}
                               </span>
-                              <span className="text-base font-bold text-amber-700">
+                              <span className="text-read font-semibold text-accent">
                                 {wp.percentage}%
                               </span>
                             </div>
-                            <h4 className="mt-2 text-sm font-semibold text-slate-900">
+                            <h4 className="mt-2 text-body font-semibold text-fg-1">
                               {wp.label}
                             </h4>
-                            <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
+                            <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-surface-3">
                               <div
-                                className="h-full rounded-full bg-[#f3c969]"
+                                className="h-full rounded-full bg-accent"
                                 style={{
                                   width: `${Math.max(8, Math.min(100, wp.percentage))}%`,
                                 }}
                               />
                             </div>
-                            <p className="mt-2 text-[11px] text-slate-500">
+                            <p className="mt-2 text-meta text-fg-3">
                               关联 {wp.mistake_count} 道错题
                               {wp.merged_aliases.length > 1
                                 ? ` · 已合并：${wp.merged_aliases.join('、')}`
@@ -1182,8 +1189,8 @@ function ExamCenterContent({
                           </div>
 
                           {wp.sample_questions[0] && (
-                            <div className="mt-2.5 rounded-lg bg-white/80 px-2.5 py-1.5">
-                              <p className="line-clamp-2 text-[11px] leading-[1.45] text-slate-600">
+                            <div className="mt-2.5 rounded-sm bg-surface-2 px-2.5 py-1.5">
+                              <p className="line-clamp-2 text-meta leading-[1.45] text-fg-2">
                                 例：{wp.sample_questions[0].question}
                               </p>
                             </div>
@@ -1195,25 +1202,25 @@ function ExamCenterContent({
                 </section>
 
                 {/* 薄弱点急救包展示与一键特训 */}
-                <section className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm">
+                <section className="rounded-md border border-line-subtle bg-surface-2 p-5 shadow-e1">
                   {rescuePack ? (
                     <>
-                      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
+                      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line-subtle pb-4">
                         <div>
                           <div className="flex flex-wrap items-center gap-2">
-                            <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
+                            <span className="rounded-full bg-success-soft px-2.5 py-0.5 text-meta font-semibold text-success">
                               专属薄弱点急救包
                             </span>
                             {rescuePack.weak_points.map((wp) => (
                               <span
                                 key={`rp-${wp}`}
-                                className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-semibold text-amber-900"
+                                className="rounded-full bg-accent-soft px-2.5 py-0.5 text-meta font-semibold text-accent"
                               >
                                 【{wp}】
                               </span>
                             ))}
                           </div>
-                          <p className="mt-1 text-[11px] text-slate-400">
+                          <p className="mt-1 text-meta text-fg-3">
                             生成于 {formatDateTime(rescuePack.created_at)} · 包含原理精讲与 3 道极易错题
                           </p>
                         </div>
@@ -1222,7 +1229,7 @@ function ExamCenterContent({
                           <button
                             type="button"
                             onClick={() => void copyRescuePackMarkdown()}
-                            className="rounded-full border border-slate-200 px-3.5 py-1.5 text-xs font-medium text-slate-600 transition hover:border-slate-300 hover:text-slate-900"
+                            className="rounded-full border border-line-subtle px-3.5 py-1.5 text-meta font-medium text-fg-2 transition hover:border-line-subtle hover:text-fg-1"
                           >
                             {copiedRescuePack ? '已复制 Markdown' : '复制急救包'}
                           </button>
@@ -1234,7 +1241,7 @@ function ExamCenterContent({
                               )
                             }
                             disabled={practicingMistakes}
-                            className="rounded-full bg-[#f3c969] px-5 py-2 text-xs font-semibold text-slate-900 shadow-sm transition hover:bg-[#f7d47d] disabled:opacity-50"
+                            className="rounded-full bg-accent px-5 py-2 text-meta font-semibold text-on-accent shadow-e1 transition hover:bg-accent-hover disabled:opacity-50"
                           >
                             {practicingMistakes
                               ? '正在生成特训考卷…'
@@ -1243,20 +1250,20 @@ function ExamCenterContent({
                         </div>
                       </div>
 
-                      <div className="mt-4 rounded-2xl bg-slate-50/80 p-4 lg:p-5">
+                      <div className="mt-4 rounded-md bg-surface-2 p-4 lg:p-5">
                         <MarkdownView content={rescuePack.markdown} />
                       </div>
                     </>
                   ) : (
                     <div className="flex flex-col items-center justify-center gap-3 py-8 text-center">
-                      <p className="text-sm font-semibold text-slate-800">
+                      <p className="text-body font-semibold text-fg-1">
                         已锁定你的高频薄弱点：
                         {analysisData.top_weak_points
                           .slice(0, 2)
                           .map((w) => `【${w.label}】`)
                           .join('、')}
                       </p>
-                      <p className="max-w-lg text-xs leading-5 text-slate-500">
+                      <p className="max-w-lg text-meta leading-5 text-fg-3">
                         点击上方「生成薄弱点急救包」，AI 将像特级教师一样提炼核心漏洞原理精讲与 3 道极易错题；也可以直接点击下方按钮立即开启 5 道变式特训。
                       </p>
                       <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
@@ -1264,7 +1271,7 @@ function ExamCenterContent({
                           type="button"
                           onClick={() => void handleGenerateRescuePack()}
                           disabled={generatingRescuePack}
-                          className="rounded-full bg-slate-900 px-5 py-2 text-xs font-semibold text-white transition hover:bg-slate-700 disabled:opacity-50"
+                          className="rounded-full bg-accent px-5 py-2 text-meta font-semibold text-on-accent transition hover:bg-accent-hover disabled:opacity-50"
                         >
                           {generatingRescuePack
                             ? '正在生成急救包…'
@@ -1278,7 +1285,7 @@ function ExamCenterContent({
                             )
                           }
                           disabled={practicingMistakes}
-                          className="rounded-full bg-[#f3c969] px-5 py-2 text-xs font-semibold text-slate-900 transition hover:bg-[#f7d47d] disabled:opacity-50"
+                          className="rounded-full bg-accent px-5 py-2 text-meta font-semibold text-on-accent transition hover:bg-accent-hover disabled:opacity-50"
                         >
                           {practicingMistakes
                             ? '正在生成特训卷…'
@@ -1297,24 +1304,24 @@ function ExamCenterContent({
         {activeTab === 'exams' && (
           <div className="grid flex-1 grid-cols-1 overflow-hidden lg:grid-cols-12">
             {/* 左侧试卷列表 */}
-            <aside className="overflow-y-auto border-b border-slate-200/70 bg-white/70 p-3 lg:col-span-4 lg:border-r lg:border-b-0">
+            <aside className="overflow-y-auto border-b border-line-subtle bg-surface-2 p-3 lg:col-span-4 lg:border-r lg:border-b-0">
               <div className="mb-2 flex items-center justify-between px-1">
-                <span className="text-xs font-semibold text-slate-600">
+                <span className="text-meta font-semibold text-fg-2">
                   全部试卷 ({exams.length})
                 </span>
                 <button
                   type="button"
                   onClick={() => setActiveTab('create')}
-                  className="rounded-full bg-slate-900 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-slate-700"
+                  className="rounded-full bg-accent px-2.5 py-1 text-meta font-medium text-on-accent hover:bg-accent-hover"
                 >
                   + 新组卷
                 </button>
               </div>
 
               {examsLoading ? (
-                <p className="px-2 py-4 text-xs text-slate-400">正在加载…</p>
+                <p className="px-2 py-4 text-meta text-fg-3">正在加载…</p>
               ) : exams.length === 0 ? (
-                <div className="rounded-2xl border border-dashed border-slate-200 p-5 text-center text-xs text-slate-400">
+                <div className="rounded-md border border-dashed border-line-subtle p-5 text-center text-meta text-fg-3">
                   还没有生成过模拟试卷，点击右上角「+ 新组卷」开始测试。
                 </div>
               ) : (
@@ -1326,23 +1333,23 @@ function ExamCenterContent({
                         <button
                           type="button"
                           onClick={() => void openExamDetail(item.id)}
-                          className={`w-full rounded-2xl border p-3 text-left transition ${
+                          className={`w-full rounded-md border p-3 text-left transition ${
                             selected
-                              ? 'border-slate-900 bg-slate-900 text-white shadow-sm'
-                              : 'border-slate-200/80 bg-white text-slate-800 hover:border-slate-300'
+                              ? 'border-accent bg-accent text-fg-1 shadow-e1'
+                              : 'border-line-subtle bg-surface-2 text-on-accent hover:border-line-subtle'
                           }`}
                         >
                           <div className="flex items-center justify-between gap-2">
-                            <span className="truncate text-xs font-semibold">
+                            <span className="truncate text-meta font-semibold">
                               {item.title}
                             </span>
                             <span
-                              className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                              className={`shrink-0 rounded-full px-2 py-0.5 text-meta font-medium ${
                                 selected
-                                  ? 'bg-[#f3c969] text-slate-900'
+                                  ? 'bg-accent text-on-accent'
                                   : item.status === 'submitted'
-                                    ? 'bg-emerald-50 text-emerald-700'
-                                    : 'bg-amber-50 text-amber-700'
+                                    ? 'bg-success-soft text-success'
+                                    : 'bg-accent-soft text-accent'
                               }`}
                             >
                               {item.status === 'submitted'
@@ -1351,8 +1358,8 @@ function ExamCenterContent({
                             </span>
                           </div>
                           <div
-                            className={`mt-1.5 flex items-center justify-between text-[11px] ${
-                              selected ? 'text-slate-300' : 'text-slate-400'
+                            className={`mt-1.5 flex items-center justify-between text-meta ${
+                              selected ? 'text-fg-3' : 'text-fg-3'
                             }`}
                           >
                             <span>
@@ -1371,18 +1378,18 @@ function ExamCenterContent({
             {/* 右侧在线作答 / 批改复盘区 */}
             <section className="flex-1 overflow-y-auto p-5 lg:col-span-8">
               {examDetailLoading ? (
-                <div className="flex h-full items-center justify-center text-sm text-slate-400">
+                <div className="flex h-full items-center justify-center text-body text-fg-3">
                   正在加载试卷内容…
                 </div>
               ) : !activeExam ? (
-                <div className="flex h-full flex-col items-center justify-center gap-3 text-center text-slate-400">
-                  <p className="text-sm font-medium text-slate-600">
+                <div className="flex h-full flex-col items-center justify-center gap-3 text-center text-fg-3">
+                  <p className="text-body font-medium text-fg-2">
                     在左侧选择一份试卷开始作答，或新建模拟考试
                   </p>
                   <button
                     type="button"
                     onClick={() => setActiveTab('create')}
-                    className="rounded-full bg-slate-900 px-5 py-2 text-xs font-medium text-white hover:bg-slate-700"
+                    className="rounded-full bg-accent px-5 py-2 text-meta font-medium text-on-accent hover:bg-accent-hover"
                   >
                     前往智能组卷
                   </button>
@@ -1390,18 +1397,18 @@ function ExamCenterContent({
               ) : (
                 <div className="space-y-4">
                   {/* 试卷头部信息 / 成绩横幅 */}
-                  <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+                  <div className="rounded-md border border-line-subtle bg-surface-2 p-4 shadow-e1">
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div>
                         <div className="flex items-center gap-2">
-                          <h3 className="text-base font-semibold text-slate-900">
+                          <h3 className="text-read font-semibold text-fg-1">
                             {activeExam.title}
                           </h3>
-                          <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-600">
+                          <span className="rounded-full bg-surface-2 px-2.5 py-0.5 text-meta font-medium text-fg-2">
                             {activeExam.exam_type}
                           </span>
                         </div>
-                        <p className="mt-1 text-xs text-slate-400">
+                        <p className="mt-1 text-meta text-fg-3">
                           共 {activeQuestions.length} 题 ·{' '}
                           {activeExam.status === 'submitted'
                             ? `得分 ${activeExam.score ?? 0} 分（答对 ${activeExam.correct_count ?? 0}/${activeExam.total_count} 题）`
@@ -1414,7 +1421,7 @@ function ExamCenterContent({
                           type="button"
                           onClick={() => void handlePracticeMistakes()}
                           disabled={practicingMistakes || mistakes.length === 0}
-                          className="rounded-full bg-[#f3c969] px-4 py-2 text-xs font-semibold text-slate-900 transition hover:bg-[#f7d47d] disabled:opacity-50"
+                          className="rounded-full bg-accent px-4 py-2 text-meta font-semibold text-on-accent transition hover:bg-accent-hover disabled:opacity-50"
                         >
                           {practicingMistakes
                             ? '正在生成变式题…'
@@ -1425,7 +1432,7 @@ function ExamCenterContent({
                           type="button"
                           onClick={() => void handleSubmitExam()}
                           disabled={submittingExam}
-                          className="rounded-full bg-slate-900 px-5 py-2 text-xs font-semibold text-white transition hover:bg-slate-700 disabled:opacity-50"
+                          className="rounded-full bg-accent px-5 py-2 text-meta font-semibold text-on-accent transition hover:bg-accent-hover disabled:opacity-50"
                         >
                           {submittingExam ? '正在批改并收录错题…' : '交卷批改'}
                         </button>
@@ -1443,20 +1450,20 @@ function ExamCenterContent({
                     return (
                       <div
                         key={qKey}
-                        className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"
+                        className="rounded-md border border-line-subtle bg-surface-2 p-4 shadow-e1"
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex items-center gap-2 text-xs">
-                            <span className="rounded-full bg-slate-900 px-2.5 py-0.5 font-semibold text-white">
+                          <div className="flex items-center gap-2 text-meta">
+                            <span className="rounded-full bg-accent px-2.5 py-0.5 font-semibold text-on-accent">
                               第 {idx + 1} 题
                             </span>
                             {q.knowledge_point && (
-                              <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-slate-600">
+                              <span className="rounded-full bg-surface-2 px-2.5 py-0.5 text-fg-2">
                                 {q.knowledge_point}
                               </span>
                             )}
                             {q.difficulty && (
-                              <span className="rounded-full bg-amber-50 px-2 py-0.5 text-amber-800">
+                              <span className="rounded-full bg-accent-soft px-2 py-0.5 text-accent">
                                 {q.difficulty}
                               </span>
                             )}
@@ -1464,10 +1471,10 @@ function ExamCenterContent({
 
                           {submitted && (
                             <span
-                              className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                              className={`rounded-full px-2.5 py-0.5 text-meta font-semibold ${
                                 isCorrect
-                                  ? 'bg-emerald-50 text-emerald-700'
-                                  : 'bg-red-50 text-red-700'
+                                  ? 'bg-success-soft text-success'
+                                  : 'bg-danger-soft text-danger'
                               }`}
                             >
                               {isCorrect ? '回答正确' : '已自动记入错题本'}
@@ -1475,7 +1482,7 @@ function ExamCenterContent({
                           )}
                         </div>
 
-                        <p className="mt-3 text-sm font-medium leading-6 text-slate-900">
+                        <p className="mt-3 text-body font-medium leading-6 text-fg-1">
                           {renderInlineCode(q.question)}
                         </p>
 
@@ -1486,16 +1493,16 @@ function ExamCenterContent({
                             const isAnswer = q.correct_answer === letter
 
                             let cardCls =
-                              'border-slate-200 bg-slate-50/70 text-slate-700 hover:border-slate-300 hover:bg-white'
+                              'border-line-subtle bg-surface-2 text-fg-2 hover:border-line-subtle hover:bg-surface-2'
                             if (!submitted && isPicked) {
                               cardCls =
-                                'border-slate-900 bg-slate-900 text-white'
+                                'border-accent bg-accent text-on-accent'
                             } else if (submitted && isAnswer) {
                               cardCls =
-                                'border-emerald-400 bg-emerald-50 text-emerald-900'
+                                'border-success/40 bg-success-soft text-success'
                             } else if (submitted && isPicked && !isAnswer) {
                               cardCls =
-                                'border-red-300 bg-red-50 text-red-800'
+                                'border-danger/40 bg-danger-soft text-danger'
                             }
 
                             return (
@@ -1509,7 +1516,7 @@ function ExamCenterContent({
                                     [qKey]: letter,
                                   }))
                                 }
-                                className={`flex w-full items-center gap-2 rounded-xl border px-3.5 py-2.5 text-left text-xs leading-5 transition ${cardCls}`}
+                                className={`flex w-full items-center gap-2 rounded-sm border px-3.5 py-2.5 text-left text-meta leading-5 transition ${cardCls}`}
                               >
                                 <span className="flex-1">
                                   {renderInlineCode(opt)}
@@ -1520,8 +1527,8 @@ function ExamCenterContent({
                         </div>
 
                         {submitted && q.explanation && (
-                          <div className="mt-3 rounded-xl border border-slate-200/80 bg-slate-50 px-3.5 py-2.5 text-xs leading-5 text-slate-700">
-                            <span className="font-semibold text-slate-900">
+                          <div className="mt-3 rounded-sm border border-line-subtle bg-surface-2 px-3.5 py-2.5 text-meta leading-5 text-fg-2">
+                            <span className="font-semibold text-fg-1">
                               解析（正确答案 {q.correct_answer}）：
                             </span>
                             {renderInlineCode(q.explanation)}
@@ -1535,7 +1542,7 @@ function ExamCenterContent({
             </section>
           </div>
         )}
-      </div>
+      </motion.div>
     </div>
   )
 }

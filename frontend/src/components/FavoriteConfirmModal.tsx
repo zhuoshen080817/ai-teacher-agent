@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react'
+import { motion } from 'motion/react'
+import { SPRINGS } from '../styles/tokens'
 import type { FavoriteRecord } from './FavoritesModal'
 
 export interface FavoriteBoardSnapshot {
@@ -233,18 +235,23 @@ export default function FavoriteConfirmModal({
 
   return (
     <div
-      className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/55 p-3 backdrop-blur-sm"
+      className="modal-scrim fixed inset-0 z-modal flex items-center justify-center p-4"
       role="dialog"
       aria-modal="true"
       aria-label="确认收藏与 AI 智能分类"
     >
-      <div className="w-full max-w-lg overflow-hidden rounded-3xl border border-slate-200 bg-[#f7f7f5] shadow-2xl">
-        <div className="flex items-center justify-between border-b border-slate-200/80 bg-white/90 px-5 py-3.5">
+      <motion.div
+        initial={{ opacity: 0, scale: 0.96 }}
+        animate={{ opacity: 1, scale: 1 }}
+        transition={SPRINGS.ui}
+        className="w-full max-w-lg overflow-hidden rounded-lg bg-surface-1 text-fg-1 shadow-e3"
+      >
+        <div className="flex items-center justify-between border-b border-line-subtle bg-surface-1 px-5 py-4">
           <div className="flex items-center gap-2">
-            <span className="inline-flex items-center rounded-full bg-slate-900 px-2.5 py-0.5 text-[11px] font-semibold text-[#f3c969]">
+            <span className="inline-flex items-center rounded-xs bg-accent-soft px-2 py-0.5 text-meta text-accent">
               {target.favoriteType === 'course' ? '整门课程收藏' : '单页板书收藏'}
             </span>
-            <h3 className="text-sm font-semibold text-slate-900">
+            <h3 className="text-body font-semibold text-fg-1">
               确认名称与归类文件夹
             </h3>
           </div>
@@ -252,7 +259,7 @@ export default function FavoriteConfirmModal({
             type="button"
             onClick={onClose}
             disabled={saving}
-            className="rounded-full border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-500 hover:text-slate-800 disabled:opacity-50"
+            className="cursor-pointer rounded-sm bg-surface-2 px-3 py-1 text-meta text-fg-2 shadow-e1 transition-colors hover:bg-surface-3 hover:text-fg-1 disabled:opacity-45"
           >
             关闭
           </button>
@@ -260,23 +267,23 @@ export default function FavoriteConfirmModal({
 
         <div className="space-y-4 p-5">
           {/* AI 推荐提示栏 */}
-          <div className="rounded-2xl border border-amber-200/80 bg-amber-50/75 px-4 py-3 text-xs">
+          <div className="rounded-md border border-line-subtle bg-surface-2 px-4 py-3 text-meta">
             {recommending ? (
-              <div className="flex items-center gap-2 text-amber-900">
-                <span className="h-2 w-2 animate-pulse rounded-full bg-amber-500" />
-                AI 正在结合现有文件夹与内容为您智能归类…
+              <div className="flex items-center gap-2 text-fg-2">
+                <span className="breathe-dot" />
+                <span className="shimmer-text">AI 正在结合现有文件夹与内容为您智能归类…</span>
               </div>
             ) : recommendError ? (
-              <p className="text-amber-800">
+              <p className="text-accent">
                 自动分类提示：{recommendError}，请手动选择或新建文件夹。
               </p>
             ) : (
               <div className="space-y-1">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="rounded-full bg-amber-200/70 px-2 py-0.5 text-[10px] font-semibold text-amber-950">
+                  <span className="rounded-xs bg-accent-soft px-2 py-0.5 text-meta text-accent">
                     AI 智能推荐
                   </span>
-                  <span className="font-semibold text-slate-900">
+                  <span className="font-medium text-fg-1">
                     {aiMatchedExisting
                       ? `放入现有文件夹「${aiRecommendedName}」`
                       : aiRecommendedName
@@ -285,7 +292,7 @@ export default function FavoriteConfirmModal({
                   </span>
                 </div>
                 {aiReason && (
-                  <p className="leading-5 text-slate-600">{aiReason}</p>
+                  <p className="text-meta text-fg-2">{aiReason}</p>
                 )}
               </div>
             )}
@@ -295,7 +302,7 @@ export default function FavoriteConfirmModal({
           <div>
             <label
               htmlFor="favorite-custom-name"
-              className="block text-xs font-semibold text-slate-700"
+              className="block text-meta font-medium text-fg-2"
             >
               收藏名称（支持自定义重命名）
             </label>
@@ -309,13 +316,13 @@ export default function FavoriteConfirmModal({
                 setCustomName(event.target.value)
               }}
               placeholder="例如：C语言-指针与数组"
-              className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm text-slate-900 outline-none transition focus:border-slate-900"
+              className="mt-1.5 w-full rounded-sm border border-line-subtle bg-surface-2 px-3.5 py-2 text-body text-fg-1 shadow-e1 placeholder:text-fg-3 focus:border-line-strong focus:outline-none"
             />
           </div>
 
           {/* 文件夹选择区 */}
           <div className="space-y-2.5">
-            <p className="text-xs font-semibold text-slate-700">归属文件夹</p>
+            <p className="text-meta font-medium text-fg-2">归属文件夹</p>
 
             {existingFolders.length > 0 && (
               <div className="flex flex-wrap gap-2">
@@ -331,17 +338,22 @@ export default function FavoriteConfirmModal({
                         setSelectionMode('existing')
                         setSelectedFolderId(folder.id)
                       }}
-                      className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition ${
+                      className={`inline-flex cursor-pointer items-center gap-1.5 rounded-sm border px-3 py-1.5 text-meta font-medium transition-colors ${
                         active
-                          ? 'border-slate-900 bg-slate-900 text-white shadow-xs'
-                          : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
+                          ? 'border-accent bg-accent text-on-accent'
+                          : 'border-line-subtle bg-surface-2 text-fg-2 hover:border-line hover:text-fg-1'
                       }`}
                     >
-                      <span>📁</span>
                       <span>{folder.name}</span>
                       {aiMatchedExisting &&
                         aiRecommendedName === folder.name && (
-                          <span className="rounded-full bg-[#f3c969] px-1.5 py-0.2 text-[10px] font-semibold text-slate-900">
+                          <span
+                            className={`rounded-xs px-1.5 py-0.5 text-meta ${
+                              active
+                                ? 'bg-on-accent/12 text-on-accent'
+                                : 'bg-accent-soft text-accent'
+                            }`}
+                          >
                             推荐
                           </span>
                         )}
@@ -351,8 +363,8 @@ export default function FavoriteConfirmModal({
               </div>
             )}
 
-            <div className="rounded-2xl border border-slate-200/80 bg-white p-3">
-              <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-slate-800">
+            <div className="rounded-md border border-line-subtle bg-surface-2 p-3">
+              <label className="flex cursor-pointer items-center gap-2 text-meta font-medium text-fg-1">
                 <input
                   type="radio"
                   name="folder-mode"
@@ -362,7 +374,7 @@ export default function FavoriteConfirmModal({
                 <span>
                   + 新建文件夹并放入
                   {!aiMatchedExisting && aiRecommendedName && (
-                    <span className="ml-1.5 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-900">
+                    <span className="ml-1.5 rounded-xs bg-accent-soft px-2 py-0.5 text-meta text-accent">
                       AI 建议：{aiRecommendedName}
                     </span>
                   )}
@@ -376,11 +388,11 @@ export default function FavoriteConfirmModal({
                   maxLength={32}
                   onChange={(event) => setNewFolderName(event.target.value)}
                   placeholder="输入新文件夹名，如：C语言、高数、期末突击"
-                  className="mt-2 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs text-slate-900 outline-none focus:border-slate-900 focus:bg-white"
+                  className="mt-2 w-full rounded-sm border border-line-subtle bg-surface-3 px-3 py-1.5 text-meta text-fg-1 placeholder:text-fg-3 focus:border-line-strong focus:outline-none"
                 />
               )}
 
-              <label className="mt-2.5 flex cursor-pointer items-center gap-2 border-t border-slate-100 pt-2.5 text-xs text-slate-600">
+              <label className="mt-2.5 flex cursor-pointer items-center gap-2 border-t border-line-subtle pt-2.5 text-meta text-fg-2">
                 <input
                   type="radio"
                   name="folder-mode"
@@ -393,18 +405,18 @@ export default function FavoriteConfirmModal({
           </div>
 
           {saveError && (
-            <p className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-600">
+            <p className="rounded-sm bg-danger-soft px-3 py-2 text-meta text-danger">
               {saveError}
             </p>
           )}
         </div>
 
-        <div className="flex items-center justify-end gap-2 border-t border-slate-200/80 bg-white/80 px-5 py-3">
+        <div className="flex items-center justify-end gap-2 border-t border-line-subtle bg-surface-1 px-5 py-3">
           <button
             type="button"
             onClick={onClose}
             disabled={saving}
-            className="rounded-full border border-slate-200 bg-white px-4 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 disabled:opacity-50"
+            className="cursor-pointer rounded-sm bg-surface-2 px-4 py-1.5 text-ui font-medium text-fg-2 shadow-e1 transition-colors hover:bg-surface-3 hover:text-fg-1 disabled:opacity-45"
           >
             取消
           </button>
@@ -412,12 +424,12 @@ export default function FavoriteConfirmModal({
             type="button"
             onClick={() => void handleConfirmSave()}
             disabled={saving}
-            className="rounded-full bg-slate-900 px-5 py-1.5 text-xs font-semibold text-white transition hover:bg-slate-700 disabled:opacity-50"
+            className="cursor-pointer rounded-sm bg-accent px-5 py-1.5 text-ui font-semibold text-on-accent transition-colors hover:bg-accent-hover disabled:opacity-45"
           >
             {saving ? '保存中…' : '确认收藏'}
           </button>
         </div>
-      </div>
+      </motion.div>
     </div>
   )
 }

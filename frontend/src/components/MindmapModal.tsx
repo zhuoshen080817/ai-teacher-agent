@@ -6,6 +6,7 @@ import {
   useState,
   type PointerEvent as ReactPointerEvent,
 } from 'react'
+import { motion } from 'motion/react'
 import {
   collectCollapsibleIds,
   collectMindmapSubtreeCount,
@@ -13,6 +14,14 @@ import {
   parseMindmapMarkdown,
   type MindmapNode,
 } from '../lib/mindmapParser'
+import {
+  COLORS,
+  FONTS,
+  MINDMAP_CANVAS_COLORS,
+  MINDMAP_PALETTES,
+  SPRINGS,
+  type MindmapBranchPalette,
+} from '../styles/tokens'
 
 interface MindmapModalProps {
   open: boolean
@@ -42,65 +51,9 @@ interface MindmapApiPayload {
   detail?: string
 }
 
-interface BranchPalette {
-  stroke: string
-  border: string
-  bg: string
-  badgeBg: string
-  text: string
-  dot: string
-}
+type BranchPalette = MindmapBranchPalette
 
-const BRANCH_PALETTES: BranchPalette[] = [
-  {
-    stroke: '#f3c969',
-    border: 'rgba(243, 201, 105, 0.45)',
-    bg: 'rgba(243, 201, 105, 0.10)',
-    badgeBg: 'rgba(243, 201, 105, 0.22)',
-    text: '#fef3c7',
-    dot: '#f3c969',
-  },
-  {
-    stroke: '#38bdf8',
-    border: 'rgba(56, 189, 248, 0.42)',
-    bg: 'rgba(56, 189, 248, 0.10)',
-    badgeBg: 'rgba(56, 189, 248, 0.22)',
-    text: '#e0f2fe',
-    dot: '#38bdf8',
-  },
-  {
-    stroke: '#34d399',
-    border: 'rgba(52, 211, 153, 0.42)',
-    bg: 'rgba(52, 211, 153, 0.10)',
-    badgeBg: 'rgba(52, 211, 153, 0.22)',
-    text: '#d1fae5',
-    dot: '#34d399',
-  },
-  {
-    stroke: '#a78bfa',
-    border: 'rgba(167, 139, 250, 0.42)',
-    bg: 'rgba(167, 139, 250, 0.10)',
-    badgeBg: 'rgba(167, 139, 250, 0.22)',
-    text: '#ede9fe',
-    dot: '#a78bfa',
-  },
-  {
-    stroke: '#fb7185',
-    border: 'rgba(251, 113, 133, 0.42)',
-    bg: 'rgba(251, 113, 133, 0.10)',
-    badgeBg: 'rgba(251, 113, 133, 0.22)',
-    text: '#ffe4e6',
-    dot: '#fb7185',
-  },
-  {
-    stroke: '#fb923c',
-    border: 'rgba(251, 146, 60, 0.42)',
-    bg: 'rgba(251, 146, 60, 0.10)',
-    badgeBg: 'rgba(251, 146, 60, 0.22)',
-    text: '#ffedd5',
-    dot: '#fb923c',
-  },
-]
+const BRANCH_PALETTES = MINDMAP_PALETTES
 
 interface LayoutNode {
   node: MindmapNode
@@ -646,7 +599,7 @@ function MindmapModalContent({
     clone.setAttribute('width', String(width))
     clone.setAttribute('height', String(height))
     clone.setAttribute('viewBox', `${vx} ${vy} ${width} ${height}`)
-    clone.style.background = '#0f1114'
+    clone.style.background = MINDMAP_CANVAS_COLORS.background
 
     const g = clone.querySelector('g[data-mm-scene="true"]')
     if (g) {
@@ -696,30 +649,33 @@ function MindmapModalContent({
 
   return (
     <div
-      className={`fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 backdrop-blur-sm ${
+      className={`modal-scrim fixed inset-0 z-modal flex items-center justify-center ${
         fullscreen ? 'p-0 sm:p-3' : 'p-4 sm:p-8'
       }`}
       role="dialog"
       aria-modal="true"
       aria-label="全局思维导图"
     >
-      <div
-        className={`flex flex-col overflow-hidden border border-white/10 bg-[#0f1114] text-[#e4e4e7] shadow-2xl ${
+      <motion.div
+        initial={{ opacity: 0, scale: 0.96 }}
+        animate={{ opacity: 1, scale: 1 }}
+        transition={SPRINGS.ui}
+        className={`flex flex-col overflow-hidden bg-surface-1 text-fg-1 shadow-e3 ${
           fullscreen
-            ? 'h-full w-full sm:rounded-2xl'
-            : 'h-[82vh] w-full max-w-6xl rounded-3xl'
+            ? 'h-full w-full sm:rounded-lg'
+            : 'h-[82vh] w-full max-w-6xl rounded-lg'
         }`}
       >
         {/* 顶部工具栏 */}
-        <header className="flex flex-wrap items-center justify-between gap-2.5 border-b border-white/10 bg-[#14171c]/95 px-4 py-2.5">
+        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-line-subtle bg-surface-1 px-4 py-3">
           <div className="flex min-w-0 items-center gap-2.5">
-            <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#f3c969]/15 text-[#f3c969]">
+            <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm bg-accent-soft text-accent">
               <svg
                 className="h-4 w-4"
                 viewBox="0 0 24 24"
                 fill="none"
                 stroke="currentColor"
-                strokeWidth="2"
+                strokeWidth="1.5"
                 aria-hidden="true"
               >
                 <circle cx="5" cy="12" r="2.5" />
@@ -733,16 +689,16 @@ function MindmapModalContent({
             </span>
             <div className="min-w-0">
               <div className="flex items-center gap-2">
-                <h2 className="truncate text-sm font-semibold text-white">
+                <h2 className="truncate text-body font-semibold text-fg-1">
                   {resolvedTitle}
                 </h2>
                 {status === 'ready' && totalNodeCount > 0 && (
-                  <span className="shrink-0 rounded-full border border-[#f3c969]/30 bg-[#f3c969]/10 px-2 py-0.5 text-[11px] font-medium text-[#f3c969]">
+                  <span className="shrink-0 rounded-xs bg-accent-soft px-2 py-0.5 text-meta font-medium text-accent">
                     {totalNodeCount} 个知识节点
                   </span>
                 )}
               </div>
-              <p className="text-[11px] text-slate-400">
+              <p className="text-meta text-fg-3">
                 全局思维导图 · 支持滚轮缩放、左键拖拽与点击节点折叠展开
               </p>
             </div>
@@ -757,31 +713,31 @@ function MindmapModalContent({
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder="搜索知识点…"
-                    className="w-36 rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 text-xs text-slate-100 placeholder:text-slate-500 focus:border-[#f3c969]/60 focus:outline-none sm:w-44"
+                    className="w-36 rounded-sm border border-line-subtle bg-surface-2 px-2.5 py-1 text-meta text-fg-1 placeholder:text-fg-3 focus:border-line-strong focus:outline-none sm:w-44"
                   />
                   {normalizedQuery && (
-                    <span className="ml-1.5 text-[11px] text-[#f3c969]">
+                    <span className="ml-1.5 text-meta text-accent">
                       {matchCount} 处
                     </span>
                   )}
                 </div>
 
-                <div className="flex items-center rounded-lg border border-white/10 bg-white/5 p-0.5 text-xs">
+                <div className="flex items-center rounded-sm border border-line-subtle bg-surface-2 p-0.5 text-meta">
                   <button
                     type="button"
                     onClick={() => zoomAroundCenter(0.85)}
-                    className="rounded px-2 py-0.5 text-slate-300 hover:bg-white/10 hover:text-white"
+                    className="cursor-pointer rounded-xs px-2 py-0.5 text-fg-2 hover:bg-surface-3 hover:text-fg-1"
                     title="缩小"
                   >
                     −
                   </button>
-                  <span className="min-w-[44px] text-center text-[11px] tabular-nums text-slate-300">
+                  <span className="min-w-[44px] text-center text-meta tabular-nums text-fg-2">
                     {Math.round(view.scale * 100)}%
                   </span>
                   <button
                     type="button"
                     onClick={() => zoomAroundCenter(1.18)}
-                    className="rounded px-2 py-0.5 text-slate-300 hover:bg-white/10 hover:text-white"
+                    className="cursor-pointer rounded-xs px-2 py-0.5 text-fg-2 hover:bg-surface-3 hover:text-fg-1"
                     title="放大"
                   >
                     +
@@ -791,35 +747,35 @@ function MindmapModalContent({
                 <button
                   type="button"
                   onClick={() => fitToViewport(layout)}
-                  className="rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 text-xs text-slate-200 transition hover:bg-white/10"
+                  className="cursor-pointer rounded-sm border border-line-subtle bg-surface-2 px-2.5 py-1 text-meta text-fg-2 transition-colors hover:bg-surface-3 hover:text-fg-1"
                 >
                   自适应居中
                 </button>
                 <button
                   type="button"
                   onClick={expandAll}
-                  className="rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 text-xs text-slate-200 transition hover:bg-white/10"
+                  className="cursor-pointer rounded-sm border border-line-subtle bg-surface-2 px-2.5 py-1 text-meta text-fg-2 transition-colors hover:bg-surface-3 hover:text-fg-1"
                 >
                   全部展开
                 </button>
                 <button
                   type="button"
                   onClick={collapseToModules}
-                  className="rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 text-xs text-slate-200 transition hover:bg-white/10"
+                  className="cursor-pointer rounded-sm border border-line-subtle bg-surface-2 px-2.5 py-1 text-meta text-fg-2 transition-colors hover:bg-surface-3 hover:text-fg-1"
                 >
                   仅看主干
                 </button>
                 <button
                   type="button"
                   onClick={() => void copyMarkdown()}
-                  className="rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 text-xs text-slate-200 transition hover:bg-white/10"
+                  className="cursor-pointer rounded-sm border border-line-subtle bg-surface-2 px-2.5 py-1 text-meta text-fg-2 transition-colors hover:bg-surface-3 hover:text-fg-1"
                 >
                   {copied ? '已复制 MD' : '复制大纲'}
                 </button>
                 <button
                   type="button"
                   onClick={exportSvg}
-                  className="rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 text-xs text-slate-200 transition hover:bg-white/10"
+                  className="cursor-pointer rounded-sm border border-line-subtle bg-surface-2 px-2.5 py-1 text-meta text-fg-2 transition-colors hover:bg-surface-3 hover:text-fg-1"
                 >
                   导出 SVG
                 </button>
@@ -831,7 +787,7 @@ function MindmapModalContent({
                 type="button"
                 onClick={() => void handleRegenerate()}
                 disabled={regenerating || status === 'generating'}
-                className="rounded-lg border border-[#f3c969]/35 bg-[#f3c969]/12 px-2.5 py-1 text-xs font-medium text-[#f3c969] transition hover:bg-[#f3c969]/20 disabled:opacity-45"
+                className="cursor-pointer rounded-sm bg-accent-soft px-2.5 py-1 text-meta font-medium text-accent transition-colors hover:bg-accent hover:text-on-accent disabled:opacity-45"
               >
                 {regenerating ? '提交中…' : '重新生成'}
               </button>
@@ -840,7 +796,7 @@ function MindmapModalContent({
             <button
               type="button"
               onClick={() => setFullscreen((prev) => !prev)}
-              className="rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 text-xs text-slate-300 transition hover:bg-white/10 hover:text-white"
+              className="cursor-pointer rounded-sm border border-line-subtle bg-surface-2 px-2.5 py-1 text-meta text-fg-2 transition-colors hover:bg-surface-3 hover:text-fg-1"
             >
               {fullscreen ? '窗口模式' : '全屏显示'}
             </button>
@@ -848,7 +804,7 @@ function MindmapModalContent({
             <button
               type="button"
               onClick={onClose}
-              className="rounded-lg border border-white/15 bg-white/10 px-3 py-1 text-xs font-medium text-white transition hover:bg-white/20"
+              className="cursor-pointer rounded-sm bg-surface-3 px-3 py-1 text-meta font-medium text-fg-1 transition-colors hover:bg-surface-2"
             >
               关闭 Esc
             </button>
@@ -856,31 +812,31 @@ function MindmapModalContent({
         </header>
 
         {/* 主体画布区 */}
-        <div className="relative flex-1 overflow-hidden">
+        <div className="relative flex-1 overflow-hidden bg-stage">
           {status === 'loading' && (
-            <div className="flex h-full flex-col items-center justify-center gap-3 text-slate-300">
-              <span className="h-8 w-8 animate-spin rounded-full border-2 border-white/15 border-t-[#f3c969]" />
-              <p className="text-sm">{statusMessage}</p>
+            <div className="flex h-full flex-col items-center justify-center gap-3 text-fg-2">
+              <span className="h-8 w-8 animate-spin rounded-full border-2 border-line-subtle border-t-accent" />
+              <p className="text-body">{statusMessage}</p>
             </div>
           )}
 
           {(status === 'generating' || status === 'pending') && (
             <div className="flex h-full flex-col items-center justify-center gap-4 px-6 text-center">
-              <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-[#f3c969]/30 bg-[#f3c969]/10">
-                <span className="h-6 w-6 animate-spin rounded-full border-2 border-[#f3c969]/30 border-t-[#f3c969]" />
+              <div className="flex h-14 w-14 items-center justify-center rounded-md bg-accent-soft">
+                <span className="h-6 w-6 animate-spin rounded-full border-2 border-line-subtle border-t-accent" />
               </div>
               <div className="max-w-md space-y-1.5">
-                <p className="text-base font-semibold text-white">
+                <p className="text-read font-semibold text-fg-1">
                   {statusMessage}
                 </p>
-                <p className="text-xs leading-5 text-slate-400">
+                <p className="text-meta text-fg-3">
                   后台正在提炼整堂课的知识脉络，不影响你正常观看动态板书与语音讲解。系统每隔数秒会自动检测最新进度。
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setRefreshTick((tick) => tick + 1)}
-                className="rounded-full bg-[#f3c969] px-5 py-2 text-xs font-semibold text-slate-900 transition hover:bg-[#f7d47d]"
+                className="cursor-pointer rounded-sm bg-accent px-5 py-2 text-ui font-semibold text-on-accent transition-colors hover:bg-accent-hover"
               >
                 立即刷新状态
               </button>
@@ -889,18 +845,18 @@ function MindmapModalContent({
 
           {(status === 'failed' || status === 'error' || status === 'unavailable') && (
             <div className="flex h-full flex-col items-center justify-center gap-4 px-6 text-center">
-              <div className="max-w-md space-y-2 rounded-2xl border border-white/10 bg-white/5 p-6">
-                <p className="text-sm font-semibold text-amber-300">
+              <div className="max-w-md space-y-2 rounded-md border border-line-subtle bg-surface-1 p-6">
+                <p className="text-body font-semibold text-accent">
                   {status === 'unavailable' ? '暂无法生成思维导图' : '导图暂未就绪'}
                 </p>
-                <p className="break-words text-xs leading-5 text-slate-300">
+                <p className="break-words text-meta text-fg-2">
                   {statusMessage}
                 </p>
                 <div className="flex items-center justify-center gap-2 pt-2">
                   <button
                     type="button"
                     onClick={() => setRefreshTick((tick) => tick + 1)}
-                    className="rounded-full border border-white/15 px-4 py-1.5 text-xs text-slate-200 transition hover:bg-white/10"
+                    className="cursor-pointer rounded-sm border border-line-subtle bg-surface-2 px-4 py-1.5 text-meta text-fg-2 transition-colors hover:bg-surface-3 hover:text-fg-1"
                   >
                     刷新重试
                   </button>
@@ -909,7 +865,7 @@ function MindmapModalContent({
                       type="button"
                       onClick={() => void handleRegenerate()}
                       disabled={regenerating}
-                      className="rounded-full bg-[#f3c969] px-4 py-1.5 text-xs font-semibold text-slate-900 transition hover:bg-[#f7d47d] disabled:opacity-50"
+                      className="cursor-pointer rounded-sm bg-accent px-4 py-1.5 text-meta font-semibold text-on-accent transition-colors hover:bg-accent-hover disabled:opacity-45"
                     >
                       {regenerating ? '提交中…' : '后台重新生成'}
                     </button>
@@ -920,7 +876,7 @@ function MindmapModalContent({
           )}
 
           {status === 'ready' && !layout && (
-            <div className="flex h-full items-center justify-center text-sm text-slate-400">
+            <div className="flex h-full items-center justify-center text-body text-fg-3">
               思维导图数据解析为空，请点击右上角「重新生成」。
             </div>
           )}
@@ -934,8 +890,7 @@ function MindmapModalContent({
               onPointerCancel={handlePointerUp}
               className="h-full w-full cursor-grab select-none active:cursor-grabbing"
               style={{
-                background:
-                  'radial-gradient(circle at 50% 0%, rgba(243,201,105,0.06), transparent 60%), #0f1114',
+                background: MINDMAP_CANVAS_COLORS.background,
               }}
             >
               <svg
@@ -954,7 +909,7 @@ function MindmapModalContent({
                       cx="14"
                       cy="14"
                       r="1"
-                      fill="rgba(255,255,255,0.06)"
+                      fill={COLORS.lineSubtle}
                     />
                   </pattern>
                 </defs>
@@ -992,14 +947,14 @@ function MindmapModalContent({
                       item.fontSize * 0.34
 
                     const strokeColor = isMatched
-                      ? '#fde047'
+                      ? MINDMAP_CANVAS_COLORS.matchStroke
                       : isRoot
-                        ? '#f3c969'
+                        ? MINDMAP_CANVAS_COLORS.rootStroke
                         : item.palette.border
                     const fillColor = isMatched
-                      ? 'rgba(250, 204, 21, 0.20)'
+                      ? COLORS.accentSoft
                       : isRoot
-                        ? 'rgba(243, 201, 105, 0.16)'
+                        ? MINDMAP_CANVAS_COLORS.rootFill
                         : item.palette.bg
 
                     return (
@@ -1028,13 +983,12 @@ function MindmapModalContent({
                         <text
                           x={textStartX}
                           y={firstLineY}
-                          fill={isRoot ? '#fef3c7' : item.palette.text}
+                          fill={isRoot ? MINDMAP_CANVAS_COLORS.rootText : item.palette.text}
                           fontSize={item.fontSize}
                           fontWeight={isRoot ? 600 : item.node.depth === 1 ? 600 : 400}
                           className="code-no-ligatures"
                           style={{
-                            fontFamily:
-                              "'Inter', 'PingFang SC', 'Microsoft YaHei', sans-serif",
+                            fontFamily: FONTS.sans,
                           }}
                         >
                           {item.lines.map((line, lineIdx) => (
@@ -1071,8 +1025,8 @@ function MindmapModalContent({
                               x={boxX + item.width - 14}
                               y={item.y + 3.5}
                               textAnchor="middle"
-                              fill="#ffffff"
-                              fontSize={10.5}
+                              fill={MINDMAP_CANVAS_COLORS.badgeText}
+                              fontSize={12}
                               fontWeight={600}
                             >
                               {item.collapsed ? `+${item.hiddenCount}` : '−'}
@@ -1086,13 +1040,13 @@ function MindmapModalContent({
               </svg>
 
               {/* 底部极简提示条 */}
-              <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full border border-white/10 bg-[#14171c]/85 px-3.5 py-1 text-[11px] text-slate-400 backdrop-blur">
+              <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full bg-surface-3 px-4 py-1 text-meta text-fg-2 shadow-e3">
                 左键拖拽平移 · 滚轮缩放 · 点击节点右侧 − / + 折叠展开 · Esc 退出
               </div>
             </div>
           )}
         </div>
-      </div>
+      </motion.div>
     </div>
   )
 }

@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
+import { motion } from 'motion/react'
+import { SPRINGS } from '../styles/tokens'
 import { formatDateTime } from '../lib/dateTime'
 import DynamicBoard from './DynamicBoard'
 import MarkdownView from './MarkdownView'
@@ -100,7 +102,7 @@ function renderInlineCode(text: string) {
       return (
         <code
           key={`wc-${idx}`}
-          className="code-no-ligatures mx-0.5 rounded bg-slate-200/80 px-1.5 py-0.5 font-mono text-[0.9em] text-slate-900"
+          className="code-no-ligatures mx-0.5 rounded-xs bg-surface-3 px-1.5 py-0.5 font-mono text-meta text-fg-1"
         >
           {part.slice(1, -1)}
         </code>
@@ -293,22 +295,27 @@ export default function FavoritesModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 p-2.5 backdrop-blur-sm sm:p-4"
+      className="modal-scrim fixed inset-0 z-modal flex items-center justify-center p-2.5 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label="我的收藏夹与错题本"
     >
-      <div className="flex h-[92vh] w-full max-w-7xl flex-col overflow-hidden rounded-3xl border border-slate-200 bg-[#f7f7f5] shadow-2xl">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/70 bg-white/85 px-5 py-3 backdrop-blur-xl">
+      <motion.div
+        initial={{ opacity: 0, scale: 0.96 }}
+        animate={{ opacity: 1, scale: 1 }}
+        transition={SPRINGS.ui}
+        className="flex h-[92vh] w-full max-w-7xl flex-col overflow-hidden rounded-lg bg-surface-1 text-fg-1 shadow-e3"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line-subtle bg-surface-2 px-5 py-3 ">
           <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex rounded-full border border-slate-200 bg-slate-100/80 p-1">
+            <div className="inline-flex rounded-full border border-line-subtle bg-surface-2 p-1">
               <button
                 type="button"
                 onClick={() => onTabChange('favorites')}
-                className={`rounded-full px-3.5 py-1 text-xs font-semibold transition ${
+                className={`rounded-full px-3.5 py-1 text-meta font-semibold transition ${
                   activeTab === 'favorites'
-                    ? 'bg-slate-900 text-white shadow-sm'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-accent text-fg-1 shadow-e1'
+                    : 'text-fg-2 hover:text-on-accent'
                 }`}
               >
                 我的收藏夹 ({favorites.length})
@@ -316,16 +323,16 @@ export default function FavoritesModal({
               <button
                 type="button"
                 onClick={() => onTabChange('wrong')}
-                className={`rounded-full px-3.5 py-1 text-xs font-semibold transition ${
+                className={`rounded-full px-3.5 py-1 text-meta font-semibold transition ${
                   activeTab === 'wrong'
-                    ? 'bg-slate-900 text-white shadow-sm'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-accent text-fg-1 shadow-e1'
+                    : 'text-fg-2 hover:text-on-accent'
                 }`}
               >
                 错题重看 ({wrongQuestions.length})
               </button>
             </div>
-            <span className="hidden text-[11px] text-slate-400 sm:inline">
+            <span className="hidden text-meta text-fg-3 sm:inline">
               AI 自动命名与智能归类 · 支持整门课程与单页板书分文件夹管理
             </span>
           </div>
@@ -334,10 +341,10 @@ export default function FavoritesModal({
             type="button"
             onClick={onClose}
             aria-label="关闭弹窗"
-            className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3 py-1 text-xs font-medium text-slate-600 transition hover:border-slate-300 hover:text-slate-900"
+            className="inline-flex items-center gap-1.5 rounded-full border border-line-subtle bg-surface-2 px-3 py-1 text-meta font-medium text-fg-2 transition hover:border-line-subtle hover:text-fg-1"
           >
             关闭
-            <kbd className="rounded border border-slate-200 bg-slate-50 px-1 py-0.5 text-[10px] text-slate-400">
+            <kbd className="rounded-xs border border-line-subtle bg-surface-2 px-1 py-0.5 text-meta text-fg-3">
               Esc
             </kbd>
           </button>
@@ -346,9 +353,9 @@ export default function FavoritesModal({
         {activeTab === 'favorites' ? (
           <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
             {/* 左栏：树状文件夹目录 */}
-            <aside className="flex max-h-[26vh] w-full shrink-0 flex-col border-b border-slate-200/70 bg-white/85 lg:max-h-none lg:w-64 lg:border-b-0 lg:border-r">
-              <div className="flex items-center justify-between border-b border-slate-200/60 px-4 py-2.5">
-                <p className="text-xs font-semibold text-slate-800">
+            <aside className="flex max-h-[26vh] w-full shrink-0 flex-col border-b border-line-subtle bg-surface-2 lg:max-h-none lg:w-64 lg:border-b-0 lg:border-r">
+              <div className="flex items-center justify-between border-b border-line-subtle px-4 py-2.5">
+                <p className="text-meta font-semibold text-fg-1">
                   收藏夹目录
                 </p>
                 <button
@@ -357,14 +364,14 @@ export default function FavoritesModal({
                     setCreatingFolder((prev) => !prev)
                     setFolderActionError('')
                   }}
-                  className="rounded-full bg-slate-900 px-2.5 py-1 text-[11px] font-medium text-white transition hover:bg-slate-700"
+                  className="rounded-full bg-accent px-2.5 py-1 text-meta font-medium text-on-accent transition hover:bg-accent-hover"
                 >
                   {creatingFolder ? '取消' : '+ 新建文件夹'}
                 </button>
               </div>
 
               {creatingFolder && (
-                <div className="border-b border-slate-200/60 bg-slate-50/80 p-2.5">
+                <div className="border-b border-line-subtle bg-surface-2 p-2.5">
                   <div className="flex gap-1.5">
                     <input
                       type="text"
@@ -378,13 +385,13 @@ export default function FavoritesModal({
                         }
                       }}
                       placeholder="例如：期末突击"
-                      className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-900 outline-none focus:border-slate-900"
+                      className="min-w-0 flex-1 rounded-sm border border-line-subtle bg-surface-2 px-2.5 py-1 text-meta text-fg-1 outline-none focus:border-accent"
                     />
                     <button
                       type="button"
                       disabled={folderBusy || !newFolderInput.trim()}
                       onClick={() => void handleCreateFolder()}
-                      className="shrink-0 rounded-lg bg-[#f3c969] px-2.5 py-1 text-[11px] font-semibold text-slate-900 hover:bg-[#f7d47d] disabled:opacity-50"
+                      className="shrink-0 rounded-sm bg-accent px-2.5 py-1 text-meta font-semibold text-on-accent hover:bg-accent-hover disabled:opacity-50"
                     >
                       创建
                     </button>
@@ -393,23 +400,23 @@ export default function FavoritesModal({
               )}
 
               {folderActionError && (
-                <p className="mx-3 mt-2 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1.5 text-[11px] text-red-600">
+                <p className="mx-3 mt-2 rounded-sm border border-danger/40 bg-danger-soft px-2.5 py-1.5 text-meta text-danger">
                   {folderActionError}
                 </p>
               )}
 
-              <div className="min-h-0 flex-1 space-y-1 overflow-y-auto p-2.5 text-xs">
+              <div className="min-h-0 flex-1 space-y-1 overflow-y-auto p-2.5 text-meta">
                 <button
                   type="button"
                   onClick={() => setTreeFilter({ kind: 'all' })}
-                  className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-left font-medium transition ${
+                  className={`flex w-full items-center justify-between rounded-sm px-3 py-2 text-left font-medium transition ${
                     treeFilter.kind === 'all'
-                      ? 'bg-slate-900 text-white'
-                      : 'text-slate-700 hover:bg-slate-100'
+                      ? 'bg-accent text-on-accent'
+                      : 'text-fg-2 hover:bg-surface-2'
                   }`}
                 >
                   <span>📚 全部收藏</span>
-                  <span className="text-[11px] opacity-75">
+                  <span className="text-meta opacity-75">
                     {favorites.length}
                   </span>
                 </button>
@@ -417,40 +424,40 @@ export default function FavoritesModal({
                 <button
                   type="button"
                   onClick={() => setTreeFilter({ kind: 'course' })}
-                  className={`flex w-full items-center justify-between rounded-xl px-3 py-1.5 text-left transition ${
+                  className={`flex w-full items-center justify-between rounded-sm px-3 py-1.5 text-left transition ${
                     treeFilter.kind === 'course'
-                      ? 'bg-slate-900 text-white'
-                      : 'text-slate-600 hover:bg-slate-100'
+                      ? 'bg-accent text-on-accent'
+                      : 'text-fg-2 hover:bg-surface-2'
                   }`}
                 >
                   <span>🎓 整门课程</span>
-                  <span className="text-[11px] opacity-75">{courseCount}</span>
+                  <span className="text-meta opacity-75">{courseCount}</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => setTreeFilter({ kind: 'board' })}
-                  className={`flex w-full items-center justify-between rounded-xl px-3 py-1.5 text-left transition ${
+                  className={`flex w-full items-center justify-between rounded-sm px-3 py-1.5 text-left transition ${
                     treeFilter.kind === 'board'
-                      ? 'bg-slate-900 text-white'
-                      : 'text-slate-600 hover:bg-slate-100'
+                      ? 'bg-accent text-on-accent'
+                      : 'text-fg-2 hover:bg-surface-2'
                   }`}
                 >
                   <span>🖼️ 单页板书</span>
-                  <span className="text-[11px] opacity-75">{boardCount}</span>
+                  <span className="text-meta opacity-75">{boardCount}</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => setTreeFilter({ kind: 'uncategorized' })}
-                  className={`flex w-full items-center justify-between rounded-xl px-3 py-1.5 text-left transition ${
+                  className={`flex w-full items-center justify-between rounded-sm px-3 py-1.5 text-left transition ${
                     treeFilter.kind === 'uncategorized'
-                      ? 'bg-slate-900 text-white'
-                      : 'text-slate-600 hover:bg-slate-100'
+                      ? 'bg-accent text-on-accent'
+                      : 'text-fg-2 hover:bg-surface-2'
                   }`}
                 >
                   <span>📥 未分类</span>
-                  <span className="text-[11px] opacity-75">
+                  <span className="text-meta opacity-75">
                     {uncategorizedCount}
                   </span>
                 </button>
@@ -459,7 +466,7 @@ export default function FavoritesModal({
                   <button
                     type="button"
                     onClick={() => setTreeExpanded((prev) => !prev)}
-                    className="flex w-full items-center justify-between px-2 py-1 text-[11px] font-semibold uppercase tracking-wider text-slate-400 hover:text-slate-600"
+                    className="flex w-full items-center justify-between px-2 py-1 text-meta font-semibold uppercase tracking-wider text-fg-3 hover:text-fg-2"
                   >
                     <span>分类文件夹 ({folders.length})</span>
                     <span>{treeExpanded ? '▾' : '▸'}</span>
@@ -468,12 +475,12 @@ export default function FavoritesModal({
                   {treeExpanded && (
                     <div className="mt-1 space-y-1 pl-1">
                       {foldersLoading && folders.length === 0 && (
-                        <p className="px-2 py-2 text-[11px] text-slate-400">
+                        <p className="px-2 py-2 text-meta text-fg-3">
                           加载文件夹…
                         </p>
                       )}
                       {!foldersLoading && folders.length === 0 && (
-                        <p className="px-2 py-2 text-[11px] leading-5 text-slate-400">
+                        <p className="px-2 py-2 text-meta leading-5 text-fg-3">
                           暂无文件夹，收藏时可让 AI 自动创建，也可点上方「+ 新建文件夹」。
                         </p>
                       )}
@@ -487,10 +494,10 @@ export default function FavoritesModal({
                         return (
                           <div
                             key={folder.id}
-                            className={`rounded-xl border px-2.5 py-1.5 transition ${
+                            className={`rounded-sm border px-2.5 py-1.5 transition ${
                               isSelected
-                                ? 'border-slate-900 bg-slate-900 text-white'
-                                : 'border-transparent hover:bg-slate-100'
+                                ? 'border-accent bg-accent text-on-accent'
+                                : 'border-transparent hover:bg-surface-2'
                             }`}
                           >
                             {isEditing ? (
@@ -510,21 +517,21 @@ export default function FavoritesModal({
                                       setEditingFolderId(null)
                                     }
                                   }}
-                                  className="min-w-0 flex-1 rounded border border-slate-300 bg-white px-2 py-0.5 text-xs text-slate-900 outline-none"
+                                  className="min-w-0 flex-1 rounded-xs border border-line-subtle bg-surface-2 px-2 py-0.5 text-meta text-fg-1 outline-none"
                                 />
                                 <button
                                   type="button"
                                   onClick={() =>
                                     void handleRenameFolder(folder.id)
                                   }
-                                  className="rounded bg-[#f3c969] px-1.5 py-0.5 text-[10px] font-semibold text-slate-900"
+                                  className="rounded-xs bg-accent px-1.5 py-0.5 text-meta font-semibold text-on-accent"
                                 >
                                   存
                                 </button>
                                 <button
                                   type="button"
                                   onClick={() => setEditingFolderId(null)}
-                                  className="rounded px-1 text-[10px] opacity-75"
+                                  className="rounded-xs px-1 text-meta opacity-75"
                                 >
                                   取消
                                 </button>
@@ -547,10 +554,10 @@ export default function FavoritesModal({
                                   </span>
                                 </button>
                                 <span
-                                  className={`shrink-0 text-[10px] ${
+                                  className={`shrink-0 text-meta ${
                                     isSelected
-                                      ? 'text-slate-300'
-                                      : 'text-slate-400'
+                                      ? 'text-fg-3'
+                                      : 'text-fg-3'
                                   }`}
                                 >
                                   {folder.item_count}
@@ -559,7 +566,7 @@ export default function FavoritesModal({
                             )}
 
                             {!isEditing && (
-                              <div className="mt-1 flex items-center justify-end gap-2 text-[10px]">
+                              <div className="mt-1 flex items-center justify-end gap-2 text-meta">
                                 <button
                                   type="button"
                                   onClick={() => {
@@ -569,8 +576,8 @@ export default function FavoritesModal({
                                   }}
                                   className={`hover:underline ${
                                     isSelected
-                                      ? 'text-slate-300 hover:text-white'
-                                      : 'text-slate-400 hover:text-slate-700'
+                                      ? 'text-fg-3 hover:text-fg-1'
+                                      : 'text-fg-3 hover:text-fg-2'
                                   }`}
                                 >
                                   重命名
@@ -581,7 +588,7 @@ export default function FavoritesModal({
                                     onClick={() =>
                                       void handleDeleteFolder(folder.id)
                                     }
-                                    className="rounded bg-red-500 px-1.5 py-0.5 font-semibold text-white"
+                                    className="rounded-xs bg-danger-soft px-1.5 py-0.5 font-semibold text-fg-1"
                                   >
                                     确认删
                                   </button>
@@ -593,8 +600,8 @@ export default function FavoritesModal({
                                     }
                                     className={`hover:underline ${
                                       isSelected
-                                        ? 'text-rose-200 hover:text-white'
-                                        : 'text-slate-400 hover:text-red-500'
+                                        ? 'text-danger hover:text-fg-1'
+                                        : 'text-fg-3 hover:text-danger'
                                     }`}
                                   >
                                     删除
@@ -612,23 +619,23 @@ export default function FavoritesModal({
             </aside>
 
             {/* 中栏：收藏内容列表 */}
-            <aside className="flex max-h-[30vh] w-full shrink-0 flex-col border-b border-slate-200/70 bg-white/70 lg:max-h-none lg:w-80 lg:border-b-0 lg:border-r">
-              <div className="flex items-center justify-between border-b border-slate-200/60 px-4 py-2.5">
-                <p className="text-xs font-semibold text-slate-700">
+            <aside className="flex max-h-[30vh] w-full shrink-0 flex-col border-b border-line-subtle bg-surface-2 lg:max-h-none lg:w-80 lg:border-b-0 lg:border-r">
+              <div className="flex items-center justify-between border-b border-line-subtle px-4 py-2.5">
+                <p className="text-meta font-semibold text-fg-2">
                   当前共 {filteredFavorites.length} 项收藏
                 </p>
-                <span className="text-[11px] text-slate-400">支持改名与移动</span>
+                <span className="text-meta text-fg-3">支持改名与移动</span>
               </div>
 
               <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-3">
                 {favoritesLoading && (
-                  <p className="px-2 py-6 text-center text-xs text-slate-400">
+                  <p className="px-2 py-6 text-center text-meta text-fg-3">
                     正在加载收藏…
                   </p>
                 )}
 
                 {!favoritesLoading && favoritesError && (
-                  <p className="rounded-xl border border-red-200/70 bg-red-50/80 px-3 py-2 text-xs text-red-600">
+                  <p className="rounded-sm border border-danger/40 bg-danger-soft px-3 py-2 text-meta text-danger">
                     {favoritesError}
                   </p>
                 )}
@@ -637,10 +644,10 @@ export default function FavoritesModal({
                   !favoritesError &&
                   filteredFavorites.length === 0 && (
                     <div className="px-2 py-8 text-center">
-                      <p className="text-sm font-medium text-slate-500">
+                      <p className="text-body font-medium text-fg-3">
                         该分类下暂无收藏
                       </p>
-                      <p className="mt-1.5 text-[11px] leading-5 text-slate-400">
+                      <p className="mt-1.5 text-meta leading-5 text-fg-3">
                         可在历史记录、笔记详情或黑板页点击「收藏」，由 AI 自动命名并归入对应文件夹。
                       </p>
                     </div>
@@ -655,10 +662,10 @@ export default function FavoritesModal({
                   return (
                     <div
                       key={item.favorite_id}
-                      className={`group rounded-2xl border px-3 py-2.5 transition ${
+                      className={`group rounded-md border px-3 py-2.5 transition ${
                         active
-                          ? 'border-slate-900/30 bg-slate-900/[0.06] shadow-xs'
-                          : 'border-slate-200/70 bg-white/80 hover:border-slate-300'
+                          ? 'border-accent bg-accent/[0.06] shadow-e1'
+                          : 'border-line-subtle bg-surface-2 hover:border-line-subtle'
                       }`}
                     >
                       {isEditingName ? (
@@ -678,21 +685,21 @@ export default function FavoritesModal({
                                 setEditingFavId(null)
                               }
                             }}
-                            className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs text-slate-900 outline-none focus:border-slate-900"
+                            className="min-w-0 flex-1 rounded-sm border border-line-subtle bg-surface-2 px-2 py-1 text-meta text-fg-1 outline-none focus:border-accent"
                           />
                           <button
                             type="button"
                             onClick={() =>
                               void submitFavoriteRename(item.favorite_id)
                             }
-                            className="rounded-lg bg-slate-900 px-2 py-1 text-[10px] font-medium text-white"
+                            className="rounded-sm bg-accent px-2 py-1 text-meta font-medium text-on-accent"
                           >
                             保存
                           </button>
                           <button
                             type="button"
                             onClick={() => setEditingFavId(null)}
-                            className="rounded-lg border border-slate-200 px-2 py-1 text-[10px] text-slate-500"
+                            className="rounded-sm border border-line-subtle px-2 py-1 text-meta text-fg-3"
                           >
                             取消
                           </button>
@@ -707,15 +714,15 @@ export default function FavoritesModal({
                             }}
                             className="min-w-0 flex-1 text-left"
                           >
-                            <p className="truncate text-xs font-semibold text-slate-800">
+                            <p className="truncate text-meta font-semibold text-fg-1">
                               {item.custom_name || item.title || '未命名收藏'}
                             </p>
-                            <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px] text-slate-400">
+                            <div className="mt-1 flex flex-wrap items-center gap-1.5 text-meta text-fg-3">
                               <span
                                 className={`rounded-full px-1.5 py-0.5 font-medium ${
                                   isCourse
-                                    ? 'bg-indigo-50 text-indigo-700'
-                                    : 'bg-slate-100 text-slate-600'
+                                    ? 'bg-accent-soft text-accent'
+                                    : 'bg-surface-2 text-fg-2'
                                 }`}
                               >
                                 {isCourse
@@ -726,7 +733,7 @@ export default function FavoritesModal({
                                       ? '补救板书'
                                       : '单页板书'}
                               </span>
-                              <span className="rounded-full bg-amber-50 px-1.5 py-0.5 font-medium text-amber-800">
+                              <span className="rounded-full bg-accent-soft px-1.5 py-0.5 font-medium text-accent">
                                 📁 {item.folder_name || '未分类'}
                               </span>
                               <span>{item.subject || '通用课程'}</span>
@@ -735,7 +742,7 @@ export default function FavoritesModal({
                         </div>
                       )}
 
-                      <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-1.5 text-[10px] text-slate-400">
+                      <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-line-subtle pt-1.5 text-meta text-fg-3">
                         <span>{formatDateTime(item.saved_at)}</span>
                         <div className="flex items-center gap-2">
                           <button
@@ -746,7 +753,7 @@ export default function FavoritesModal({
                                 item.custom_name || item.title || '',
                               )
                             }}
-                            className="text-slate-500 hover:text-slate-900"
+                            className="text-fg-3 hover:text-fg-1"
                           >
                             重命名
                           </button>
@@ -769,7 +776,7 @@ export default function FavoritesModal({
                                 })
                               }
                             }}
-                            className="max-w-[96px] rounded border border-slate-200 bg-white px-1 py-0.5 text-[10px] text-slate-600 outline-none"
+                            className="max-w-[96px] rounded-xs border border-line-subtle bg-surface-2 px-1 py-0.5 text-meta text-fg-2 outline-none"
                           >
                             <option value="">未分类</option>
                             {folders.map((folder) => (
@@ -793,8 +800,8 @@ export default function FavoritesModal({
                             }}
                             className={`rounded-full px-1.5 py-0.5 font-medium transition ${
                               confirming
-                                ? 'bg-red-500 text-white'
-                                : 'text-slate-400 hover:text-red-500'
+                                ? 'bg-danger-soft text-fg-1'
+                                : 'text-fg-3 hover:text-danger'
                             }`}
                           >
                             {confirming ? '确认？' : '删除'}
@@ -811,30 +818,30 @@ export default function FavoritesModal({
             <section className="flex min-h-0 min-w-0 flex-1 flex-col">
               {replayFavorite ? (
                 <>
-                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/60 bg-white/65 px-5 py-3 backdrop-blur-xl">
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line-subtle bg-surface-2 px-5 py-3 ">
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
                         <span
-                          className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                          className={`rounded-full px-2 py-0.5 text-meta font-semibold ${
                             replayFavorite.favorite_type === 'course'
-                              ? 'bg-indigo-100 text-indigo-800'
-                              : 'bg-slate-200 text-slate-700'
+                              ? 'bg-accent-soft text-accent'
+                              : 'bg-surface-3 text-fg-2'
                           }`}
                         >
                           {replayFavorite.favorite_type === 'course'
                             ? '整门课程'
                             : '单页板书'}
                         </span>
-                        <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-900">
+                        <span className="rounded-full bg-accent-soft px-2 py-0.5 text-meta font-semibold text-accent">
                           📁 {replayFavorite.folder_name || '未分类'}
                         </span>
-                        <p className="truncate text-sm font-semibold text-slate-900">
+                        <p className="truncate text-body font-semibold text-fg-1">
                           {replayFavorite.custom_name ||
                             replayFavorite.title ||
                             '课堂收藏'}
                         </p>
                       </div>
-                      <p className="mt-0.5 text-[11px] text-slate-400">
+                      <p className="mt-0.5 text-meta text-fg-3">
                         {replayFavorite.subject || '通用课程'} ·{' '}
                         {formatDateTime(replayFavorite.saved_at)} ·{' '}
                         {replayFavorite.course_name ||
@@ -850,7 +857,7 @@ export default function FavoritesModal({
                           onClose()
                           onOpenCourseTask(replayFavorite.task_id)
                         }}
-                        className="inline-flex items-center gap-1.5 rounded-full bg-slate-900 px-4 py-1.5 text-xs font-medium text-white transition hover:bg-slate-700"
+                        className="inline-flex items-center gap-1.5 rounded-full bg-accent px-4 py-1.5 text-meta font-medium text-on-accent transition hover:bg-accent-hover"
                       >
                         打开整门课程继续学习
                       </button>
@@ -858,7 +865,7 @@ export default function FavoritesModal({
                       <button
                         type="button"
                         onClick={onReplayAgain}
-                        className="inline-flex items-center gap-1.5 rounded-full bg-slate-900 px-3.5 py-1.5 text-xs font-medium text-white transition hover:bg-slate-700"
+                        className="inline-flex items-center gap-1.5 rounded-full bg-accent px-3.5 py-1.5 text-meta font-medium text-on-accent transition hover:bg-accent-hover"
                       >
                         重新播放动画
                       </button>
@@ -867,8 +874,8 @@ export default function FavoritesModal({
 
                   <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
                     {replayFavorite.favorite_type === 'course' ? (
-                      <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs">
-                        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2 text-xs text-slate-500">
+                      <div className="rounded-md border border-line-subtle bg-surface-2 p-5 shadow-e1">
+                        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-line-subtle pb-2 text-meta text-fg-3">
                           <span>课程复习笔记摘要</span>
                           {typeof replayFavorite.segment_count === 'number' &&
                             replayFavorite.segment_count > 0 && (
@@ -899,18 +906,18 @@ export default function FavoritesModal({
                         tall
                       />
                     ) : (
-                      <div className="rounded-2xl border border-white/10 bg-[#0f1114] p-6 text-sm leading-7 text-slate-200">
+                      <div className="rounded-md border border-line-subtle bg-stage p-6 text-body leading-7 text-fg-3">
                         {replayFavorite.board_content ||
                           '这条收藏没有可回放的 HTML 板书。'}
                       </div>
                     )}
 
                     {replayFavorite.speech_intro && (
-                      <div className="rounded-2xl border border-slate-200/80 bg-white/80 p-4">
-                        <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                      <div className="rounded-md border border-line-subtle bg-surface-2 p-4">
+                        <p className="text-meta font-semibold uppercase tracking-wider text-fg-3">
                           当时老师这样讲
                         </p>
-                        <p className="mt-1.5 text-sm leading-7 text-slate-700">
+                        <p className="mt-1.5 text-body leading-7 text-fg-2">
                           {replayFavorite.speech_intro}
                         </p>
                       </div>
@@ -919,13 +926,13 @@ export default function FavoritesModal({
                 </>
               ) : (
                 <div className="flex flex-1 flex-col items-center justify-center px-6 text-center">
-                  <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-slate-900 text-[#f3c969]">
+                  <div className="flex h-12 w-12 items-center justify-center rounded-md bg-accent text-accent">
                     📁
                   </div>
-                  <p className="mt-3 text-sm font-semibold text-slate-800">
+                  <p className="mt-3 text-body font-semibold text-fg-1">
                     选择左侧收藏课程或板书开始预览
                   </p>
-                  <p className="mt-1 max-w-sm text-xs leading-6 text-slate-400">
+                  <p className="mt-1 max-w-sm text-meta leading-6 text-fg-3">
                     支持按文件夹分类浏览、自定义重命名、整门课一键跳转学习以及单页板书动态回放。
                   </p>
                 </div>
@@ -934,7 +941,7 @@ export default function FavoritesModal({
           </div>
         ) : (
           <div className="flex min-h-0 flex-1 flex-col">
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/60 bg-white/60 px-5 py-3">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line-subtle bg-surface-2 px-5 py-3">
               <div className="flex items-center gap-2">
                 <button
                   type="button"
@@ -942,15 +949,15 @@ export default function FavoritesModal({
                     setPracticeMode((prev) => !prev)
                     setPracticeChoices({})
                   }}
-                  className={`rounded-full border px-3 py-1 text-xs font-medium transition ${
+                  className={`rounded-full border px-3 py-1 text-meta font-medium transition ${
                     practiceMode
-                      ? 'border-amber-300 bg-amber-50 text-amber-800'
-                      : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:text-slate-900'
+                      ? 'border-accent/40 bg-accent-soft text-accent'
+                      : 'border-line-subtle bg-surface-2 text-fg-2 hover:border-line-subtle hover:text-on-accent'
                   }`}
                 >
                   {practiceMode ? '已遮住答案 · 点击选项重做' : '遮住答案重做一遍'}
                 </button>
-                <span className="text-[11px] text-slate-400">
+                <span className="text-meta text-fg-3">
                   下次生成新课件时，AI 也会自动结合这里记录的薄弱点复习
                 </span>
               </div>
@@ -959,7 +966,7 @@ export default function FavoritesModal({
                 type="button"
                 onClick={onRefreshWrong}
                 disabled={wrongLoading}
-                className="rounded-full border border-slate-200 bg-white px-3 py-1 text-xs font-medium text-slate-600 transition hover:border-slate-300 hover:text-slate-900 disabled:opacity-50"
+                className="rounded-full border border-line-subtle bg-surface-2 px-3 py-1 text-meta font-medium text-fg-2 transition hover:border-line-subtle hover:text-fg-1 disabled:opacity-50"
               >
                 {wrongLoading ? '刷新中…' : '刷新错题'}
               </button>
@@ -967,23 +974,23 @@ export default function FavoritesModal({
 
             <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-5">
               {wrongLoading && wrongQuestions.length === 0 && (
-                <p className="py-10 text-center text-sm text-slate-400">
+                <p className="py-10 text-center text-body text-fg-3">
                   正在加载错题本…
                 </p>
               )}
 
               {!wrongLoading && wrongError && (
-                <p className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-600">
+                <p className="rounded-sm border border-danger/40 bg-danger-soft px-4 py-3 text-meta text-danger">
                   {wrongError}
                 </p>
               )}
 
               {!wrongLoading && !wrongError && wrongQuestions.length === 0 && (
-                <div className="flex flex-col items-center justify-center rounded-3xl border border-dashed border-slate-300/80 bg-white/60 px-6 py-14 text-center">
-                  <p className="text-sm font-medium text-slate-600">
+                <div className="flex flex-col items-center justify-center rounded-lg border border-dashed border-line-subtle bg-surface-2 px-6 py-14 text-center">
+                  <p className="text-body font-medium text-fg-2">
                     还没有错题记录
                   </p>
-                  <p className="mt-1.5 max-w-md text-xs leading-6 text-slate-400">
+                  <p className="mt-1.5 max-w-md text-meta leading-6 text-fg-3">
                     上课时随堂小测答错的题目会自动收进这里，方便你遮住答案再做一遍，或留作考前冲刺复习。
                   </p>
                 </div>
@@ -996,15 +1003,15 @@ export default function FavoritesModal({
                 return (
                   <article
                     key={item.wrong_id || `wq-${idx}`}
-                    className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-2xs"
+                    className="rounded-md border border-line-subtle bg-surface-2 p-4 shadow-2xs"
                   >
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-meta text-fg-3">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="rounded-full bg-slate-900 px-2 py-0.5 font-medium text-[#f3c969]">
+                        <span className="rounded-full bg-accent px-2 py-0.5 font-medium text-accent">
                           {item.subject || '通用课程'}
                         </span>
                         {item.filename && (
-                          <span className="max-w-[240px] truncate text-slate-500">
+                          <span className="max-w-[240px] truncate text-fg-3">
                             {item.filename}
                           </span>
                         )}
@@ -1012,7 +1019,7 @@ export default function FavoritesModal({
                       <span>{formatDateTime(item.created_at)}</span>
                     </div>
 
-                    <p className="mt-2.5 text-sm font-medium leading-7 text-slate-900">
+                    <p className="mt-2.5 text-body font-medium leading-7 text-fg-1">
                       {renderInlineCode(item.question)}
                     </p>
 
@@ -1028,18 +1035,18 @@ export default function FavoritesModal({
                           practiceMode && retryChoice === letter
 
                         let tone =
-                          'border-slate-200 bg-slate-50/70 text-slate-700'
+                          'border-line-subtle bg-surface-2 text-fg-2'
                         if (practiceMode && !retryChoice) {
                           tone =
-                            'border-slate-200 bg-white text-slate-700 hover:border-slate-400 hover:bg-slate-50 cursor-pointer'
+                            'border-line-subtle bg-surface-2 text-fg-2 hover:border-line-subtle hover:bg-surface-2 cursor-pointer'
                         } else if (showReveal && isCorrect) {
                           tone =
-                            'border-emerald-300 bg-emerald-50 text-emerald-900'
+                            'border-success/40 bg-success-soft text-success'
                         } else if (
                           (showReveal && isOldWrong) ||
                           (isRetryChosen && !isCorrect)
                         ) {
-                          tone = 'border-rose-300 bg-rose-50 text-rose-900'
+                          tone = 'border-danger/40 bg-danger-soft text-danger'
                         }
 
                         return (
@@ -1053,28 +1060,28 @@ export default function FavoritesModal({
                                 [item.wrong_id]: letter,
                               }))
                             }
-                            className={`flex items-start justify-between gap-2 rounded-xl border px-3 py-2 text-left text-xs leading-6 transition disabled:cursor-default ${tone}`}
+                            className={`flex items-start justify-between gap-2 rounded-sm border px-3 py-2 text-left text-meta leading-6 transition disabled:cursor-default ${tone}`}
                           >
                             <span className="flex min-w-0 items-start gap-2">
-                              <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-current/30 text-[11px] font-semibold">
+                              <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-current/30 text-meta font-semibold">
                                 {letter}
                               </span>
-                              <span className="code-no-ligatures min-w-0 break-words font-mono text-[12.5px]">
+                              <span className="code-no-ligatures min-w-0 break-words font-mono text-meta">
                                 {renderInlineCode(opt)}
                               </span>
                             </span>
                             {showReveal && isCorrect && (
-                              <span className="shrink-0 rounded-full bg-emerald-200/60 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
+                              <span className="shrink-0 rounded-full bg-success-soft px-2 py-0.5 text-meta font-semibold text-success">
                                 正确答案
                               </span>
                             )}
                             {!practiceMode && isOldWrong && (
-                              <span className="shrink-0 rounded-full bg-rose-200/60 px-2 py-0.5 text-[10px] font-semibold text-rose-800">
+                              <span className="shrink-0 rounded-full bg-danger-soft px-2 py-0.5 text-meta font-semibold text-danger">
                                 当时误选
                               </span>
                             )}
                             {practiceMode && isRetryChosen && !isCorrect && (
-                              <span className="shrink-0 rounded-full bg-rose-200/60 px-2 py-0.5 text-[10px] font-semibold text-rose-800">
+                              <span className="shrink-0 rounded-full bg-danger-soft px-2 py-0.5 text-meta font-semibold text-danger">
                                 本次误选
                               </span>
                             )}
@@ -1084,17 +1091,17 @@ export default function FavoritesModal({
                     </div>
 
                     {showReveal && (
-                      <div className="mt-2.5 flex flex-wrap items-center gap-3 text-[11px] text-slate-500">
+                      <div className="mt-2.5 flex flex-wrap items-center gap-3 text-meta text-fg-3">
                         <span>
                           正确答案：
-                          <strong className="text-emerald-700">
+                          <strong className="text-success">
                             {item.correct_answer}
                           </strong>
                         </span>
                         {item.chosen_answer && (
                           <span>
                             历史作答：
-                            <strong className="text-rose-600">
+                            <strong className="text-danger">
                               {item.chosen_answer}
                             </strong>
                           </span>
@@ -1107,7 +1114,7 @@ export default function FavoritesModal({
             </div>
           </div>
         )}
-      </div>
+      </motion.div>
     </div>
   )
 }
