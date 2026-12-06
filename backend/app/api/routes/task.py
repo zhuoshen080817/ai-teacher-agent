@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.database import get_db
+from app.models.folder import Folder
 from app.models.task import Task
 from app.services.audio_processing import (
     clear_task_cancelled,
@@ -55,6 +56,22 @@ def _parse_storyboard(raw: str | None) -> list[dict[str, object]]:
         return []
 
     return data if isinstance(data, list) else []
+
+
+def _has_course_favorite(raw_favorites: str | None) -> bool:
+    """判断任务是否已整门课收藏。"""
+    if not raw_favorites:
+        return False
+    try:
+        items = json.loads(raw_favorites)
+    except (json.JSONDecodeError, TypeError):
+        return False
+    if not isinstance(items, list):
+        return False
+    return any(
+        isinstance(item, dict) and item.get("favorite_type") == "course"
+        for item in items
+    )
 
 
 def _resolve_mindmap_status(task: Task) -> str:
@@ -109,6 +126,12 @@ def get_mock_task() -> dict[str, object]:
         "task_id": data.get("task_id", 0),
         "filename": data.get("filename", "测试数据"),
         "subject": subject_text,
+        "course_name": str(
+            data.get("course_name") or f"{subject_text}-指针与内存管理"
+        ),
+        "folder_id": None,
+        "folder_name": None,
+        "is_course_favorited": False,
         "status": "completed",
         "result": notes_text,
         "storyboard": storyboard,
@@ -133,12 +156,26 @@ def list_tasks(
         .order_by(Task.id.desc())
         .limit(limit)
     ).all()
+    folder_names = {
+        folder.id: folder.name
+        for folder in db.scalars(select(Folder)).all()
+    }
 
     return [
         {
             "task_id": task.id,
             "filename": task.filename,
             "subject": task.subject,
+            "course_name": (task.course_name or "").strip() or None,
+            "folder_id": (
+                task.folder_id if task.folder_id in folder_names else None
+            ),
+            "folder_name": (
+                folder_names.get(task.folder_id)
+                if task.folder_id in folder_names
+                else None
+            ),
+            "is_course_favorited": _has_course_favorite(task.favorites),
             "status": task.status,
             "has_result": bool((task.result or "").strip()),
             "has_mindmap": bool((task.mindmap_data or "").strip()),
@@ -172,12 +209,20 @@ def get_task(task_id: int, db: Session = Depends(get_db)) -> dict[str, object]:
     if task is None:
         raise HTTPException(status_code=404, detail="任务不存在")
 
+    folder_obj = (
+        db.get(Folder, task.folder_id) if task.folder_id is not None else None
+    )
+
     return {
         "task_id": task.id,
         "filename": task.filename,
         "filepath": task.filepath,
         "status": task.status,
         "subject": task.subject,
+        "course_name": (task.course_name or "").strip() or None,
+        "folder_id": folder_obj.id if folder_obj is not None else None,
+        "folder_name": folder_obj.name if folder_obj is not None else None,
+        "is_course_favorited": _has_course_favorite(task.favorites),
         "progress": task.progress,
         "status_message": task.status_message,
         "has_transcript": bool((task.transcribed_text or "").strip()),

@@ -21,6 +21,12 @@ class Task(Base):
         default="通用课程",
         server_default="通用课程",
     )
+    course_name: Mapped[str | None] = mapped_column(
+        String(128), nullable=True
+    )
+    folder_id: Mapped[int | None] = mapped_column(
+        Integer, nullable=True, index=True
+    )
     ppt_context: Mapped[str | None] = mapped_column(Text, nullable=True)
     image_context: Mapped[str | None] = mapped_column(Text, nullable=True)
     transcribed_text: Mapped[str | None] = mapped_column(Text, nullable=True)

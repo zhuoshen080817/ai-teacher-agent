@@ -18,6 +18,7 @@ from app.services.exam_service import (
     serialize_mistake,
 )
 from app.services.weak_point_service import tag_mistake_records_task
+from app.services.weight_engine import record_question_attempt
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +40,24 @@ class MistakePracticeRequest(BaseModel):
 
 class ExamSubmitRequest(BaseModel):
     answers: dict[str, str] = Field(default_factory=dict)
+
+
+class RecordAnswerRequest(BaseModel):
+    question: str
+    subject: str = "通用课程"
+    is_correct: bool
+    options: list[str] = Field(default_factory=list)
+    user_answer: str = ""
+    correct_answer: str = ""
+    error_analysis: str = ""
+    difficulty: str = ""
+    is_hard: bool | None = None
+    is_error_prone: bool | None = None
+    knowledge_point: str = ""
+    knowledge_points: list[str] = Field(default_factory=list)
+    task_id: int | None = None
+    source: str = "exam"
+    source_record_id: int | None = None
 
 
 @router.post("/exam/generate")
@@ -149,17 +168,65 @@ def submit_exam(
     return result
 
 
+@router.post("/exam/record_answer")
+def record_single_answer(
+    payload: RecordAnswerRequest,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    """记录单题作答结果并实时更新数据库权重与错/对次数。"""
+    try:
+        record = record_question_attempt(
+            db,
+            question=payload.question,
+            subject=payload.subject,
+            is_correct=payload.is_correct,
+            options=payload.options,
+            user_answer=payload.user_answer,
+            correct_answer=payload.correct_answer,
+            error_analysis=payload.error_analysis,
+            source=payload.source,
+            task_id=payload.task_id,
+            difficulty=payload.difficulty,
+            is_hard=payload.is_hard,
+            is_error_prone=payload.is_error_prone,
+            knowledge_point=payload.knowledge_point,
+            knowledge_points=payload.knowledge_points,
+            source_record_id=payload.source_record_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    db.commit()
+    db.refresh(record)
+    if not payload.is_correct:
+        background_tasks.add_task(tag_mistake_records_task, [record.id])
+
+    return {
+        "saved": True,
+        "record": serialize_mistake(record),
+    }
+
+
 @router.get("/mistakes")
 def list_mistakes(
     subject: str | None = Query(default=None),
+    only_wrong: bool = Query(default=False),
     limit: int = Query(default=100, ge=1, le=200),
     db: Session = Depends(get_db),
 ) -> list[dict[str, object]]:
-    """查询 MistakeRecord 错题记录列表（首次自动幂等回填历史随堂错题）。"""
+    """查询 MistakeRecord 题库与错题记录列表，按多维权重降序排列。"""
     backfill_legacy_mistakes(db)
-    query = select(MistakeRecord).order_by(MistakeRecord.id.desc())
+    query = select(MistakeRecord).order_by(
+        MistakeRecord.weight.desc(),
+        MistakeRecord.wrong_count.desc(),
+        MistakeRecord.updated_at.desc(),
+        MistakeRecord.id.desc(),
+    )
     if subject and subject.strip() and subject.strip() != "全部科目":
         query = query.where(MistakeRecord.subject == subject.strip())
+    if only_wrong:
+        query = query.where(MistakeRecord.wrong_count > 0)
 
     records = db.scalars(query.limit(limit)).all()
     return [serialize_mistake(record) for record in records]

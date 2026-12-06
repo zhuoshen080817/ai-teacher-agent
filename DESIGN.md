@@ -28,7 +28,7 @@ flowchart LR
     API --> FS[("本地上传目录")]
     API -->|BackgroundTasks| W["process_audio_task"]
     W --> PRE["ffmpeg 预处理<br/>16kHz / 单声道 / 16bit<br/>一步转码 + 5 分钟切片"]
-    PRE --> ASR["DashScope ASR<br/>paraformer-realtime-v2"]
+    PRE --> ASR["DashScope ASR<br/>paraformer-v2（ASR_MODEL 可配）"]
     W --> LLM["DeepSeek deepseek-chat"]
     W --> DB
 ```
@@ -114,26 +114,27 @@ flowchart LR
 1. **多文件接收**：前端优先走分片接口（`/api/upload/chunk/*` + `/api/upload/finalize`），后端合并后按上传顺序写入一条 Task 的 `filepaths`；旧的 `POST /api/upload` 仍保留为小文件兼容路径；
 2. **转码与切片**：用 `subprocess` 调用 `backend/bin/ffmpeg.exe`，一条命令同时完成转码 **16kHz / 单声道 / 16bit** 与 **5 分钟切片**；
 3. **长音频切片**：按固定 **5 分钟** 切分为 `chunk_000.wav`、`chunk_001.wav` 等，存放在以 `classroom_task_{id}_` 为前缀的临时目录中；
-4. **分段 ASR**：逐段调用 `paraformer-realtime-v2` 的 `recognize_file`，`format` 固定为 `wav`，`sample_rate` 固定为 `16000`；
+4. **分段 ASR**：模型名由环境变量 `ASR_MODEL` 控制（默认 `paraformer-v2` 离线录音文件识别）。模型名含 `realtime` 时走实时接口 `recognize_file`；否则走离线接口 `client.audio.asr.transcribe`，把本地 `chunk_xxx.wav` 转成 `data:audio/wav;base64,...` Data URI 提交（离线接口不接受本地路径/私有 `oss://` 地址），再轮询 Job 并解析 `output.transcripts` 或下载 `transcription_url` 取文本；
 5. **容错合并**：单个切片或单个音频失败时记录日志并跳过；按文件顺序拼接所有有效文本为 `final_transcribed_text`；全部为空才判失败；
 6. **一次性生成**：合并后的完整文本一次性交给 DeepSeek，生成一份覆盖整节课的复习笔记；
 7. **清理**：临时目录通过 `TemporaryDirectory` 自动清理，不污染上传目录。
 
 采用该管道的原因：
 
-- 原始音频的采样率、声道数、容器格式不统一，直接传给实时 ASR 容易失败；
-- 短音频实时接口处理超长录音时可能无法返回有效文本，切片可降低单段失败风险并隔离错误；
+- 原始音频的采样率、声道数、容器格式不统一，直接传给 ASR 容易失败；
+- 离线文件识别按音频时长计费且单价低于实时接口，配合 5 分钟切片仍能控制单次失败影响面；切片可降低单段失败风险并隔离错误；
 - 一节课常被拆成多个录音，合并处理可避免用户多次提交并得到割裂的笔记；
 - 统一成 16k 单声道 16bit 是 ASR 最稳定的输入形态，也避免采样率校验问题。
 
 **ffmpeg 依赖**：不再使用 pydub，也不需要 ffprobe。代码按 `backend/bin/ffmpeg.exe` → `backend/app/bin/ffmpeg.exe` → PATH 的顺序查找 ffmpeg；缺失时返回带目标路径的明确错误，任务状态为 `failed`。
 
-**升级路径**：长录音可切换到 `qwen3-asr-flash-filetrans` 或 `paraformer-v2` 异步文件转写，配合 OSS、任务队列与切片并行识别。
+**升级路径**：可切换到 `qwen3-asr-flash-filetrans`，或把 Data URI 换成公网可访问的 OSS 签名 URL（离线接口的 `file_urls` 只接受 HTTP/HTTPS），配合任务队列与切片并行识别。
 
 ### 5.4 异常处理策略
 
 - 上传层：格式、大小、文件写入、数据库提交均有明确错误码与清理逻辑；
 - 处理层：ASR、LLM、数据库写入分阶段捕获，失败统一写入 `failed + result`；
+- ASR 额度/鉴权异常单独兜底：HTTP 401/403、`Arrearage`、`InsufficientBalance`、`AllocationQuota` 等判为不可重试的 `ASRFatalError`，立即停止剩余切片，在日志与终端打印红色 `[ASR][FATAL]` 警告，并把原因写入 `Task.result` 与 `Task.status_message`，进程不崩溃；`Throttling` 等限流错误仍按重试处理；
 - API 层：全局捕获数据库异常与未处理异常，返回结构化 JSON，避免暴露堆栈；
 - 前端：ErrorBoundary 兜底渲染异常，所有请求均有 loading / error 分支，避免白屏。
 
@@ -158,7 +159,7 @@ flowchart LR
 - 板书收藏写入 `Task.favorites`（JSON 数组）：每条快照保存 `html_code`、`animation_trigger`、`speech_intro`、标题、来源与时间；前端「我的收藏」弹窗用 `DynamicBoard` 重新执行触发动画，并支持删除与重新播放。演示数据使用 `task_id=0` 的合成 Task 承载收藏。
 - 错题写入 `Task.wrong_questions`（JSON 数组）：答错时前端静默调用 `/api/tasks/{task_id}/wrong_questions`；`POST /api/quiz_remedial` 由主讲老师生成「先安抚、再拆解」的错题板书，讲完后继续下一分镜。
 - 新任务生成分镜前，`_load_recent_weak_points()` 会按科目读取历史错题并注入 Prompt；若与本次内容相关，第一段 `speech_intro` 必须自然复习引入，例如「上次你对递归还有些疑惑，我们今天先把这一块补上」。
-- 长音频切片后使用 `ThreadPoolExecutor` 并发调用 ASR，默认并发 4（`ASR_MAX_WORKERS`），在吞吐与 DashScope 限流之间取平衡；结果按切片原始顺序合并，单段失败仍可跳过。
+- 长音频切片后使用全局 `ThreadPoolExecutor` 并发调用 ASR，默认并发 8（`ASR_MAX_WORKERS`），在吞吐与 DashScope 限流之间取平衡；结果按切片原始顺序合并，单段失败仍可跳过（单段最多重试 `ASR_CHUNK_MAX_RETRIES` 次）。
 - 任务进度写入 `Task.progress`（0-100）与 `Task.status_message`：转码切片、逐段识别、科目识别、笔记生成、讲稿编排各阶段都会更新，前端轮询后渲染真实进度条，避免长音频干等。
 - 分镜脚本采用「启发式步步为营」新结构：每个 segment 包含 `speech_intro`（150-300 字口播）、`html_code`（自包含 HTML+CSS 动态板书）与 `animation_trigger`（触发动画的类名），一段只讲一个推导动作。旧任务的 `board_content + speech_text + step_by_step` 结构仍保留兼容路径，前端按 `html_code` 是否存在自动分流。
 - 动态板书在右侧 sandbox iframe 中渲染：后端 `_sanitize_board_html()` 移除 `<script>`、`on*` 事件与 `javascript:`；iframe 使用 `sandbox="allow-scripts"`（不含 `allow-same-origin`）并注入 CSP，只允许内联样式、内联脚本与 data 图片。后端还会把 `animation_trigger` 收敛为安全类名，并在与 HTML 不一致时自动改用页面里已有的 `.xxx.is-active` 类。

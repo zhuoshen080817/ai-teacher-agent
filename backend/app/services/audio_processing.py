@@ -24,6 +24,10 @@ from sqlalchemy import select
 from app.config import settings
 from app.database import SessionLocal
 from app.models.task import Task
+from app.services.folder_service import (
+    extract_course_name_from_notes,
+    extract_fallback_course_name,
+)
 from app.services.llm_service import llm_complete
 from app.services.persona import TEACHER_AUTHOR, TEACHER_PROFILE
 from app.services.tts_service import clean_text_for_tts
@@ -2309,6 +2313,8 @@ def process_audio_task(task_id: int) -> None:
                 settings.BASE_DIR / filepath for filepath in filepaths
             ]
             task_subject = task.subject or DEFAULT_SUBJECT
+            task_filename = task.filename or ""
+            task_course_name = (task.course_name or "").strip() or None
             task_ppt_context = task.ppt_context or ""
             task_image_context = task.image_context or ""
     except Exception:  # noqa: BLE001 读取任务失败时仅记录日志
@@ -2387,6 +2393,23 @@ def process_audio_task(task_id: int) -> None:
             raise RuntimeError(f"知识框架生成失败：{exc}") from exc
 
         _check_task_cancelled(task_id)
+
+        if not task_course_name:
+            try:
+                task_course_name = extract_course_name_from_notes(
+                    notes=result,
+                    subject=task_subject,
+                    ppt_context=task_ppt_context,
+                    filename=task_filename,
+                )
+                print(f"[TASK {task_id}] AI 提炼课程名：{task_course_name}")
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("[TASK %s] 课程名提炼异常：%s", task_id, exc)
+                task_course_name = extract_fallback_course_name(
+                    subject=task_subject,
+                    notes=result,
+                    filename=task_filename,
+                )
 
         _update_task_progress(
             task_id,
@@ -2473,6 +2496,8 @@ def process_audio_task(task_id: int) -> None:
                 task.result = result
                 task.storyboard = storyboard_json
             task.subject = task_subject
+            if task_course_name and not (task.course_name or "").strip():
+                task.course_name = task_course_name
             task.status_message = status_message
             if status == "completed":
                 task.progress = 100

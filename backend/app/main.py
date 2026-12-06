@@ -15,7 +15,12 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.api import api_router
 from app.config import settings
-from app.database import Base, engine, ensure_task_columns
+from app.database import (
+    Base,
+    engine,
+    ensure_mistake_record_columns,
+    ensure_task_columns,
+)
 from app import models  # noqa: F401  确保模型已注册到 Base.metadata
 from app.services.audio_processing import shutdown_asr_pool
 from app.services.tts_service import warmup_tts_connection_async
@@ -33,6 +38,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     settings.UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     Base.metadata.create_all(bind=engine)
     ensure_task_columns()
+    ensure_mistake_record_columns()
     warmup_tts_connection_async()
     try:
         yield

@@ -13,7 +13,7 @@
 - 后端异步处理：上传立即返回任务 ID，处理过程不阻塞页面
 - 大文件分片并行上传：音频与 PPT 按 4MB 分片、前端 4 路并发，实时显示百分比、速度与分片进度；后端合并文件后立即返回并启动后台音频转码/ASR
 - 补充图片：支持一次上传多张 JPG / PNG / WEBP / BMP / GIF，展示缩略图；后端用百炼视觉模型提取图片文字与题目/图表描述，写入 `Task.image_context`，并与 PPT、录音一起注入笔记和分镜 Prompt
-- 阿里云百炼 DashScope `paraformer-realtime-v2` 完成真实语音识别
+- 阿里云百炼 DashScope `paraformer-v2` 离线录音识别（模型名可通过 `ASR_MODEL` 配置，支持切回实时模型）
 - 通过 `subprocess` 调用 `backend/bin/ffmpeg.exe`，一步完成转码（16kHz / 单声道 / 16bit）与 5 分钟切片
 - DeepSeek `deepseek-chat` 生成层级化 Markdown 知识框架
 - 前端每 2 秒轮询任务状态，实时展示真实进度条、百分比与当前处理阶段
@@ -45,7 +45,7 @@
 | 前端 | React 19、Vite 8、TypeScript、Tailwind CSS v4、react-markdown + remark-gfm + remark-math + rehype-katex |
 | 后端 | Python 3.13、FastAPI、Uvicorn |
 | 数据库 | SQLite + SQLAlchemy 2.x |
-| 语音识别 | 阿里云百炼 DashScope `paraformer-realtime-v2` + ffmpeg 转码切片 |
+| 语音识别 | 阿里云百炼 DashScope `paraformer-v2`（可通过 `ASR_MODEL` 切换）+ ffmpeg 转码切片 |
 | 语音合成 | 阿里云百炼 DashScope CosyVoice `cosyvoice-v3-flash` / `longanhuan_v3` |
 | PPT 解析 | python-pptx（提取文本框、表格与备注） |
 | 大模型 | DeepSeek `deepseek-chat` |
@@ -269,7 +269,7 @@ VITE_API_BASE_URL=http://127.0.0.1:8080
   → BackgroundTasks 执行合并处理
        → 依次处理每个音频：subprocess 调用 ffmpeg.exe 转码并切片
        → 输出 16kHz / 单声道 / 16bit 的 chunk_000.wav、chunk_001.wav ...
-       → ThreadPoolExecutor 并发（默认 4）调用 paraformer-realtime-v2
+       → ThreadPoolExecutor 并发（默认 8）调用 paraformer-v2 离线识别
        → 单个音频/切片失败时记录日志并跳过
        → 按上传顺序拼接为 final_transcribed_text
        → DeepSeek 自动识别课程科目

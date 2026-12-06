@@ -15,6 +15,16 @@ from app.config import settings
 from app.models.exam import Exam, MistakeRecord
 from app.models.task import Task
 from app.services.llm_service import llm_complete
+from app.services.weight_engine import (
+    build_weight_rules_prompt_section,
+    calculate_question_weight,
+    fetch_top_weighted_records,
+    format_weighted_records_for_prompt,
+    infer_question_attributes,
+    normalize_knowledge_points,
+    record_question_attempt,
+    resolve_priority_tier,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -199,6 +209,18 @@ def backfill_legacy_mistakes(db: Session) -> int:
                     f"随堂错选 {chosen or '未作答'}，正确答案 {correct or '待核实'}"
                 )
             analysis = "；".join(parts) or "历史随堂测验错题，建议巩固相关知识点"
+            is_hard, is_error_prone, kps, diff = infer_question_attributes(
+                question=question,
+                error_analysis=analysis,
+                knowledge_point=topic,
+            )
+            init_weight = calculate_question_weight(
+                is_hard=is_hard,
+                is_error_prone=is_error_prone,
+                wrong_count=1,
+                correct_count=0,
+                knowledge_points_count=len(kps),
+            )
 
             db.add(
                 MistakeRecord(
@@ -210,6 +232,14 @@ def backfill_legacy_mistakes(db: Session) -> int:
                     correct_answer=correct,
                     error_analysis=analysis,
                     source="quiz",
+                    weight=init_weight,
+                    wrong_count=1,
+                    correct_count=0,
+                    difficulty=diff,
+                    is_hard=is_hard,
+                    is_error_prone=is_error_prone,
+                    knowledge_points_json=json.dumps(kps, ensure_ascii=False),
+                    last_is_correct=False,
                 )
             )
             existing_keys.add(key)
@@ -380,10 +410,55 @@ def _normalize_exam_questions(
             .strip()[:80]
             or "综合应用"
         )
-        difficulty = (
-            str(item.get("difficulty") or default_difficulty).strip()[:20]
-            or default_difficulty
+        raw_difficulty = str(item.get("difficulty") or default_difficulty).strip()[:20]
+        raw_kps = item.get("knowledge_points")
+        explicit_kps = (
+            [str(kp).strip() for kp in raw_kps if str(kp).strip()]
+            if isinstance(raw_kps, list)
+            else normalize_knowledge_points(
+                str(raw_kps) if isinstance(raw_kps, str) else None,
+                knowledge_point,
+            )
         )
+        explicit_hard = (
+            item.get("is_hard") if isinstance(item.get("is_hard"), bool) else None
+        )
+        explicit_prone = (
+            item.get("is_error_prone")
+            if isinstance(item.get("is_error_prone"), bool)
+            else None
+        )
+        is_hard, is_error_prone, kps, difficulty = infer_question_attributes(
+            question=question,
+            difficulty=raw_difficulty or default_difficulty,
+            explanation=explanation,
+            knowledge_point=knowledge_point,
+            knowledge_points=explicit_kps,
+            is_hard=explicit_hard,
+            is_error_prone=explicit_prone,
+        )
+        raw_src_id = item.get("source_record_id")
+        source_record_id: int | None = None
+        if isinstance(raw_src_id, int) and raw_src_id > 0:
+            source_record_id = raw_src_id
+        elif isinstance(raw_src_id, str) and raw_src_id.strip().isdigit():
+            parsed_id = int(raw_src_id.strip())
+            if parsed_id > 0:
+                source_record_id = parsed_id
+
+        priority_tag = str(item.get("priority_tag") or "").strip()[:32]
+        if not priority_tag:
+            priority_tag = (
+                "高危重点"
+                if (is_hard and is_error_prone)
+                else "难题"
+                if is_hard
+                else "易错题"
+                if is_error_prone
+                else "多知识点"
+                if len(kps) >= 2
+                else "常规"
+            )
 
         normalized.append(
             {
@@ -393,7 +468,12 @@ def _normalize_exam_questions(
                 "correct_answer": correct_answer,
                 "explanation": explanation,
                 "knowledge_point": knowledge_point,
+                "knowledge_points": kps,
                 "difficulty": difficulty,
+                "is_hard": is_hard,
+                "is_error_prone": is_error_prone,
+                "priority_tag": priority_tag,
+                "source_record_id": source_record_id,
             }
         )
         if len(normalized) >= max_count:
@@ -411,10 +491,25 @@ def _build_course_exam_prompt(
     profile: ExamTypeProfile,
     subject: str,
     notes: str,
+    *,
+    weighted_records: list[MistakeRecord] | None = None,
 ) -> str:
+    weight_rules = build_weight_rules_prompt_section(mode="exam")
+    weighted_section = ""
+    if weighted_records:
+        weighted_text = format_weighted_records_for_prompt(
+            weighted_records, max_items=12
+        )
+        weighted_section = (
+            "\n\n用户当前历史高权重题池（已按 weight 降序排列，包含做对的难题、易错题、高频错题与多知识点综合题）：\n"
+            f"{weighted_text}\n"
+            "请严厉执行：优先围绕上述权重最高的题目与考点设计进阶题或变式题，绝不能因为难题已做对就忽略巩固！"
+        )
+
     return (
         f"请作为资深命题教师，围绕课程【{subject}】的全部笔记生成一份{profile.key}试卷。\n"
         f"命题要求：{profile.instruction}\n\n"
+        f"{weight_rules}\n\n"
         "严格输出规范：\n"
         f"1. 请输出严格的 JSON 数组，必须包含 {profile.target_count} 道高质量单项选择题"
         f"（不少于 {profile.min_count} 道、不超过 {profile.max_count} 道）。\n"
@@ -424,40 +519,43 @@ def _build_course_exam_prompt(
         '   - "correct_answer": string，仅填 "A" / "B" / "C" / "D" 之一。\n'
         '   - "explanation": string，1~3 句解析，说明正确选项依据与干扰项错因。\n'
         '   - "knowledge_point": string，对应的核心考点名称。\n'
-        f'   - "difficulty": string，标明难度级别（如 "{profile.difficulty_label}"）。\n'
+        '   - "knowledge_points": string[]，本题涉及的所有知识点数组（多知识点综合题请列出 2 个及以上）。\n'
+        f'   - "difficulty": string，标明难度级别（如 "{profile.difficulty_label}" / "难题" / "易错" / "多知识点综合"）。\n'
+        '   - "is_hard": boolean，是否为高阶难题。\n'
+        '   - "is_error_prone": boolean，是否为高频易错/陷阱题。\n'
+        '   - "priority_tag": string，优先级标签（如 "极端高危" / "难题巩固" / "易错辨析" / "多知识点综合" / "常规基础"）。\n'
         "3. 直接返回合法 JSON 数组，不要输出任何额外解释或 Markdown 围栏。\n\n"
         "课程笔记内容如下：\n"
         f"{notes}"
+        f"{weighted_section}"
     )
 
 
-def _build_mistake_practice_prompt(mistakes: list[MistakeRecord]) -> str:
-    lines: list[str] = []
-    for idx, record in enumerate(mistakes, start=1):
-        lines.append(
-            f"{idx}. 【{record.subject}】原题：{record.question}\n"
-            f"   用户错误作答：{record.user_answer or '未作答'} | "
-            f"正确答案：{record.correct_answer or '待核实'}\n"
-            f"   错因记录：{record.error_analysis or '知识点理解混淆'}"
-        )
-
-    mistake_summary = "\n".join(lines)
+def _build_mistake_practice_prompt(records: list[MistakeRecord]) -> str:
+    weight_rules = build_weight_rules_prompt_section(mode="practice")
+    weighted_summary = format_weighted_records_for_prompt(records, max_items=15)
     return (
-        "针对用户常犯的错误，生成 5 道针对性的变式题进行巩固。\n\n"
+        "请基于多维权重自适应引擎，从下方按 weight 降序排列的候选题目池中，严格挑选高权重题目并命制 5 道针对性变式题。\n\n"
+        f"{weight_rules}\n\n"
         "命题要求：\n"
-        "1. 仔细剖析下方错题中暴露的薄弱点、概念混淆或代码细节盲区。\n"
-        "2. 不要照抄原题！请改变题设条件、变量名称、执行顺序或应用场景，命制 5 道紧扣同一核心易错点的全新变式单选题。\n"
-        "3. 保留 `*p`、`&a`、`->` 等关键符号；每个题干清晰无歧义。\n"
-        "4. 严格输出长度为 5 的 JSON 数组，每道题必须包含字段：\n"
+        "1. 严格按权重降序优先覆盖排在前面的高权重记录（例如：难题或易错题做错 > 难题做对 / 累计错2次 > 易错题 > 普通错题 > 多知识点综合题 > 普通题）。\n"
+        "2. 不要照抄原题！请改变题设条件、变量名称、执行顺序或应用场景，命制 5 道紧扣同一核心考点或高阶思维的全新变式单选题。\n"
+        "3. 对于【难题做对】的记录，请出更高一层的进阶变式来巩固高阶思维；对于【易错题】或【高危错题】，请强化反例与陷阱辨析。\n"
+        "4. 保留 `*p`、`&a`、`->` 等关键符号；每个题干清晰无歧义。\n"
+        "5. 严格输出长度为 5 的 JSON 数组，每道题必须包含字段：\n"
         '   - "question": string\n'
         '   - "options": string[4]（"A. ..." ~ "D. ..."）\n'
         '   - "correct_answer": string（"A" / "B" / "C" / "D"）\n'
         '   - "explanation": string（点明变式陷阱与正确思路）\n'
-        '   - "knowledge_point": string（对应易错考点）\n'
-        '   - "difficulty": string（固定为 "变式巩固"）\n'
-        "5. 直接返回纯 JSON 数组，不要添加代码块围栏或前后闲聊。\n\n"
-        "用户历史错题清单：\n"
-        f"{mistake_summary}"
+        '   - "knowledge_point": string（对应核心考点）\n'
+        '   - "knowledge_points": string[]（涉及的全部知识点列表）\n'
+        '   - "difficulty": string（如 "难题" / "易错" / "多知识点综合" / "变式巩固"）\n'
+        '   - "is_hard": boolean\n'
+        '   - "is_error_prone": boolean\n'
+        '   - "source_record_id": number | null（所对应的原候选记录 record_id）\n'
+        "6. 直接返回纯 JSON 数组，不要添加代码块围栏或前后闲聊。\n\n"
+        "按权重降序排列的 Top 候选题目池：\n"
+        f"{weighted_summary}"
     )
 
 
@@ -468,13 +566,31 @@ def generate_exam_for_course(
     task_ids: list[int],
     subject_hint: str = "",
 ) -> Exam:
-    """根据考试类型和选定课程笔记调用大模型组卷并存入 Exam 表。"""
+    """根据考试类型和选定课程笔记，结合多维权重题池调用大模型组卷并存入 Exam 表。"""
     profile = resolve_exam_type_profile(exam_type)
     combined_notes, resolved_subject, valid_ids = collect_course_notes(
         db, task_ids, subject_hint
     )
 
-    prompt = _build_course_exam_prompt(profile, resolved_subject, combined_notes)
+    backfill_legacy_mistakes(db)
+    weighted_records = fetch_top_weighted_records(
+        db,
+        subject=resolved_subject,
+        task_ids=valid_ids,
+        limit=12,
+        only_wrong=False,
+    )
+    if not weighted_records:
+        weighted_records = fetch_top_weighted_records(
+            db, limit=8, only_wrong=False
+        )
+
+    prompt = _build_course_exam_prompt(
+        profile,
+        resolved_subject,
+        combined_notes,
+        weighted_records=weighted_records,
+    )
     system_prompt = (
         "你是一位严谨的高校命题专家与教研员，擅长根据不同考试规格命制梯度合理的标准试题。"
         "你必须只输出纯正、可解析的 JSON 数组。"
@@ -530,26 +646,18 @@ def generate_mistake_practice_exam(
     mistake_ids: list[int] | None = None,
     limit: int = 20,
 ) -> Exam:
-    """提取历史错题，生成 5 道针对性变式题并存入 Exam 表。"""
+    """按多维权重 weight 降序拉取 Top N 题（不局限于错题），结合 LLM 生成 5 道针对性变式题并存入 Exam 表。"""
     backfill_legacy_mistakes(db)
 
-    query = select(MistakeRecord).order_by(MistakeRecord.id.desc())
-    if subject and subject.strip() and subject.strip() != "全部科目":
-        query = query.where(MistakeRecord.subject == subject.strip())
-    if mistake_ids:
-        query = query.where(MistakeRecord.id.in_(mistake_ids))
-
-    records = db.scalars(query.limit(max(5, min(40, limit)))).all()
-    if not records:
-        raise ValueError("当前错题本为空，先完成随堂小测或模拟考试积累错题后再来巩固吧")
-
-    seen_questions: set[str] = set()
-    deduped_records: list[MistakeRecord] = []
-    for rec in records:
-        key = rec.question.strip()
-        if key and key not in seen_questions:
-            seen_questions.add(key)
-            deduped_records.append(rec)
+    deduped_records = fetch_top_weighted_records(
+        db,
+        subject=subject,
+        record_ids=mistake_ids,
+        limit=max(5, min(40, limit)),
+        only_wrong=False,
+    )
+    if not deduped_records:
+        raise ValueError("当前题库与错题本为空，先完成随堂小测或模拟考试积累作答记录后再来巩固吧")
 
     subjects = [r.subject for r in deduped_records if r.subject and r.subject != "通用课程"]
     resolved_subject = (
@@ -634,6 +742,7 @@ def grade_and_submit_exam(
     total_count = len(questions)
     details: list[dict[str, object]] = []
     created_mistakes: list[dict[str, object]] = []
+    weight_updates: list[dict[str, object]] = []
 
     for idx, q in enumerate(questions, start=1):
         qid = str(q.get("id") or idx)
@@ -647,6 +756,25 @@ def grade_and_submit_exam(
         q_options = [str(opt) for opt in (q.get("options") or [])]
         explanation = str(q.get("explanation") or "").strip()
         knowledge_point = str(q.get("knowledge_point") or "").strip()
+        q_kps_raw = q.get("knowledge_points")
+        q_kps = (
+            [str(kp).strip() for kp in q_kps_raw if str(kp).strip()]
+            if isinstance(q_kps_raw, list)
+            else None
+        )
+        q_diff = str(q.get("difficulty") or "").strip()
+        q_is_hard = (
+            q.get("is_hard") if isinstance(q.get("is_hard"), bool) else None
+        )
+        q_is_error_prone = (
+            q.get("is_error_prone")
+            if isinstance(q.get("is_error_prone"), bool)
+            else None
+        )
+        raw_src_id = q.get("source_record_id")
+        q_source_record_id = (
+            raw_src_id if isinstance(raw_src_id, int) and raw_src_id > 0 else None
+        )
 
         details.append(
             {
@@ -659,29 +787,55 @@ def grade_and_submit_exam(
             }
         )
 
-        if not is_correct and q_text:
+        if q_text:
             analysis_pieces: list[str] = []
             if knowledge_point:
                 analysis_pieces.append(f"考点：{knowledge_point}")
-            analysis_pieces.append(
-                f"在「{exam.exam_type}」错选 {user_ans or '未作答'}，正确答案 {correct_ans}"
-            )
+            if not is_correct:
+                analysis_pieces.append(
+                    f"在「{exam.exam_type}」错选 {user_ans or '未作答'}，正确答案 {correct_ans}"
+                )
             if explanation:
                 analysis_pieces.append(f"解析：{explanation}")
 
-            record = MistakeRecord(
-                task_id=primary_task_id,
-                subject=exam.subject or "通用课程",
+            record = record_question_attempt(
+                db,
                 question=q_text,
-                options_json=json.dumps(q_options, ensure_ascii=False),
-                user_answer=user_ans or "未作答",
+                subject=exam.subject or "通用课程",
+                is_correct=is_correct,
+                options=q_options,
+                user_answer=user_ans if not is_correct else (user_ans or correct_ans),
                 correct_answer=correct_ans,
                 error_analysis="；".join(analysis_pieces),
                 source=mistake_source,
+                task_id=primary_task_id,
+                difficulty=q_diff,
+                is_hard=q_is_hard,
+                is_error_prone=q_is_error_prone,
+                knowledge_point=knowledge_point,
+                knowledge_points=q_kps,
+                source_record_id=q_source_record_id,
             )
-            db.add(record)
-            db.flush()
-            created_mistakes.append(serialize_mistake(record))
+            record_kps = _parse_str_list(record.knowledge_points_json)
+            weight_updates.append(
+                {
+                    "record_id": record.id,
+                    "question_id": q.get("id") or idx,
+                    "is_correct": is_correct,
+                    "weight": round(float(record.weight or 1.0), 2),
+                    "priority_tier": resolve_priority_tier(
+                        is_hard=bool(record.is_hard),
+                        is_error_prone=bool(record.is_error_prone),
+                        wrong_count=int(record.wrong_count or 0),
+                        correct_count=int(record.correct_count or 0),
+                        knowledge_points_count=len(record_kps),
+                    ),
+                    "wrong_count": int(record.wrong_count or 0),
+                    "correct_count": int(record.correct_count or 0),
+                }
+            )
+            if not is_correct:
+                created_mistakes.append(serialize_mistake(record))
 
     score = round(correct_count * 100 / total_count) if total_count > 0 else 0
     exam.user_answers_json = json.dumps(normalized_answers, ensure_ascii=False)
@@ -698,10 +852,16 @@ def grade_and_submit_exam(
         "details": details,
         "new_mistakes_count": len(created_mistakes),
         "new_mistakes": created_mistakes,
+        "weight_updates": weight_updates,
     }
 
 
 def serialize_mistake(record: MistakeRecord) -> dict[str, object]:
+    knowledge_points = _parse_str_list(record.knowledge_points_json)
+    wrong_count = int(record.wrong_count or 0)
+    correct_count = int(record.correct_count or 0)
+    is_hard = bool(record.is_hard)
+    is_error_prone = bool(record.is_error_prone)
     return {
         "id": record.id,
         "task_id": record.task_id,
@@ -712,7 +872,23 @@ def serialize_mistake(record: MistakeRecord) -> dict[str, object]:
         "correct_answer": record.correct_answer,
         "error_analysis": record.error_analysis,
         "source": record.source,
+        "weight": round(float(record.weight or 1.0), 2),
+        "wrong_count": wrong_count,
+        "correct_count": correct_count,
+        "difficulty": record.difficulty or "普通",
+        "is_hard": is_hard,
+        "is_error_prone": is_error_prone,
+        "knowledge_points": knowledge_points,
+        "last_is_correct": bool(record.last_is_correct),
+        "priority_tier": resolve_priority_tier(
+            is_hard=is_hard,
+            is_error_prone=is_error_prone,
+            wrong_count=wrong_count,
+            correct_count=correct_count,
+            knowledge_points_count=len(knowledge_points),
+        ),
         "created_at": format_utc_iso(record.created_at),
+        "updated_at": format_utc_iso(record.updated_at),
     }
 
 

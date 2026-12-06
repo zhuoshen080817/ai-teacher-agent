@@ -351,7 +351,11 @@ def analyze_weak_points(
     """自研错因聚类分析算法：对错题标签归一化聚类，统计占比最高的 Top 3 薄弱点。"""
     backfill_legacy_mistakes(db)
 
-    query = select(MistakeRecord).order_by(MistakeRecord.id.desc())
+    query = (
+        select(MistakeRecord)
+        .where(MistakeRecord.wrong_count > 0)
+        .order_by(MistakeRecord.weight.desc(), MistakeRecord.id.desc())
+    )
     clean_subject = (subject or "").strip()
     if clean_subject and clean_subject != "全部科目":
         query = query.where(MistakeRecord.subject == clean_subject)
@@ -585,12 +589,18 @@ def generate_rescue_pack(
     if related_ids:
         sample_records = db.scalars(
             select(MistakeRecord)
-            .where(MistakeRecord.id.in_(related_ids[:8]))
-            .order_by(MistakeRecord.id.desc())
+            .where(
+                MistakeRecord.id.in_(related_ids[:8]),
+                MistakeRecord.wrong_count > 0,
+            )
+            .order_by(MistakeRecord.weight.desc(), MistakeRecord.id.desc())
         ).all()
     else:
         sample_records = db.scalars(
-            select(MistakeRecord).order_by(MistakeRecord.id.desc()).limit(6)
+            select(MistakeRecord)
+            .where(MistakeRecord.wrong_count > 0)
+            .order_by(MistakeRecord.weight.desc(), MistakeRecord.id.desc())
+            .limit(6)
         ).all()
         related_ids = [r.id for r in sample_records]
 

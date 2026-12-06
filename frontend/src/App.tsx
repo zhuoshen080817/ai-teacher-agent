@@ -9,8 +9,12 @@ import {
 import LectureBoard from './components/LectureBoard'
 import DynamicBoard from './components/DynamicBoard'
 import ChalkBoard from './components/ChalkBoard'
+import FavoriteConfirmModal, {
+  type FavoriteTargetPayload,
+} from './components/FavoriteConfirmModal'
 import FavoritesModal, {
   type FavoriteRecord,
+  type FolderRecord,
   type WrongQuestionRecord,
 } from './components/FavoritesModal'
 import LiveCaption from './components/LiveCaption'
@@ -162,13 +166,6 @@ interface RemedialResponse {
 
 type FavoriteItem = FavoriteRecord
 
-interface FavoriteCreateResponse {
-  favorite?: FavoriteItem
-  count?: number
-  task_id?: number
-  detail?: string
-}
-
 interface AskTeacherResponse {
   answer?: string
   intent?: string
@@ -239,6 +236,10 @@ interface TaskDetail {
   status: string
   result: string | null
   subject?: string
+  course_name?: string | null
+  folder_id?: number | null
+  folder_name?: string | null
+  is_course_favorited?: boolean
   progress?: number
   status_message?: string | null
   has_transcript?: boolean
@@ -254,6 +255,10 @@ interface TaskSummary {
   task_id: number
   filename: string
   subject?: string
+  course_name?: string | null
+  folder_id?: number | null
+  folder_name?: string | null
+  is_course_favorited?: boolean
   status: string
   has_result?: boolean
   has_mindmap?: boolean
@@ -773,6 +778,7 @@ function App() {
 
   const [phase, setPhase] = useState<Phase>('idle')
   const [subject, setSubject] = useState('')
+  const [courseName, setCourseName] = useState('')
   const [selectedFiles, setSelectedFiles] = useState<File[]>([])
   const [selectedPpt, setSelectedPpt] = useState<File | null>(null)
   const [selectedImages, setSelectedImages] = useState<SelectedImage[]>([])
@@ -913,6 +919,11 @@ function App() {
 
   const [favorites, setFavorites] = useState<FavoriteItem[]>([])
   const [favoritesOpen, setFavoritesOpen] = useState(false)
+  const [folders, setFolders] = useState<FolderRecord[]>([])
+  const [foldersLoading, setFoldersLoading] = useState(false)
+  const [uncategorizedCount, setUncategorizedCount] = useState(0)
+  const [favoriteConfirmTarget, setFavoriteConfirmTarget] =
+    useState<FavoriteTargetPayload | null>(null)
   const [mindmapModal, setMindmapModal] = useState<{
     open: boolean
     taskId: number | null
@@ -932,7 +943,6 @@ function App() {
   )
   const [wrongLoading, setWrongLoading] = useState(false)
   const [wrongError, setWrongError] = useState('')
-  const [favoriteSaving, setFavoriteSaving] = useState(false)
   const [favoriteSaved, setFavoriteSaved] = useState(false)
   const [replayFavorite, setReplayFavorite] =
     useState<FavoriteItem | null>(null)
@@ -1250,6 +1260,7 @@ function App() {
   const quickFeedbackRef = useRef(quickFeedback)
   const phaseRef = useRef(phase)
   const favoritesOpenRef = useRef(favoritesOpen)
+  const favoriteConfirmOpenRef = useRef(favoriteConfirmTarget !== null)
   const mindmapOpenRef = useRef(mindmapModal.open)
   const examCenterOpenRef = useRef(examCenterOpen)
 
@@ -1259,6 +1270,7 @@ function App() {
       if (event.ctrlKey || event.metaKey || event.altKey) return
       if (
         favoritesOpenRef.current ||
+        favoriteConfirmOpenRef.current ||
         mindmapOpenRef.current ||
         examCenterOpenRef.current
       ) {
@@ -1434,6 +1446,10 @@ function App() {
         if (data.status === 'completed') {
           clearInterval(timer)
           setResult(data.result ?? '')
+          if (data.subject?.trim()) {
+            setSubject(data.subject.trim())
+          }
+          setCourseName(data.course_name?.trim() || '')
           const segments = normalizeStoryboard(data.storyboard)
           setStoryboard(
             segments.length > 0
@@ -1784,37 +1800,60 @@ function App() {
     }
   }
 
-  async function saveCurrentBoard() {
+  function saveCurrentBoard() {
     const snapshot = currentBoardSnapshot()
-    if (!snapshot || favoriteSaving) return
+    if (!snapshot) return
 
-    setFavoriteSaving(true)
-    setLiveError('')
+    setFavoriteConfirmTarget({
+      taskId: taskId ?? 0,
+      favoriteType: 'board',
+      defaultTitle: snapshot.title || '课堂板书',
+      subject: subject.trim() || '通用课程',
+      contentSummary: [
+        courseName.trim(),
+        snapshot.title,
+        snapshot.speech_intro,
+      ]
+        .filter(Boolean)
+        .join(' · '),
+      boardSnapshot: snapshot,
+    })
+  }
+
+  function openCourseFavoriteConfirm(
+    targetTaskId: number,
+    defaultTitle: string,
+    targetSubject: string,
+    summaryText: string,
+  ) {
+    setFavoriteConfirmTarget({
+      taskId: targetTaskId,
+      favoriteType: 'course',
+      defaultTitle: defaultTitle.trim() || targetSubject.trim() || '课堂课程',
+      subject: targetSubject.trim() || '通用课程',
+      contentSummary: summaryText,
+    })
+  }
+
+  async function loadFolders() {
+    setFoldersLoading(true)
     try {
-      const response = await fetch(
-        `${API_BASE_URL}/api/tasks/${taskId ?? 0}/favorites`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            ...snapshot,
-            subject: subject.trim() || '通用课程',
-          }),
-        },
-      )
-      const data = (await response.json()) as FavoriteCreateResponse
-      if (!response.ok) {
-        throw new Error(data.detail ?? `HTTP ${response.status}`)
+      const response = await fetch(`${API_BASE_URL}/api/folders`)
+      if (!response.ok) return
+      const data = (await response.json()) as {
+        folders?: FolderRecord[]
+        uncategorized_count?: number
       }
-      setFavoriteSaved(true)
-      showToast('已收藏当前板书，可在「收藏与错题」中动画回放')
-      window.setTimeout(() => setFavoriteSaved(false), 2000)
-    } catch (error) {
-      const msg = error instanceof Error ? error.message : '未知错误'
-      setLiveError(`收藏失败：${msg}`)
-      showToast(`收藏失败：${msg}`, 'warn')
+      if (Array.isArray(data.folders)) {
+        setFolders(data.folders)
+      }
+      if (typeof data.uncategorized_count === 'number') {
+        setUncategorizedCount(data.uncategorized_count)
+      }
+    } catch {
+      // 忽略文件夹后台刷新错误
     } finally {
-      setFavoriteSaving(false)
+      setFoldersLoading(false)
     }
   }
 
@@ -1869,6 +1908,7 @@ function App() {
     setFavoritesLoading(true)
     setFavoritesError('')
     void loadWrongQuestions()
+    void loadFolders()
 
     try {
       const response = await fetch(`${API_BASE_URL}/api/favorites`)
@@ -1901,6 +1941,56 @@ function App() {
     }
   }
 
+  async function refreshFavoritesAndFolders() {
+    await Promise.all([loadFolders(), openFavorites(favoritesTab)])
+    void loadHistory()
+  }
+
+  async function renameOrMoveFavorite(
+    favoriteId: string,
+    payload: {
+      custom_name?: string
+      folder_id?: number | null
+      clear_folder?: boolean
+    },
+  ) {
+    try {
+      const response = await fetch(
+        `${API_BASE_URL}/api/favorites/${favoriteId}`,
+        {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        },
+      )
+      const data = (await response.json()) as {
+        favorite?: FavoriteItem
+        detail?: string
+      }
+      if (!response.ok) {
+        throw new Error(data.detail ?? `HTTP ${response.status}`)
+      }
+      if (data.favorite) {
+        const updatedFav = data.favorite
+        setFavorites((prev) =>
+          prev.map((item) =>
+            item.favorite_id === favoriteId ? updatedFav : item,
+          ),
+        )
+        if (replayFavorite?.favorite_id === favoriteId) {
+          setReplayFavorite(updatedFav)
+        }
+      }
+      await loadFolders()
+      void loadHistory()
+      showToast('已更新收藏信息')
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : '更新收藏失败'
+      setFavoritesError(msg)
+      showToast(msg, 'warn')
+    }
+  }
+
   async function removeFavorite(favoriteId: string) {
     try {
       const response = await fetch(
@@ -1916,6 +2006,8 @@ function App() {
         (item) => item.favorite_id !== favoriteId,
       )
       setFavorites(remaining)
+      void loadFolders()
+      void loadHistory()
 
       if (replayFavorite?.favorite_id === favoriteId) {
         if (remaining.length > 0) {
@@ -3102,6 +3194,7 @@ function App() {
     quickFeedbackRef.current = quickFeedback
     phaseRef.current = phase
     favoritesOpenRef.current = favoritesOpen
+    favoriteConfirmOpenRef.current = favoriteConfirmTarget !== null
     mindmapOpenRef.current = mindmapModal.open
     examCenterOpenRef.current = examCenterOpen
   })
@@ -3618,6 +3711,7 @@ function App() {
     setHistoryError('')
     setUploadMessage('')
     setResult('')
+    setCourseName('')
     setCopyState('idle')
     setSelectedFiles([])
     setSelectedPpt(null)
@@ -3640,6 +3734,7 @@ function App() {
       if (data.subject?.trim()) {
         setSubject(data.subject.trim())
       }
+      setCourseName(data.course_name?.trim() || '')
 
       if (data.status === 'completed') {
         const nextResult = data.result ?? ''
@@ -3699,6 +3794,7 @@ function App() {
       setPhase('completed')
       setTaskId(data.task_id ?? 0)
       setSubject(data.subject?.trim() || '测试课程')
+      setCourseName(data.course_name?.trim() || '')
       setResult(data.result ?? '')
       setStoryboard(segments)
       setSelectedFiles([])
@@ -4307,7 +4403,7 @@ function App() {
                       d="M17.25 3.75H6.75A1.5 1.5 0 0 0 5.25 5.25v15l6.75-4.5 6.75 4.5v-15a1.5 1.5 0 0 0-1.5-1.5Z"
                     />
                   </svg>
-                  收藏与错题
+                  我的收藏夹
                 </button>
 
                 <button
@@ -4871,10 +4967,8 @@ function App() {
                     <div className="flex items-center gap-2 text-xs text-slate-400">
                       <button
                         type="button"
-                        onClick={() => void saveCurrentBoard()}
-                        disabled={
-                          !canFavorite || favoriteSaving || isEscalating
-                        }
+                        onClick={saveCurrentBoard}
+                        disabled={!canFavorite || isEscalating}
                         title={
                           canFavorite
                             ? '保存当前板书快照，可在「我的收藏」中回放'
@@ -4896,11 +4990,7 @@ function App() {
                             d="M17.25 3.75H6.75A1.5 1.5 0 0 0 5.25 5.25v15l6.75-4.5 6.75 4.5v-15a1.5 1.5 0 0 0-1.5-1.5Z"
                           />
                         </svg>
-                        {favoriteSaved
-                          ? '已收藏'
-                          : favoriteSaving
-                            ? '收藏中…'
-                            : '收藏当前板书'}
+                        {favoriteSaved ? '已收藏' : '收藏当前板书'}
                       </button>
 
                       <span
@@ -5622,16 +5712,34 @@ function App() {
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div>
                       <h2 className="text-xl font-semibold tracking-tight text-slate-900">
-                        复习笔记
+                        {courseName.trim() || '复习笔记'}
                       </h2>
                       <p className="mt-1 text-xs text-slate-400">
                         {subject.trim()
-                          ? `${subject.trim()} · 由 AI 自动识别`
+                          ? `${subject.trim()} · AI 自动提炼课程名与干货笔记`
                           : '由 AI 自动整理生成'}
                       </p>
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
+                      {result.trim() && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            openCourseFavoriteConfirm(
+                              taskId ?? 0,
+                              courseName.trim() ||
+                                subject.trim() ||
+                                '课堂精华课程',
+                              subject.trim() || '通用课程',
+                              result,
+                            )
+                          }
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-medium text-indigo-800 transition hover:bg-indigo-100"
+                        >
+                          收藏整门课
+                        </button>
+                      )}
                       {taskId !== null && (
                         <button
                           type="button"
@@ -5796,14 +5904,23 @@ function App() {
                   </p>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => void loadHistory()}
-                  disabled={historyLoading}
-                  className="shrink-0 rounded-full border border-slate-200 bg-white/70 px-3 py-1 text-xs font-medium text-slate-500 transition hover:border-slate-300 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  {historyLoading ? '刷新中…' : '刷新'}
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void openFavorites('favorites')}
+                    className="shrink-0 rounded-full border border-slate-200 bg-white/80 px-3 py-1 text-xs font-medium text-slate-700 transition hover:border-slate-300 hover:text-slate-900"
+                  >
+                    📁 我的收藏夹
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void loadHistory()}
+                    disabled={historyLoading}
+                    className="shrink-0 rounded-full border border-slate-200 bg-white/70 px-3 py-1 text-xs font-medium text-slate-500 transition hover:border-slate-300 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {historyLoading ? '刷新中…' : '刷新'}
+                  </button>
+                </div>
               </div>
 
               {historyError && (
@@ -5842,13 +5959,27 @@ function App() {
                             <div className="min-w-0 flex-1">
                               <div className="flex items-center gap-2">
                                 <span className="truncate text-sm font-medium text-slate-700">
-                                  {item.filename}
+                                  {item.course_name?.trim() || item.filename}
                                 </span>
                                 <StatusBadge status={item.status} />
+                                {item.folder_name && (
+                                  <span className="shrink-0 rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-medium text-amber-800">
+                                    📁 {item.folder_name}
+                                  </span>
+                                )}
                               </div>
-                              <div className="mt-1 flex items-center gap-3 text-xs text-slate-400">
+                              <div className="mt-1 flex flex-wrap items-center gap-2.5 text-xs text-slate-400">
+                                {item.subject && (
+                                  <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-600">
+                                    {item.subject}
+                                  </span>
+                                )}
                                 <span>{formatDateTime(item.created_at)}</span>
-                                <span>#{item.task_id}</span>
+                                {item.course_name?.trim() && (
+                                  <span className="max-w-[180px] truncate text-[11px]">
+                                    {item.filename}
+                                  </span>
+                                )}
                               </div>
                             </div>
 
@@ -5869,22 +6000,49 @@ function App() {
                           </button>
 
                           {item.status === 'completed' && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                openMindmapModal(item.task_id, item.filename)
-                              }
-                              className="mr-3 inline-flex shrink-0 items-center gap-1.5 rounded-full border border-amber-300/70 bg-amber-50 px-2.5 py-1 text-[11px] font-medium text-amber-800 transition hover:bg-amber-100"
-                            >
-                              <span
-                                className={`h-1.5 w-1.5 rounded-full ${
-                                  item.has_mindmap
-                                    ? 'bg-emerald-500'
-                                    : 'bg-amber-400'
+                            <div className="mr-3 flex shrink-0 items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  openCourseFavoriteConfirm(
+                                    item.task_id,
+                                    item.course_name?.trim() ||
+                                      item.subject?.trim() ||
+                                      item.filename,
+                                    item.subject?.trim() || '通用课程',
+                                    `${item.course_name || item.subject || ''}（${item.filename}）`,
+                                  )
+                                }
+                                className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
+                                  item.is_course_favorited
+                                    ? 'border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100'
+                                    : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:text-slate-900'
                                 }`}
-                              />
-                              查看思维导图
-                            </button>
+                              >
+                                {item.is_course_favorited
+                                  ? '★ 已收藏'
+                                  : '☆ 收藏课程'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  openMindmapModal(
+                                    item.task_id,
+                                    item.course_name?.trim() || item.filename,
+                                  )
+                                }
+                                className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-amber-300/70 bg-amber-50 px-2.5 py-1 text-[11px] font-medium text-amber-800 transition hover:bg-amber-100"
+                              >
+                                <span
+                                  className={`h-1.5 w-1.5 rounded-full ${
+                                    item.has_mindmap
+                                      ? 'bg-emerald-500'
+                                      : 'bg-amber-400'
+                                  }`}
+                                />
+                                查看思维导图
+                              </button>
+                            </div>
                           )}
 
                           {(item.status === 'failed' ||
@@ -5913,22 +6071,54 @@ function App() {
 
       <FavoritesModal
         open={favoritesOpen}
+        apiBaseUrl={API_BASE_URL}
         activeTab={favoritesTab}
         onTabChange={setFavoritesTab}
         onClose={() => setFavoritesOpen(false)}
         favorites={favorites}
         favoritesLoading={favoritesLoading}
         favoritesError={favoritesError}
+        folders={folders}
+        foldersLoading={foldersLoading}
+        uncategorizedCount={uncategorizedCount}
+        onFoldersChanged={refreshFavoritesAndFolders}
         replayFavorite={replayFavorite}
         replayRun={replayRun}
         replayTrigger={replayTrigger}
         onChooseFavorite={chooseFavorite}
         onReplayAgain={replayFavoriteAgain}
         onRemoveFavorite={(favoriteId) => void removeFavorite(favoriteId)}
+        onRenameOrMoveFavorite={renameOrMoveFavorite}
+        onOpenCourseTask={(targetTaskId) => {
+          if (targetTaskId === 0) {
+            void loadMockTask()
+          } else {
+            void openHistoryTask(targetTaskId)
+          }
+        }}
         wrongQuestions={wrongQuestions}
         wrongLoading={wrongLoading}
         wrongError={wrongError}
         onRefreshWrong={() => void loadWrongQuestions()}
+      />
+
+      <FavoriteConfirmModal
+        open={favoriteConfirmTarget !== null}
+        apiBaseUrl={API_BASE_URL}
+        target={favoriteConfirmTarget}
+        onClose={() => setFavoriteConfirmTarget(null)}
+        onSaved={({ folderName, favoriteType }) => {
+          setFavoriteConfirmTarget(null)
+          if (favoriteType === 'board') {
+            setFavoriteSaved(true)
+            window.setTimeout(() => setFavoriteSaved(false), 2000)
+          }
+          showToast(
+            `已收藏${favoriteType === 'course' ? '整门课程' : '板书'}至「${folderName || '未分类'}」`,
+          )
+          void loadFolders()
+          void loadHistory()
+        }}
       />
 
       <MindmapModal

@@ -18,7 +18,12 @@ interface ExamQuestion {
   correct_answer: string
   explanation: string
   knowledge_point?: string
+  knowledge_points?: string[]
   difficulty?: string
+  is_hard?: boolean
+  is_error_prone?: boolean
+  priority_tag?: string
+  source_record_id?: number | null
 }
 
 interface ExamRecord {
@@ -47,7 +52,17 @@ interface MistakeItem {
   correct_answer: string
   error_analysis: string
   source: string
+  weight?: number
+  wrong_count?: number
+  correct_count?: number
+  difficulty?: string
+  is_hard?: boolean
+  is_error_prone?: boolean
+  knowledge_points?: string[]
+  last_is_correct?: boolean
+  priority_tier?: string
   created_at: string
+  updated_at?: string
 }
 
 interface ExamSubmitResponse {
@@ -141,6 +156,24 @@ const SOURCE_LABELS: Record<string, string> = {
   quiz: '随堂小测',
   exam: '模拟考试',
   mistake_practice: '错题变式',
+}
+
+function getPriorityBadgeClass(tier: string | undefined): string {
+  switch (tier) {
+    case '极端高危题':
+      return 'border border-red-200 bg-red-50 text-red-700'
+    case '难题做对巩固':
+    case '高阶难题':
+      return 'border border-indigo-200 bg-indigo-50 text-indigo-700'
+    case '累计高频错题':
+      return 'border border-orange-200 bg-orange-50 text-orange-700'
+    case '易错题':
+      return 'border border-amber-200 bg-amber-50 text-amber-800'
+    case '多知识点综合题':
+      return 'border border-sky-200 bg-sky-50 text-sky-700'
+    default:
+      return 'border border-slate-200 bg-slate-100 text-slate-600'
+  }
 }
 
 function renderInlineCode(text: string) {
@@ -918,6 +951,39 @@ function ExamCenterContent({
                           <span className="rounded-full bg-amber-50 px-2.5 py-0.5 text-amber-800">
                             {SOURCE_LABELS[item.source] ?? item.source}
                           </span>
+                          {typeof item.weight === 'number' && (
+                            <span
+                              className={`rounded-full px-2.5 py-0.5 font-semibold ${getPriorityBadgeClass(item.priority_tier)}`}
+                            >
+                              权重 {item.weight.toFixed(1)}
+                              {item.priority_tier
+                                ? ` · ${item.priority_tier}`
+                                : ''}
+                            </span>
+                          )}
+                          {(typeof item.wrong_count === 'number' ||
+                            typeof item.correct_count === 'number') && (
+                            <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] text-slate-600">
+                              错 {item.wrong_count ?? 0} 次 / 对{' '}
+                              {item.correct_count ?? 0} 次
+                            </span>
+                          )}
+                          {item.is_hard && (
+                            <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-700">
+                              难题
+                            </span>
+                          )}
+                          {item.is_error_prone && (
+                            <span className="rounded-full bg-rose-50 px-2 py-0.5 text-[11px] font-medium text-rose-700">
+                              易错题
+                            </span>
+                          )}
+                          {item.knowledge_points &&
+                            item.knowledge_points.length >= 2 && (
+                              <span className="rounded-full bg-sky-50 px-2 py-0.5 text-[11px] font-medium text-sky-700">
+                                多知识点({item.knowledge_points.length})
+                              </span>
+                            )}
                           <span className="text-slate-400">
                             {formatDateTime(item.created_at)}
                           </span>
@@ -969,9 +1035,16 @@ function ExamCenterContent({
                       )}
 
                       <div className="mt-3 flex flex-wrap items-center gap-3 text-xs">
-                        <span className="rounded-md bg-red-50 px-2.5 py-1 font-medium text-red-700">
-                          你的错选：{item.user_answer || '未作答'}
-                        </span>
+                        {item.last_is_correct &&
+                        (item.wrong_count ?? 0) === 0 ? (
+                          <span className="rounded-md bg-indigo-50 px-2.5 py-1 font-medium text-indigo-700">
+                            高阶巩固（已做对：{item.user_answer || item.correct_answer || '正确'}）
+                          </span>
+                        ) : (
+                          <span className="rounded-md bg-red-50 px-2.5 py-1 font-medium text-red-700">
+                            你的错选：{item.user_answer || '未作答'}
+                          </span>
+                        )}
                         <span className="rounded-md bg-emerald-50 px-2.5 py-1 font-medium text-emerald-700">
                           正确答案：{item.correct_answer || '待核实'}
                         </span>
