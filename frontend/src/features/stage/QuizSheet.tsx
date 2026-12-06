@@ -1,4 +1,8 @@
+import { useEffect, useState } from 'react'
+import { AnimatePresence, motion } from 'motion/react'
+import { Icon } from '../../components/ui'
 import type { LiveState } from '../../lib/liveReducer'
+import { EXIT_TRANSITION, SPRINGS } from '../../styles/tokens'
 import type { QuizInlineRenderer, StoryboardQuiz } from '../types'
 
 export interface QuizSheetProps {
@@ -8,7 +12,7 @@ export interface QuizSheetProps {
   quizVerdict: 'correct' | 'wrong' | null
   renderInlineText: QuizInlineRenderer
   onSelect: (letter: string) => void
-  onPlayFeedback: (kind: 'correct' | 'guess', chosenAnswer: string) => void
+  onPlayFeedback?: (kind: 'correct' | 'guess', chosenAnswer: string) => void
 }
 
 export default function QuizSheet({
@@ -18,112 +22,267 @@ export default function QuizSheet({
   quizVerdict,
   renderInlineText,
   onSelect,
-  onPlayFeedback,
 }: QuizSheetProps) {
-  if ((liveState !== 'quiz' && liveState !== 'quiz-feedback') || !activeQuiz) {
-    return null
+  const [pressedLetter, setPressedLetter] = useState<string | null>(null)
+  const [delayedKey, setDelayedKey] = useState<string | null>(null)
+  const [collapsedKey, setCollapsedKey] = useState<string | null>(null)
+
+  const visible =
+    (liveState === 'quiz' || liveState === 'quiz-feedback') &&
+    Boolean(activeQuiz)
+
+  const wrongInstanceKey =
+    visible && quizVerdict === 'wrong' && activeQuiz && quizChoice
+      ? `${activeQuiz.question}::${quizChoice}`
+      : null
+
+  const revealCorrectOnWrong =
+    wrongInstanceKey !== null && delayedKey === wrongInstanceKey
+  const isWrongSummaryCollapsed =
+    wrongInstanceKey !== null && collapsedKey === wrongInstanceKey
+
+  // 答错震动与延迟 120ms 亮正解 + 380ms 收缩为单行摘要
+  useEffect(() => {
+    if (!wrongInstanceKey) return
+    navigator.vibrate?.([12, 40, 12])
+
+    const revealTimer = window.setTimeout(() => {
+      setDelayedKey(wrongInstanceKey)
+    }, 120)
+    const collapseTimer = window.setTimeout(() => {
+      setCollapsedKey(wrongInstanceKey)
+    }, 380)
+
+    return () => {
+      window.clearTimeout(revealTimer)
+      window.clearTimeout(collapseTimer)
+    }
+  }, [wrongInstanceKey])
+
+  // 键盘 A–D / 1–4 注入 90ms 按下态后再提交
+  useEffect(() => {
+    if (!visible || liveState !== 'quiz' || quizChoice !== null) return
+
+    let submitTimer = 0
+    function handleKeyCapture(event: KeyboardEvent) {
+      const target = event.target as HTMLElement | null
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.isContentEditable)
+      ) {
+        return
+      }
+      if (event.ctrlKey || event.metaKey || event.altKey) return
+
+      const letterMap: Record<string, string> = {
+        KeyA: 'A',
+        Digit1: 'A',
+        KeyB: 'B',
+        Digit2: 'B',
+        KeyC: 'C',
+        Digit3: 'C',
+        KeyD: 'D',
+        Digit4: 'D',
+      }
+      const letter = letterMap[event.code]
+      if (!letter) return
+
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      setPressedLetter(letter)
+      navigator.vibrate?.(8)
+
+      window.clearTimeout(submitTimer)
+      submitTimer = window.setTimeout(() => {
+        setPressedLetter(null)
+        onSelect(letter)
+      }, 90)
+    }
+
+    window.addEventListener('keydown', handleKeyCapture, { capture: true })
+    return () => {
+      window.clearTimeout(submitTimer)
+      window.removeEventListener('keydown', handleKeyCapture, { capture: true })
+    }
+  }, [visible, liveState, quizChoice, onSelect])
+
+  const handlePointerPick = (letter: string) => {
+    if (quizChoice !== null) return
+    navigator.vibrate?.(8)
+    onSelect(letter)
   }
 
   return (
-    <div className="relative mt-4 rounded-2xl border border-white/10 bg-white/[0.03] p-4 backdrop-blur-sm">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="inline-flex items-center gap-1.5 rounded-full bg-white/[0.06] px-2.5 py-1 text-[11px] font-semibold text-slate-200">
-          <span className="h-1.5 w-1.5 rounded-full bg-slate-400" />
-          随堂小测
-        </span>
-        <span className="text-[11px] text-slate-400">
-          {liveState === 'quiz-feedback'
-            ? ''
-            : quizVerdict === 'correct'
-              ? '答对了，是真懂还是蒙的？'
-              : '点击选项或按 A-D 作答'}
-        </span>
-      </div>
-
-      <p className="mt-2.5 text-sm leading-7 text-slate-100">
-        {renderInlineText(activeQuiz.question)}
-      </p>
-
-      <div className="mt-3 grid gap-2 sm:grid-cols-2">
-        {activeQuiz.options.map((option, index) => {
-          const letter = String.fromCharCode(65 + index)
-          const isChosen = quizChoice === letter
-          const isAnswer = letter === activeQuiz.correct_answer
-          const revealed = quizVerdict !== null
-
-          let tone =
-            'border-white/10 bg-white/[0.03] text-slate-200 hover:border-white/25 hover:bg-white/[0.07]'
-          if (revealed && isAnswer) {
-            tone =
-              'border-emerald-300/50 bg-emerald-400/[0.14] text-emerald-50 ring-1 ring-emerald-300/30'
-          } else if (revealed && isChosen && !isAnswer) {
-            tone = 'border-red-300/45 bg-red-400/[0.14] text-red-50'
-          } else if (isChosen) {
-            tone = 'border-white/40 bg-white/[0.1] text-white'
-          }
-
-          return (
-            <button
-              key={`${letter}-${index}`}
-              type="button"
-              onClick={() => onSelect(letter)}
-              disabled={quizChoice !== null}
-              className={`flex items-start justify-between gap-2.5 rounded-xl border px-3 py-2 text-left text-sm leading-6 transition disabled:cursor-not-allowed ${tone}`}
-            >
-              <span className="flex min-w-0 items-start gap-2.5">
-                <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-current/35 text-[11px] font-semibold">
-                  {letter}
-                </span>
-                <span className="min-w-0 break-words text-[13.5px] leading-6">
-                  {renderInlineText(option)}
-                </span>
-              </span>
-              {revealed && isAnswer && (
-                <span className="mt-0.5 shrink-0 rounded-full bg-emerald-400/20 px-2 py-0.5 text-[10px] font-semibold text-emerald-200">
-                  ✓ 正确答案
-                </span>
-              )}
-              {revealed && isChosen && !isAnswer && (
-                <span className="mt-0.5 shrink-0 rounded-full bg-red-400/20 px-2 py-0.5 text-[10px] font-semibold text-red-200">
-                  ✕ 你的选择
-                </span>
-              )}
-            </button>
-          )
-        })}
-      </div>
-
-      {quizVerdict === 'correct' && liveState === 'quiz' && (
-        <div className="mt-3 flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() =>
-              onPlayFeedback('correct', quizChoice ?? activeQuiz.correct_answer)
-            }
-            className="inline-flex items-center gap-1.5 rounded-full bg-[#f3c969] px-4 py-1.5 text-xs font-semibold text-slate-900 transition hover:bg-[#f7d47d]"
+    <AnimatePresence>
+      {visible && activeQuiz && (
+        <motion.div
+          key={activeQuiz.question}
+          initial={{ y: '100%' }}
+          animate={{ y: 0 }}
+          exit={{ y: '100%', transition: EXIT_TRANSITION }}
+          transition={SPRINGS.sheet}
+          className="absolute inset-x-0 bottom-0 z-dock px-4 pb-2"
+        >
+          <motion.div
+            layout
+            transition={SPRINGS.ui}
+            className="mx-auto w-full rounded-t-lg bg-surface-1 px-6 py-5 shadow-e3"
           >
-            我真懂了
-            <kbd className="rounded border border-slate-900/15 bg-slate-900/10 px-1.5 py-0.5 text-[10px] font-normal text-slate-800">
-              Enter
-            </kbd>
-          </button>
-          <button
-            type="button"
-            onClick={() =>
-              onPlayFeedback('guess', quizChoice ?? activeQuiz.correct_answer)
-            }
-            className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/5 px-4 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-white/10 hover:text-white"
-          >
-            我是蒙的
-            <kbd className="rounded border border-white/15 bg-white/5 px-1.5 py-0.5 text-[10px] font-normal text-slate-400">
-              G
-            </kbd>
-          </button>
-          <span className="text-[11px] text-slate-400">
-            答对也要听李老师讲清原理
-          </span>
-        </div>
+            {isWrongSummaryCollapsed ? (
+              <div className="flex items-center justify-between gap-4 rounded-md bg-surface-2 px-4 py-2 text-ui text-fg-2">
+                <span className="truncate">
+                  你选{' '}
+                  <span className="font-mono font-semibold text-danger">
+                    {quizChoice}
+                  </span>{' '}
+                  · 正解{' '}
+                  <span className="font-mono font-semibold text-success">
+                    {activeQuiz.correct_answer}
+                  </span>
+                </span>
+                <span className="shrink-0 text-meta text-fg-3">
+                  听老师拆解
+                </span>
+              </div>
+            ) : (
+              <div>
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-meta text-fg-3">随堂小测</span>
+                  <span className="text-meta text-fg-3">
+                    {quizVerdict === 'correct'
+                      ? '答对了'
+                      : quizVerdict === 'wrong'
+                        ? '再看一下正解'
+                        : '点击或按 A–D 作答'}
+                  </span>
+                </div>
+
+                <p className="mt-2 text-read text-fg-1">
+                  {renderInlineText(activeQuiz.question)}
+                </p>
+
+                <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  {activeQuiz.options.map((option, index) => {
+                    const letter = String.fromCharCode(65 + index)
+                    const isChosen = quizChoice === letter
+                    const isAnswer = letter === activeQuiz.correct_answer
+                    const revealed = quizVerdict !== null
+
+                    const showCorrect =
+                      revealed &&
+                      isAnswer &&
+                      (quizVerdict === 'correct' || revealCorrectOnWrong)
+                    const showWrong = revealed && isChosen && !isAnswer
+                    const isMuted =
+                      (quizChoice !== null && !revealed && !isChosen) ||
+                      (revealed && !showCorrect && !showWrong)
+                    const isPressed = pressedLetter === letter
+
+                    let surfaceClass =
+                      'border-line-subtle bg-surface-2 text-fg-1 shadow-e1 quiz-option-hover'
+                    if (showCorrect) {
+                      surfaceClass =
+                        'border-success/40 bg-success-soft text-fg-1'
+                    } else if (showWrong) {
+                      surfaceClass =
+                        'border-danger/40 bg-danger-soft text-fg-1 quiz-shake'
+                    } else if (isChosen && !revealed) {
+                      surfaceClass = 'border-line-strong bg-surface-3 text-fg-1'
+                    }
+
+                    let keycapClass = 'bg-line-subtle text-fg-2'
+                    if (showCorrect) {
+                      keycapClass = 'bg-success text-on-accent'
+                    } else if (showWrong) {
+                      keycapClass = 'bg-danger text-on-accent'
+                    } else if (isChosen && !revealed) {
+                      keycapClass = 'bg-accent text-on-accent'
+                    }
+
+                    return (
+                      <motion.button
+                        key={`${letter}-${index}`}
+                        type="button"
+                        disabled={quizChoice !== null}
+                        onPointerDown={() => {
+                          if (quizChoice === null) setPressedLetter(letter)
+                        }}
+                        onPointerUp={() => setPressedLetter(null)}
+                        onPointerCancel={() => setPressedLetter(null)}
+                        onPointerLeave={() => setPressedLetter(null)}
+                        onClick={() => handlePointerPick(letter)}
+                        animate={{
+                          scale: isPressed
+                            ? 0.97
+                            : showCorrect && isChosen
+                              ? [1, 1.02, 1]
+                              : 1,
+                          opacity: isMuted ? 0.45 : 1,
+                        }}
+                        transition={
+                          isPressed
+                            ? { duration: 0.06, ease: 'linear' }
+                            : showCorrect && isChosen
+                              ? SPRINGS.pop
+                              : isMuted
+                                ? SPRINGS.ui
+                                : SPRINGS.press
+                        }
+                        className={`flex min-h-[48px] cursor-pointer items-center justify-between gap-3 rounded-sm border px-4 py-3 text-left transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-accent/60 focus-visible:outline-offset-2 disabled:cursor-default ${surfaceClass}`}
+                      >
+                        <span className="flex min-w-0 items-center gap-3">
+                          <span
+                            className={`quiz-option-keycap flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-xs font-mono text-meta transition-colors ${keycapClass}`}
+                          >
+                            {showCorrect ? (
+                              <motion.span
+                                initial={{ scale: 0.6 }}
+                                animate={{ scale: 1 }}
+                                transition={SPRINGS.pop}
+                                className="inline-flex"
+                              >
+                                <Icon name="check" className="h-3.5 w-3.5" />
+                              </motion.span>
+                            ) : showWrong ? (
+                              <motion.span
+                                initial={{ scale: 0.6 }}
+                                animate={{ scale: 1 }}
+                                transition={SPRINGS.pop}
+                                className="inline-flex"
+                              >
+                                <Icon name="x-mark" className="h-3.5 w-3.5" />
+                              </motion.span>
+                            ) : (
+                              letter
+                            )}
+                          </span>
+
+                          <span className="min-w-0 break-words text-body text-fg-1">
+                            {renderInlineText(option)}
+                          </span>
+                        </span>
+
+                        {showCorrect && (
+                          <span className="shrink-0 text-meta text-success">
+                            正确
+                          </span>
+                        )}
+                        {showWrong && (
+                          <span className="shrink-0 text-meta text-danger">
+                            你的选择
+                          </span>
+                        )}
+                      </motion.button>
+                    )
+                  })}
+                </div>
+              </div>
+            )}
+          </motion.div>
+        </motion.div>
       )}
-    </div>
+    </AnimatePresence>
   )
 }

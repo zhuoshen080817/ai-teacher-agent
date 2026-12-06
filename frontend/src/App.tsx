@@ -537,7 +537,7 @@ function renderQuizInlineText(text: string) {
       return (
         <code
           key={`qcode-${idx}`}
-          className="code-no-ligatures mx-0.5 rounded bg-white/12 px-1.5 py-0.5 font-mono text-[0.92em] text-amber-100"
+          className="code-no-ligatures mx-0.5 rounded-xs bg-surface-3 px-1.5 py-0.5 font-mono text-meta text-accent"
         >
           {part.slice(1, -1)}
         </code>
