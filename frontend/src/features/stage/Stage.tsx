@@ -53,8 +53,6 @@ export interface StageProps {
   favoriteSaved: boolean
   isLiveBusy: boolean
   isLiveActive: boolean
-  liveStatusLabel: string
-  liveStatusTone: string
   referenceAudio: File | null
   ttsInfo: TtsInfo | null
   ttsSpeed: number
@@ -123,8 +121,6 @@ export default function Stage({
   favoriteSaved,
   isLiveBusy,
   isLiveActive,
-  liveStatusLabel,
-  liveStatusTone,
   referenceAudio,
   ttsInfo,
   ttsSpeed,
@@ -152,6 +148,7 @@ export default function Stage({
   onStopClass,
   onReferenceAudioChange,
   onChangeTtsSpeed,
+  dimmedByDrawer = false,
 }: StageProps) {
   const boardIsActive =
     liveState === 'playing' ||
@@ -160,135 +157,124 @@ export default function Stage({
     liveState === 'resuming'
 
   return (
-    <div className="lecture-canvas relative overflow-hidden rounded-[24px] border border-white/12">
-      <StageMeta
-        subject={subject}
-        liveIndex={liveIndex}
-        totalSegments={liveStoryboard.length}
-        liveStepIndex={liveStepIndex}
-        totalSteps={totalSteps}
-        remedialActive={remedialActive}
-        canFavorite={canFavorite}
-        isEscalating={isEscalating}
-        favoriteSaved={favoriteSaved}
-        liveStatusLabel={liveStatusLabel}
-        liveStatusTone={liveStatusTone}
-        liveState={liveState}
-        isLiveBusy={isLiveBusy}
-        onSaveBoard={onSaveBoard}
-        onGoToSegment={onGoToSegment}
+    <div
+      className={`relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg bg-stage shadow-e2 transition-opacity duration-300 ${
+        dimmedByDrawer ? 'opacity-70' : 'opacity-100'
+      }`}
+    >
+      <div
+        aria-hidden="true"
+        className="stage-toplight pointer-events-none absolute inset-x-0 top-0 h-[60%]"
       />
 
-      {companionRaised && (
-        <div className="mx-4 mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#f3c969]/25 bg-[#f3c969]/[0.06] px-4 py-3 lg:mx-6">
-          <div className="flex items-center gap-3">
-            <span className="relative flex h-2.5 w-2.5">
-              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#f3c969]/60" />
-              <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-[#f3c969]" />
-            </span>
-            <div>
-              <p className="text-xs font-semibold tracking-wide text-[#f3c969]">
-                {remedialMode === 'quiz' ? '错题拆解中' : '伴读向老师举手了'}
-              </p>
-              <p className="mt-0.5 text-[11px] text-slate-400">
-                {remedialMode === 'quiz'
-                  ? remedialActive
-                    ? `李老师正在拆解：${companionFocus || '这道错题'}`
-                    : '李老师正在把这道题拆成更小的步骤…'
-                  : remedialActive
-                    ? `李老师正在单独讲解：${companionFocus || '你的薄弱点'}`
-                    : '李老师已暂停原进度，正在重新备课…'}
-              </p>
-            </div>
-          </div>
-          <span className="rounded-full border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[10px] uppercase tracking-[0.16em] text-slate-400">
-            {remedialMode === 'quiz'
-              ? 'Quiz → Teacher'
-              : 'Companion → Teacher'}
-          </span>
-        </div>
-      )}
+      <div className="relative mx-auto flex min-h-0 w-full max-w-[1440px] flex-1 flex-col">
+        <StageMeta
+          subject={subject}
+          liveIndex={liveIndex}
+          totalSegments={liveStoryboard.length}
+          liveStepIndex={liveStepIndex}
+          totalSteps={totalSteps}
+          remedialActive={remedialActive}
+          companionFocus={companionFocus}
+          focusLabel={liveFocus}
+          pptPage={activeLiveSegment?.ppt_page}
+          canFavorite={canFavorite}
+          isEscalating={isEscalating}
+          favoriteSaved={favoriteSaved}
+          liveStatusLabel=""
+          liveStatusTone=""
+          liveState={liveState}
+          isLiveBusy={isLiveBusy}
+          onSaveBoard={onSaveBoard}
+          onGoToSegment={onGoToSegment}
+        />
 
-      <div className="relative px-4 pb-4 lg:px-5">
-        <div className="relative mt-2.5">
-          {remedialActive && remedialBoard ? (
-            remedialBoard.beats && remedialBoard.beats.length > 0 ? (
+        {companionRaised && (
+          <div className="mx-6 mt-2 flex items-center justify-between rounded-md bg-surface-2 px-4 py-2 text-ui text-fg-2">
+            <span>
+              {remedialMode === 'quiz'
+                ? `李老师正在拆解：${companionFocus || '这道错题'}`
+                : `伴读请李老师来讲讲「${companionFocus || '当前难点'}」`}
+            </span>
+          </div>
+        )}
+
+        <div className="relative min-h-[360px] flex-1 overflow-hidden px-4 py-2">
+          <div className="relative h-full w-full overflow-hidden">
+            {remedialActive && remedialBoard ? (
+              remedialBoard.beats && remedialBoard.beats.length > 0 ? (
+                <ChalkBoard
+                  key={`remedial-chalk-${remedialKey}`}
+                  beats={remedialBoard.beats}
+                  triggeredIds={triggeredBeatIds}
+                  triggeredKeywordMap={triggeredKeywordMap}
+                  activeBeatId={activeBeatId}
+                  segmentIndex={liveIndex}
+                  focusLabel={
+                    companionFocus ? `补救：${companionFocus}` : '补救板书'
+                  }
+                  label="极速补救板书"
+                  isActive={boardIsActive}
+                />
+              ) : (
+                <DynamicBoard
+                  key={`remedial-${remedialKey}`}
+                  htmlCode={remedialBoard.html_code}
+                  trigger={boardTrigger}
+                  segmentIndex={liveIndex}
+                  focusLabel={
+                    companionFocus ? `补救：${companionFocus}` : '补救板书'
+                  }
+                  label="补救板书"
+                  fallbackText={remedialBoard.speech_intro}
+                  onAnimationComplete={onBoardAnimationComplete}
+                  isActive={boardIsActive}
+                />
+              )
+            ) : activeLiveSegment?.beats && activeLiveSegment.beats.length > 0 ? (
               <ChalkBoard
-                key={`remedial-chalk-${remedialKey}`}
-                beats={remedialBoard.beats}
+                key={`chalk-${liveIndex}`}
+                beats={activeLiveSegment.beats}
                 triggeredIds={triggeredBeatIds}
                 triggeredKeywordMap={triggeredKeywordMap}
                 activeBeatId={activeBeatId}
                 segmentIndex={liveIndex}
-                focusLabel={
-                  companionFocus ? `补救：${companionFocus}` : '补救板书'
-                }
-                label="极速补救板书"
+                pptPage={activeLiveSegment.ppt_page}
+                focusLabel={liveFocus}
                 isActive={boardIsActive}
               />
-            ) : (
+            ) : activeLiveSegment?.html_code ? (
               <DynamicBoard
-                key={`remedial-${remedialKey}`}
-                htmlCode={remedialBoard.html_code}
+                key={`dynamic-${liveIndex}`}
+                htmlCode={activeLiveSegment.html_code}
                 trigger={boardTrigger}
                 segmentIndex={liveIndex}
-                focusLabel={
-                  companionFocus ? `补救：${companionFocus}` : '补救板书'
-                }
-                label="补救板书"
-                fallbackText={remedialBoard.speech_intro}
+                focusLabel={liveFocus}
+                pptPage={activeLiveSegment.ppt_page}
+                highlightLines={activeLiveSegment.highlight_lines}
+                fallbackText={activeLiveSegment.speech_intro}
                 onAnimationComplete={onBoardAnimationComplete}
                 isActive={boardIsActive}
               />
-            )
-          ) : activeLiveSegment?.beats && activeLiveSegment.beats.length > 0 ? (
-            <ChalkBoard
-              key={`chalk-${liveIndex}`}
-              beats={activeLiveSegment.beats}
-              triggeredIds={triggeredBeatIds}
-              triggeredKeywordMap={triggeredKeywordMap}
-              activeBeatId={activeBeatId}
-              segmentIndex={liveIndex}
-              pptPage={activeLiveSegment.ppt_page}
-              focusLabel={liveFocus}
-              isActive={boardIsActive}
-            />
-          ) : activeLiveSegment?.html_code ? (
-            <DynamicBoard
-              key={`dynamic-${liveIndex}`}
-              htmlCode={activeLiveSegment.html_code}
-              trigger={boardTrigger}
-              segmentIndex={liveIndex}
-              focusLabel={liveFocus}
-              pptPage={activeLiveSegment.ppt_page}
-              highlightLines={activeLiveSegment.highlight_lines}
-              fallbackText={activeLiveSegment.speech_intro}
-              onAnimationComplete={onBoardAnimationComplete}
-              isActive={boardIsActive}
-            />
-          ) : (
-            <LectureBoard
-              content={activeLiveSegment?.board_content ?? ''}
-              segmentIndex={liveIndex}
-              highlightLines={liveHighlightLines}
-              focusLabel={liveFocus}
-              isActive={boardIsActive}
-            />
-          )}
+            ) : (
+              <LectureBoard
+                content={activeLiveSegment?.board_content ?? ''}
+                segmentIndex={liveIndex}
+                highlightLines={liveHighlightLines}
+                focusLabel={liveFocus}
+                isActive={boardIsActive}
+              />
+            )}
 
-          {isPreparing && (
-            <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-5 rounded-2xl bg-[#0f1114]/90 backdrop-blur-sm">
-              <span className="prep-breath" aria-hidden="true" />
-              <div className="text-center">
-                <p className="text-sm font-medium text-slate-100">
-                  {prepareLine || '李老师正在准备讲稿与语音...'}
-                </p>
-                <p className="mt-1 text-xs text-slate-500">
-                  首次合成需要几秒，请稍候
-                </p>
+            {isPreparing && (
+              <div className="absolute inset-0 z-10 flex flex-col justify-center gap-4 bg-stage px-10">
+                <div className="chalk-skeleton-bar w-[55%]" />
+                <div className="chalk-skeleton-bar w-[80%]" />
+                <div className="chalk-skeleton-bar w-[72%]" />
+                <div className="chalk-skeleton-bar w-[45%]" />
               </div>
-            </div>
-          )}
+            )}
+          </div>
         </div>
 
         <VoiceLine
@@ -339,10 +325,16 @@ export default function Stage({
           liveState={liveState}
           liveIndex={liveIndex}
           liveStoryboard={liveStoryboard}
+          captionProgress={captionProgress}
           isLiveBusy={isLiveBusy}
           isLiveActive={isLiveActive}
           remedialActive={remedialActive}
           remedialMode={remedialMode}
+          quizVerdict={quizVerdict}
+          quizChoice={quizChoice}
+          quizCorrectAnswer={activeQuiz?.correct_answer ?? null}
+          quickFeedback={quickFeedback}
+          showInterruptInput={showInterruptInput}
           referenceAudio={referenceAudio}
           ttsInfo={ttsInfo}
           ttsSpeed={ttsSpeed}
@@ -352,6 +344,12 @@ export default function Stage({
           onStartClass={onStartClass}
           onStopClass={onStopClass}
           onInterruptClass={onInterruptClass}
+          onResumeAfterInterrupt={onResumeAfterInterrupt}
+          onDismissInterrupt={onDismissInterrupt}
+          onPlayQuizFeedback={onPlayQuizFeedback}
+          onAdvanceAfterQuiz={onAdvanceAfterQuiz}
+          onQuizStillNotUnderstood={onQuizStillNotUnderstood}
+          onOpenWrongBook={onOpenWrongBook}
           onReferenceAudioChange={onReferenceAudioChange}
           onChangeTtsSpeed={onChangeTtsSpeed}
         />

@@ -1,9 +1,11 @@
+import { useEffect, useRef, useState } from 'react'
+import { Icon, IconButton, Kbd } from '../../components/ui'
 import type { ConnectionStatus, Phase } from '../types'
 
 export interface TopBarProps {
   phase: Phase
   companionCollapsed: boolean
-  onExpandCompanion: () => void
+  onExpandCompanion?: () => void
   onToggleCompanion?: () => void
   courseName?: string
   subject: string
@@ -27,6 +29,8 @@ export default function TopBar({
   phase,
   companionCollapsed,
   onExpandCompanion,
+  onToggleCompanion,
+  courseName = '',
   subject,
   status,
   errorMessage,
@@ -36,141 +40,219 @@ export default function TopBar({
   onOpenFavorites,
   onLoadMockTask,
   onProbeHealth,
+  onToggleNotesDrawer,
+  notesDrawerOpen = false,
+  onOpenMindmap,
+  canOpenMindmap = false,
+  isFocusDimmed = false,
+  onNotify,
 }: TopBarProps) {
+  const [moreOpen, setMoreOpen] = useState(false)
+  const moreRef = useRef<HTMLDivElement>(null)
+  const prevStatusRef = useRef<ConnectionStatus>(status)
+
+  useEffect(() => {
+    if (prevStatusRef.current !== 'error' && status === 'error') {
+      onNotify?.('后端连接已断开，可在右上角更多菜单重试', 'warn')
+    }
+    prevStatusRef.current = status
+  }, [status, onNotify])
+
+  useEffect(() => {
+    function handleKeyDown(e: KeyboardEvent) {
+      const target = e.target as HTMLElement | null
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.isContentEditable)
+      ) {
+        return
+      }
+      if (e.key === '[' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault()
+        if (onToggleCompanion) {
+          onToggleCompanion()
+        } else if (companionCollapsed) {
+          onExpandCompanion?.()
+        }
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [companionCollapsed, onExpandCompanion, onToggleCompanion])
+
+  useEffect(() => {
+    if (!moreOpen) return
+    function handleOutside(e: MouseEvent) {
+      if (moreRef.current && !moreRef.current.contains(e.target as Node)) {
+        setMoreOpen(false)
+      }
+    }
+    function handleEsc(e: KeyboardEvent) {
+      if (e.key === 'Escape') setMoreOpen(false)
+    }
+    window.addEventListener('mousedown', handleOutside)
+    window.addEventListener('keydown', handleEsc)
+    return () => {
+      window.removeEventListener('mousedown', handleOutside)
+      window.removeEventListener('keydown', handleEsc)
+    }
+  }, [moreOpen])
+
+  const displayCourse =
+    phase === 'completed'
+      ? courseName.trim() || 'AI 互动私教'
+      : 'AI 互动私教'
+  const displaySubject = subject.trim() || '通用课程'
+
   return (
-    <header
-      className={`flex flex-wrap items-center justify-between gap-3 ${
-        phase === 'completed' ? 'mb-3' : 'mb-5'
-      }`}
-    >
-      <div className="flex min-w-0 items-center gap-2.5">
-        {companionCollapsed && (
-          <button
-            type="button"
-            onClick={onExpandCompanion}
-            className="hidden shrink-0 items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-medium text-emerald-700 transition hover:bg-emerald-100 lg:inline-flex"
-          >
-            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-            展开伴读助手
-          </button>
-        )}
-        <div className="min-w-0">
-          {phase === 'completed' ? (
-            <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-lg font-semibold tracking-tight text-slate-900">
-                AI 互动私教工作台
-              </h1>
-              <span className="rounded-full border border-slate-200 bg-white px-2.5 py-0.5 text-[11px] font-medium text-slate-600">
-                {subject.trim() || '通用课程'}
-              </span>
-            </div>
-          ) : (
-            <>
-              <p className="text-[11px] font-medium uppercase tracking-[0.2em] text-slate-400">
-                Workspace · 1v1 AI Private Tutor
-              </p>
-              <h1 className="mt-0.5 text-2xl font-semibold tracking-tight text-slate-900">
-                AI 互动私教工作台
-              </h1>
-              <p className="mt-0.5 text-sm text-slate-500">
-                上传课件与录音，提炼精华笔记并进入「李老师 1v1 动态课堂」
-              </p>
-            </>
-          )}
+    <header className="flex h-14 shrink-0 items-center justify-between gap-4 border-b border-line-subtle bg-canvas px-4">
+      <div className="flex min-w-0 items-center gap-3">
+        <IconButton
+          icon="sidebar"
+          label={companionCollapsed ? '展开伴读侧栏' : '收起伴读侧栏'}
+          tooltip={companionCollapsed ? '展开伴读 [' : '收起伴读 ['}
+          active={!companionCollapsed}
+          onClick={() => {
+            if (onToggleCompanion) {
+              onToggleCompanion()
+            } else {
+              onExpandCompanion?.()
+            }
+          }}
+        />
+
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="truncate text-ui font-semibold text-fg-1">
+            {displayCourse}
+          </span>
+          <span className="text-ui text-fg-3" aria-hidden="true">
+            /
+          </span>
+          <span className="shrink-0 text-ui text-fg-3">
+            {displaySubject}
+          </span>
         </div>
       </div>
 
-      <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
-        {phase === 'completed' && (
-          <button
-            type="button"
-            onClick={onResetFlow}
-            className="inline-flex items-center gap-1 rounded-full border border-slate-200/80 bg-white/80 px-3 py-1.5 text-xs font-medium text-slate-600 transition hover:border-slate-300 hover:text-slate-900"
-          >
-            + 新传课件
-          </button>
-        )}
+      <div
+        className={`flex shrink-0 items-center gap-1 transition-opacity duration-300 hover:opacity-100 focus-within:opacity-100 ${
+          isFocusDimmed ? 'opacity-50' : 'opacity-100'
+        }`}
+      >
+        <IconButton
+          icon="notes"
+          label="复习笔记"
+          tooltip="复习笔记"
+          active={notesDrawerOpen}
+          disabled={phase !== 'completed'}
+          onClick={() => onToggleNotesDrawer?.()}
+        />
 
-        <button
-          type="button"
+        <IconButton
+          icon="mindmap"
+          label="思维导图"
+          tooltip="思维导图"
+          disabled={!canOpenMindmap}
+          onClick={() => onOpenMindmap?.()}
+        />
+
+        <IconButton
+          icon="exam"
+          label="题库与考试中心"
+          tooltip="题库 / 考试"
           onClick={onOpenExamCenter}
-          className="inline-flex items-center gap-1.5 rounded-full border border-amber-300/80 bg-amber-50/90 px-3 py-1.5 text-xs font-medium text-amber-900 transition hover:bg-amber-100"
-        >
-          <svg
-            className="h-3.5 w-3.5"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.8"
-            aria-hidden="true"
-          >
-            <path
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              d="M9 12.75 11.25 15 15 9.75M4.5 5.25A2.25 2.25 0 0 1 6.75 3h10.5a2.25 2.25 0 0 1 2.25 2.25v13.5A2.25 2.25 0 0 1 17.25 21H6.75a2.25 2.25 0 0 1-2.25-2.25V5.25Z"
-            />
-          </svg>
-          题库/考试中心
-        </button>
+        />
 
-        <button
-          type="button"
+        <IconButton
+          icon="bookmark"
+          label="我的收藏夹"
+          tooltip="收藏夹"
           onClick={onOpenFavorites}
-          className="inline-flex items-center gap-1.5 rounded-full border border-slate-200/80 bg-white/80 px-3 py-1.5 text-xs font-medium text-slate-600 backdrop-blur-xl transition hover:border-slate-300 hover:text-slate-900"
-        >
-          <svg
-            className="h-3.5 w-3.5"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.8"
-            aria-hidden="true"
-          >
-            <path
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              d="M17.25 3.75H6.75A1.5 1.5 0 0 0 5.25 5.25v15l6.75-4.5 6.75 4.5v-15a1.5 1.5 0 0 0-1.5-1.5Z"
-            />
-          </svg>
-          我的收藏夹
-        </button>
+        />
 
-        <button
-          type="button"
-          onClick={onLoadMockTask}
-          disabled={mockLoading || phase === 'uploading'}
-          title="跳过上传与 ASR/LLM 处理，直接加载固定分镜数据"
-          className="rounded-full border border-slate-200/70 bg-white/60 px-3 py-1.5 text-xs text-slate-600 transition hover:border-slate-300 hover:bg-white hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          {mockLoading ? '加载中…' : '免上传演示课'}
-        </button>
+        <div ref={moreRef} className="relative">
+          <IconButton
+            icon="more"
+            label="更多操作"
+            tooltip="更多"
+            active={moreOpen}
+            badgeDot={status === 'error'}
+            onClick={() => setMoreOpen((prev) => !prev)}
+          />
 
-        <button
-          type="button"
-          onClick={onProbeHealth}
-          title={
-            status === 'error'
-              ? `点击重连（${errorMessage}）`
-              : '后端服务连接正常，点击可重新探测'
-          }
-          className="flex items-center gap-1.5 rounded-full border border-slate-200/80 bg-white/80 px-3 py-1.5 text-xs backdrop-blur-xl transition hover:border-slate-300"
-        >
-          {status === 'loading' && (
-            <span className="text-slate-500">连接中…</span>
+          {moreOpen && (
+            <div
+              role="menu"
+              className="absolute right-0 top-full z-modal mt-2 w-56 rounded-md bg-surface-3 p-1 shadow-e3"
+            >
+              {phase === 'completed' && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMoreOpen(false)
+                    onResetFlow()
+                  }}
+                  className="flex w-full cursor-pointer items-center justify-between rounded-sm px-3 py-2 text-left text-ui text-fg-1 transition-colors hover:bg-surface-2"
+                >
+                  <span className="flex items-center gap-2">
+                    <Icon name="plus" className="text-fg-2" />
+                    新传课件
+                  </span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                role="menuitem"
+                disabled={mockLoading || phase === 'uploading'}
+                onClick={() => {
+                  setMoreOpen(false)
+                  onLoadMockTask()
+                }}
+                className="flex w-full cursor-pointer items-center justify-between rounded-sm px-3 py-2 text-left text-ui text-fg-1 transition-colors hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                <span className="flex items-center gap-2">
+                  <Icon name="file" className="text-fg-2" />
+                  {mockLoading ? '演示课加载中…' : '免上传演示课'}
+                </span>
+              </button>
+
+              <div className="my-1 h-px bg-line-subtle" />
+
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMoreOpen(false)
+                  onProbeHealth()
+                }}
+                title={errorMessage || undefined}
+                className="flex w-full cursor-pointer items-center justify-between rounded-sm px-3 py-2 text-left text-ui text-fg-2 transition-colors hover:bg-surface-2 hover:text-fg-1"
+              >
+                <span className="flex items-center gap-2">
+                  <span
+                    className={`h-2 w-2 rounded-full ${
+                      status === 'error'
+                        ? 'bg-danger'
+                        : status === 'loading'
+                          ? 'bg-accent'
+                          : 'bg-success'
+                    }`}
+                  />
+                  {status === 'error'
+                    ? '后端断开 · 点击重连'
+                    : status === 'loading'
+                      ? '正在检测后端…'
+                      : '后端连接正常'}
+                </span>
+                <Kbd>[</Kbd>
+              </button>
+            </div>
           )}
-          {status === 'connected' && (
-            <>
-              <span className="h-2 w-2 rounded-full bg-emerald-500" />
-              <span className="text-emerald-600">后端已连接</span>
-            </>
-          )}
-          {status === 'error' && (
-            <>
-              <span className="h-2 w-2 rounded-full bg-red-500" />
-              <span className="text-red-600">后端未连接 · 重试</span>
-            </>
-          )}
-        </button>
+        </div>
       </div>
     </header>
   )

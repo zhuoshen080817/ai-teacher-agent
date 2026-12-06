@@ -814,6 +814,7 @@ function App() {
     tone: 'ok' | 'warn'
   } | null>(null)
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null)
+  const [notesDrawerOpen, setNotesDrawerOpen] = useState(false)
   const [asrSummary, setAsrSummary] = useState<AsrSummary | null>(null)
   const [retryingTaskId, setRetryingTaskId] = useState<number | null>(null)
   const [cancellingTask, setCancellingTask] = useState(false)
@@ -3984,79 +3985,64 @@ function App() {
         )
       : 0
 
-  const liveStatusLabel = isEscalating
-    ? remedialMode === 'quiz'
-      ? '错题拆解'
-      : '伴读举手'
-    : liveState === 'playing'
-      ? '正在讲解'
-      : liveState === 'waiting'
-        ? '等待你确认'
-        : liveState === 'quiz'
-          ? '随堂小测'
-          : liveState === 'quiz-feedback'
-            ? '老师点评'
-            : liveState === 'paused'
-              ? '已暂停'
-              : liveState === 'explaining'
-              ? '换种讲法'
-              : liveState === 'interrupting'
-                ? '讲师回应'
-                : liveState === 'listening'
-                  ? '正在聆听'
-                  : liveState === 'awaiting-input'
-                    ? '等待文字提问'
-                    : liveState === 'thinking'
-                    ? '正在思考'
-                    : liveState === 'resuming'
-                      ? '继续讲课'
-                      : liveState === 'ended'
-                        ? '本节结束'
-                        : '待开始'
-
-  const liveStatusTone = isEscalating
-    ? 'bg-amber-200/[0.1] text-amber-100 border-amber-200/20'
-    : liveState === 'playing'
-      ? 'bg-white/[0.06] text-slate-300 border-white/10'
-      : liveState === 'waiting'
-        ? 'bg-white/[0.08] text-slate-200 border-white/15'
-        : liveState === 'quiz'
-          ? 'bg-white/[0.06] text-slate-300 border-white/10'
-          : liveState === 'quiz-feedback'
-            ? 'bg-white/[0.06] text-slate-300 border-white/10'
-            : liveState === 'paused'
-              ? 'bg-amber-200/[0.08] text-amber-100 border-amber-200/15'
-              : liveState === 'explaining'
-              ? 'bg-white/[0.04] text-slate-400 border-white/10'
-              : liveState === 'listening' || liveState === 'awaiting-input'
-                ? 'bg-amber-200/[0.08] text-amber-100 border-amber-200/15'
-                : liveState === 'thinking' || liveState === 'interrupting'
-                  ? 'bg-white/[0.04] text-slate-400 border-white/10'
-                  : liveState === 'resuming'
-                    ? 'bg-white/[0.08] text-slate-200 border-white/15'
-                    : 'bg-white/[0.04] text-slate-500 border-white/10'
+  const isFocusDimmed =
+    phase === 'completed' &&
+    (liveState === 'playing' ||
+      liveState === 'explaining' ||
+      liveState === 'resuming')
 
   return (
-    <main className="min-h-screen bg-[#f7f7f5] lg:h-screen lg:overflow-hidden">
+    <main className="flex h-screen flex-col overflow-hidden bg-canvas text-fg-1">
       {toastMessage && (
         <div
           role="status"
-          className={`pointer-events-none fixed left-1/2 top-3 z-[60] flex -translate-x-1/2 items-center gap-2 rounded-full border px-4 py-2 text-xs font-medium shadow-lg backdrop-blur-xl transition ${
-            toastMessage.tone === 'warn'
-              ? 'border-amber-300/60 bg-amber-50/95 text-amber-800'
-              : 'border-slate-800/15 bg-slate-900/95 text-white'
-          }`}
+          className="pointer-events-none fixed bottom-20 left-1/2 z-toast flex -translate-x-1/2 items-center gap-2 rounded-md bg-surface-3 px-4 py-2 text-ui text-fg-1 shadow-e3"
         >
           <span
             className={`h-1.5 w-1.5 rounded-full ${
-              toastMessage.tone === 'warn' ? 'bg-amber-500' : 'bg-[#f3c969]'
+              toastMessage.tone === 'warn' ? 'bg-accent' : 'bg-fg-2'
             }`}
           />
           {toastMessage.text}
         </div>
       )}
 
-      <div className="flex min-h-screen flex-col lg:h-full lg:flex-row">
+      <TopBar
+        phase={phase}
+        companionCollapsed={companionCollapsed}
+        onExpandCompanion={() => setCompanionCollapsed(false)}
+        onToggleCompanion={() => setCompanionCollapsed((prev) => !prev)}
+        courseName={courseName}
+        subject={subject}
+        status={status}
+        errorMessage={errorMessage}
+        mockLoading={mockLoading}
+        onResetFlow={resetFlow}
+        onOpenExamCenter={() => {
+          setExamCenterTab('create')
+          setExamCenterOpen(true)
+        }}
+        onOpenFavorites={() => void openFavorites('favorites')}
+        onLoadMockTask={() => void loadMockTask()}
+        onProbeHealth={() => void probeHealth()}
+        onToggleNotesDrawer={() => setNotesDrawerOpen((prev) => !prev)}
+        notesDrawerOpen={notesDrawerOpen}
+        onOpenMindmap={() => {
+          if (taskId !== null) {
+            openMindmapModal(
+              taskId,
+              subject.trim()
+                ? `${subject.trim()} 知识导图`
+                : '课堂全局思维导图',
+            )
+          }
+        }}
+        canOpenMindmap={taskId !== null}
+        isFocusDimmed={isFocusDimmed}
+        onNotify={showToast}
+      />
+
+      <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
         <ChatPanel
           collapsed={companionCollapsed}
           onCollapse={() => setCompanionCollapsed(true)}
@@ -4074,31 +4060,24 @@ function App() {
           onChatInputChange={setChatInput}
           onSendChat={() => void sendChat()}
           onRunQuickAction={runQuickAction}
+          isLiveActive={isLiveActive}
+          isFocusDimmed={isFocusDimmed}
         />
 
-        <section className="min-w-0 flex-1 overflow-y-auto bg-[#f7f7f5]">
+        <section
+          className={`order-1 min-w-0 flex-1 bg-canvas lg:order-2 ${
+            phase === 'completed'
+              ? 'flex min-h-0 flex-col overflow-hidden p-3 lg:pl-0'
+              : 'dark-scroll overflow-y-auto'
+          }`}
+        >
           <div
-            className={`mx-auto w-full max-w-5xl px-4 lg:px-6 ${
-              phase === 'completed' ? 'py-3.5 lg:py-4' : 'py-6 lg:py-8'
-            }`}
+            className={
+              phase === 'completed'
+                ? 'flex min-h-0 flex-1 flex-col'
+                : 'mx-auto w-full max-w-5xl px-4 py-6 lg:px-6 lg:py-8'
+            }
           >
-            <TopBar
-              phase={phase}
-              companionCollapsed={companionCollapsed}
-              onExpandCompanion={() => setCompanionCollapsed(false)}
-              subject={subject}
-              status={status}
-              errorMessage={errorMessage}
-              mockLoading={mockLoading}
-              onResetFlow={resetFlow}
-              onOpenExamCenter={() => {
-                setExamCenterTab('create')
-                setExamCenterOpen(true)
-              }}
-              onOpenFavorites={() => void openFavorites('favorites')}
-              onLoadMockTask={() => void loadMockTask()}
-              onProbeHealth={() => void probeHealth()}
-            />
 
             {showUploadArea && (
               <div
@@ -4574,7 +4553,7 @@ function App() {
             )}
 
             {phase === 'completed' && (
-              <div>
+              <div className="flex min-h-0 flex-1 flex-col">
                 <Stage
                   subject={subject}
                   liveState={liveState}
@@ -4613,8 +4592,6 @@ function App() {
                   favoriteSaved={favoriteSaved}
                   isLiveBusy={isLiveBusy}
                   isLiveActive={isLiveActive}
-                  liveStatusLabel={liveStatusLabel}
-                  liveStatusTone={liveStatusTone}
                   referenceAudio={referenceAudio}
                   ttsInfo={ttsInfo}
                   ttsSpeed={ttsSpeed}
@@ -4650,9 +4627,12 @@ function App() {
                   onStopClass={stopClass}
                   onReferenceAudioChange={setReferenceAudio}
                   onChangeTtsSpeed={changeTtsSpeed}
+                  dimmedByDrawer={notesDrawerOpen}
                 />
 
                 <NotesDrawer
+                  open={notesDrawerOpen}
+                  onClose={() => setNotesDrawerOpen(false)}
                   courseName={courseName}
                   subject={subject}
                   result={result}
@@ -4678,20 +4658,6 @@ function App() {
                   }
                   onCopyResult={() => void copyResult()}
                 />
-
-                <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-                  <button
-                    type="button"
-                    onClick={resetFlow}
-                    className="rounded-full bg-slate-900 px-6 py-2.5 text-sm font-medium text-white transition hover:bg-slate-700"
-                  >
-                    处理下一个
-                  </button>
-
-                  <p className="text-xs text-slate-400">
-                    点击「开始上课」逐段播放，空格键或「举手打断」可随时提问
-                  </p>
-                </div>
               </div>
             )}
 
@@ -4752,7 +4718,8 @@ function App() {
               </div>
             )}
 
-            <section className="mt-8 pb-4">
+            {phase !== 'completed' && (
+              <section className="mt-8 pb-4">
               <div className="flex items-end justify-between gap-4">
                 <div>
                   <h2 className="text-base font-semibold text-slate-900">
@@ -4924,6 +4891,7 @@ function App() {
                 </div>
               )}
             </section>
+            )}
           </div>
         </section>
       </div>
