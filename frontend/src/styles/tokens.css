@@ -1,0 +1,192 @@
+@theme {
+  /* 颜色（深色石墨，共 19 组 / 21 个） */
+  --color-canvas: #0B0C0E;
+  --color-surface-1: #111215;
+  --color-surface-2: #16171B;
+  --color-surface-3: #1C1D22;
+  --color-stage: #0F1114;
+
+  --color-line-subtle: rgba(255, 255, 255, 0.06);
+  --color-line: rgba(255, 255, 255, 0.09);
+  --color-line-strong: rgba(255, 255, 255, 0.14);
+
+  --color-fg-1: #EDEDEF;
+  --color-fg-2: #A1A1AA;
+  --color-fg-3: #7A7A83;
+  --color-fg-disabled: #45454C;
+
+  --color-accent: #F3C969;
+  --color-accent-hover: #F6D37F;
+  --color-accent-press: #E8BC55;
+  --color-accent-soft: rgba(243, 201, 105, 0.12);
+  --color-on-accent: #1A1408;
+
+  --color-success: #5BC88A;
+  --color-success-soft: rgba(91, 200, 138, 0.12);
+  --color-danger: #F26D6D;
+  --color-danger-soft: rgba(242, 109, 109, 0.12);
+
+  /* 圆角（4 级 + 全圆） */
+  --radius-xs: 6px;
+  --radius-sm: 10px;
+  --radius-md: 14px;
+  --radius-lg: 20px;
+  --radius-full: 9999px;
+
+  /* 阴影（4 级） */
+  --shadow-e0: none;
+  --shadow-e1: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-e2: 0 0 0 1px rgba(255, 255, 255, 0.06), 0 24px 48px -12px rgba(0, 0, 0, 0.6), 0 8px 16px -8px rgba(0, 0, 0, 0.5);
+  --shadow-e3: 0 0 0 1px rgba(255, 255, 255, 0.08), 0 32px 64px -16px rgba(0, 0, 0, 0.7);
+
+  /* 字体栈 */
+  --font-sans: "Segoe UI Variable Text", -apple-system, "SF Pro Text", "PingFang SC", "Microsoft YaHei UI", sans-serif;
+  --font-mono: "Cascadia Code", "JetBrains Mono", ui-monospace, monospace;
+
+  /* 字体阶梯（6 级） */
+  --text-meta: 0.75rem;
+  --text-meta--line-height: 1rem;
+  --text-ui: 0.8125rem;
+  --text-ui--line-height: 1.25rem;
+  --text-body: 0.875rem;
+  --text-body--line-height: 1.375rem;
+  --text-read: 1rem;
+  --text-read--line-height: 1.75rem;
+  --text-subtitle: 1.25rem;
+  --text-subtitle--line-height: 1.875rem;
+  --text-subtitle--letter-spacing: -0.01em;
+  --text-display: 1.75rem;
+  --text-display--line-height: 2.125rem;
+  --text-display--letter-spacing: -0.01em;
+
+  /* CSS 回退缓动曲线 */
+  --ease-snappy: cubic-bezier(0.2, 0.9, 0.3, 1);
+  --ease-press: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --ease-ui: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-stage: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-exit: cubic-bezier(0.4, 0, 1, 1);
+}
+
+@utility z-dock {
+  z-index: 20;
+}
+
+@utility z-drawer {
+  z-index: 40;
+}
+
+@utility z-modal {
+  z-index: 50;
+}
+
+@utility z-toast {
+  z-index: 60;
+}
+
+/* ---------- 语义材质与微动效 ---------- */
+
+.modal-scrim {
+  background: rgba(0, 0, 0, 0.6);
+}
+
+.stage-toplight {
+  background: radial-gradient(
+    90% 60% at 50% 0%,
+    rgba(255, 255, 255, 0.035),
+    transparent 100%
+  );
+}
+
+@keyframes chalk-shimmer {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 0.95;
+  }
+}
+
+.chalk-skeleton-bar {
+  height: 14px;
+  border-radius: var(--radius-xs);
+  background: rgba(255, 255, 255, 0.04);
+  animation: chalk-shimmer 1.2s var(--ease-ui) infinite;
+}
+
+@keyframes text-shimmer {
+  0% {
+    background-position: 120% 0;
+  }
+  100% {
+    background-position: -120% 0;
+  }
+}
+
+.shimmer-text {
+  background: linear-gradient(
+    90deg,
+    var(--color-fg-3) 0%,
+    var(--color-fg-1) 50%,
+    var(--color-fg-3) 100%
+  );
+  background-size: 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: text-shimmer 1.2s linear infinite;
+}
+
+@keyframes dot-breathe {
+  0%,
+  100% {
+    opacity: 0.28;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.breathe-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-full);
+  background: var(--color-fg-3);
+  animation: dot-breathe 1.2s ease-in-out infinite;
+}
+
+@keyframes quiz-shake {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  20% {
+    transform: translateX(-6px);
+  }
+  40% {
+    transform: translateX(6px);
+  }
+  60% {
+    transform: translateX(-4px);
+  }
+  80% {
+    transform: translateX(4px);
+  }
+}
+
+.quiz-shake {
+  animation: quiz-shake 320ms linear both;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .quiz-option-hover:hover:not(:disabled) {
+    background: var(--color-surface-3);
+    border-color: var(--color-line);
+    transform: translateY(-1px);
+  }
+
+  .quiz-option-hover:hover:not(:disabled) .quiz-option-keycap {
+    color: var(--color-fg-1);
+  }
+}

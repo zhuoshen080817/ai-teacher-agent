@@ -1,4 +1,5 @@
 @import 'tailwindcss';
+@import './styles/tokens.css';
 
 /* ---------- 全局基底 ---------- */
 
@@ -9,8 +10,9 @@ body,
 }
 
 body {
-  background: #f7f7f5;
-  color: #1d1d1f;
+  background: var(--color-canvas);
+  color: var(--color-fg-1);
+  font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }
@@ -29,77 +31,28 @@ body {
 }
 
 .lecture-board {
-  background: #0f1114;
-}
-
-.lecture-canvas {
-  background:
-    radial-gradient(
-      110% 70% at 50% 0%,
-      rgba(243, 201, 105, 0.055),
-      transparent 65%
-    ),
-    #0f1114;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.06),
-    0 24px 60px -34px rgba(15, 23, 42, 0.65);
-}
-
-.lecture-canvas__number {
-  position: absolute;
-  top: 6px;
-  right: 18px;
-  font-size: clamp(34px, 3.6vw, 48px);
-  line-height: 1;
-  font-weight: 600;
-  letter-spacing: -0.04em;
-  color: rgba(255, 255, 255, 0.045);
-  pointer-events: none;
-  user-select: none;
+  background: var(--color-stage);
 }
 
 .caption-fade {
-  animation: caption-in 0.35s ease-out;
+  animation: caption-in 0.26s var(--ease-ui);
 }
 
 @keyframes chalk-beat-in {
   0% {
     opacity: 0;
-    transform: translateY(8px) scale(0.985);
+    transform: translateY(8px);
     clip-path: inset(0 100% 0 0);
-  }
-  70% {
-    opacity: 1;
-    transform: translateY(-1px) scale(1.004);
-    clip-path: inset(0 0 0 0);
   }
   100% {
     opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: translateY(0);
     clip-path: inset(0 0 0 0);
   }
 }
 
 .chalk-beat-in {
-  animation: chalk-beat-in 0.5s cubic-bezier(0.22, 1, 0.36, 1) forwards;
-}
-
-@keyframes chalk-focus-pulse {
-  0%,
-  100% {
-    box-shadow: 0 0 0 1px rgba(243, 201, 105, 0.34);
-  }
-  50% {
-    box-shadow:
-      0 0 0 1px rgba(243, 201, 105, 0.55),
-      0 0 22px -6px rgba(243, 201, 105, 0.25);
-  }
-}
-
-.chalk-beat-active {
-  animation:
-    chalk-beat-in 0.5s cubic-bezier(0.22, 1, 0.36, 1) forwards,
-    chalk-focus-pulse 2.2s ease-in-out 0.5s infinite;
+  animation: chalk-beat-in 0.42s var(--ease-ui) forwards;
 }
 
 @keyframes voice-wave {
@@ -118,24 +71,9 @@ body {
   display: inline-block;
   width: 2.5px;
   height: 11px;
-  border-radius: 9999px;
+  border-radius: var(--radius-full);
   transform-origin: center;
   animation: voice-wave 0.9s ease-in-out infinite;
-}
-
-@keyframes caption-blink {
-  0%,
-  49% {
-    opacity: 1;
-  }
-  50%,
-  100% {
-    opacity: 0;
-  }
-}
-
-.caption-cursor {
-  animation: caption-blink 0.9s steps(1, end) infinite;
 }
 
 .code-no-ligatures {
@@ -144,27 +82,26 @@ body {
 }
 
 .chalk-board-html .board-item {
-  font-size: 1.0625rem;
-  line-height: 1.65;
-  color: #f4f4f5;
+  font-size: var(--text-read);
+  line-height: var(--text-read--line-height);
+  color: var(--color-fg-1);
 }
 
 .chalk-board-html mark {
-  background: rgba(243, 201, 105, 0.2);
-  color: #fde68a;
-  padding: 1px 7px;
-  border-radius: 6px;
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+  padding: 1px 6px;
+  border-radius: var(--radius-xs);
 }
 
 .chalk-board-html code {
-  font-family: 'Cascadia Code', 'JetBrains Mono', Consolas, ui-monospace,
-    monospace;
+  font-family: var(--font-mono);
   font-variant-ligatures: none;
   font-feature-settings: 'liga' 0, 'calt' 0;
-  background: rgba(255, 255, 255, 0.08);
-  color: #e2e8f0;
-  padding: 2px 7px;
-  border-radius: 6px;
+  background: var(--color-surface-3);
+  color: var(--color-fg-1);
+  padding: 2px 6px;
+  border-radius: var(--radius-xs);
   font-size: 0.93em;
 }
 
@@ -175,20 +112,19 @@ body {
 
 .board-code {
   margin: 0;
-  font-family: 'Cascadia Code', 'JetBrains Mono', Consolas, ui-monospace,
-    monospace;
+  font-family: var(--font-mono);
   font-variant-ligatures: none;
   font-feature-settings: 'liga' 0, 'calt' 0;
-  font-size: 14px;
+  font-size: var(--text-body);
   line-height: 1.8;
-  color: #d4d4d8;
+  color: var(--color-fg-2);
   white-space: pre;
   tab-size: 4;
 }
 
 .dark-scroll {
   scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
+  scrollbar-color: var(--color-line-strong) transparent;
 }
 
 .dark-scroll::-webkit-scrollbar {
@@ -201,51 +137,51 @@ body {
 }
 
 .dark-scroll::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.16);
-  border-radius: 9999px;
+  background: var(--color-line-strong);
+  border-radius: var(--radius-full);
 }
 
 .dark-scroll::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.28);
+  background: var(--color-fg-3);
 }
 
 .board-line-highlight {
-  background: rgba(255, 255, 255, 0.07);
-  box-shadow: inset 1px 0 0 rgba(255, 255, 255, 0.45);
+  background: var(--color-accent-soft);
+  border-radius: var(--radius-xs);
 }
 
 .tok-comment {
-  color: #71717a;
+  color: var(--color-fg-3);
   font-style: italic;
 }
 
 .tok-string {
-  color: #a7c4a0;
+  color: var(--color-success);
 }
 
 .tok-keyword {
-  color: #c4c7cc;
+  color: var(--color-fg-1);
 }
 
 .tok-number {
-  color: #d6c08a;
+  color: var(--color-accent);
 }
 
 .tok-arrow {
-  color: #9ca3af;
+  color: var(--color-fg-2);
 }
 
 /* ---------- Markdown / LaTeX ---------- */
 
 .board-markdown p,
 .board-markdown li {
-  font-size: 1.0625rem;
-  line-height: 2.05;
-  color: #e4e4e7;
+  font-size: var(--text-read);
+  line-height: var(--text-read--line-height);
+  color: var(--color-fg-1);
 }
 
 .board-markdown strong {
-  color: #ffffff;
+  color: var(--color-fg-1);
 }
 
 .chat-markdown p:first-child,
@@ -270,44 +206,3 @@ body {
 .katex {
   font-size: 1.05em;
 }
-
-/* ---------- 启动准备呼吸灯 ---------- */
-
-@keyframes prep-breath {
-  0% {
-    transform: scale(0.8);
-    opacity: 0.6;
-  }
-  70% {
-    transform: scale(2);
-    opacity: 0;
-  }
-  100% {
-    transform: scale(2);
-    opacity: 0;
-  }
-}
-
-.prep-breath {
-  position: relative;
-  display: block;
-  width: 14px;
-  height: 14px;
-  border-radius: 9999px;
-  background: #e4e4e7;
-}
-
-.prep-breath::before,
-.prep-breath::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: 9999px;
-  background: rgba(228, 228, 231, 0.5);
-  animation: prep-breath 2.4s ease-out infinite;
-}
-
-.prep-breath::after {
-  animation-delay: 1.2s;
-}
-
