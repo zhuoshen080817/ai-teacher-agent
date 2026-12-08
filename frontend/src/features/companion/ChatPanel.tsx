@@ -369,7 +369,7 @@ export default function ChatPanel({
           )}
         </AnimatePresence>
 
-        <div className="relative flex items-end rounded-md bg-surface-2 shadow-e1">
+        <div className="relative flex items-end rounded-md border border-line bg-surface-2 shadow-e1 focus-within:border-accent/60">
           <textarea
             ref={textareaRef}
             rows={1}
@@ -445,7 +445,7 @@ export default function ChatPanel({
               }}
               placeholder={placeholder}
               disabled={chatLoading || isEscalating}
-              className="min-w-0 flex-1 rounded-sm bg-surface-2 px-3 py-1.5 text-body text-fg-1 shadow-e1 placeholder:text-fg-3 focus:outline-none"
+              className="min-w-0 flex-1 rounded-sm border border-line bg-surface-2 px-3 py-1.5 text-body text-fg-1 shadow-e1 placeholder:text-fg-3 focus:border-accent/60 focus:outline-none"
             />
             <button
               type="button"

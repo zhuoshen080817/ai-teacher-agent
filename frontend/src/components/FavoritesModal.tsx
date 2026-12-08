@@ -95,23 +95,6 @@ interface FavoritesModalProps {
   onRefreshWrong: () => void
 }
 
-function renderInlineCode(text: string) {
-  const parts = text.split(/(`[^`]+`)/g)
-  return parts.map((part, idx) => {
-    if (part.startsWith('`') && part.endsWith('`') && part.length > 2) {
-      return (
-        <code
-          key={`wc-${idx}`}
-          className="code-no-ligatures mx-0.5 rounded-xs bg-surface-3 px-1.5 py-0.5 font-mono text-meta text-fg-1"
-        >
-          {part.slice(1, -1)}
-        </code>
-      )
-    }
-    return <span key={`wt-${idx}`}>{part}</span>
-  })
-}
-
 export default function FavoritesModal({
   open,
   apiBaseUrl,
@@ -314,8 +297,8 @@ export default function FavoritesModal({
                 onClick={() => onTabChange('favorites')}
                 className={`rounded-full px-3.5 py-1 text-meta font-semibold transition ${
                   activeTab === 'favorites'
-                    ? 'bg-accent text-fg-1 shadow-e1'
-                    : 'text-fg-2 hover:text-on-accent'
+                    ? 'bg-accent text-on-accent shadow-e1'
+                    : 'text-fg-2 hover:bg-surface-3 hover:text-fg-1'
                 }`}
               >
                 我的收藏夹 ({favorites.length})
@@ -325,8 +308,8 @@ export default function FavoritesModal({
                 onClick={() => onTabChange('wrong')}
                 className={`rounded-full px-3.5 py-1 text-meta font-semibold transition ${
                   activeTab === 'wrong'
-                    ? 'bg-accent text-fg-1 shadow-e1'
-                    : 'text-fg-2 hover:text-on-accent'
+                    ? 'bg-accent text-on-accent shadow-e1'
+                    : 'text-fg-2 hover:bg-surface-3 hover:text-fg-1'
                 }`}
               >
                 错题重看 ({wrongQuestions.length})
@@ -385,7 +368,7 @@ export default function FavoritesModal({
                         }
                       }}
                       placeholder="例如：期末突击"
-                      className="min-w-0 flex-1 rounded-sm border border-line-subtle bg-surface-2 px-2.5 py-1 text-meta text-fg-1 outline-none focus:border-accent"
+                      className="min-w-0 flex-1 rounded-sm border border-line bg-surface-3 px-2.5 py-1 text-meta text-fg-1 outline-none focus:border-accent"
                     />
                     <button
                       type="button"
@@ -517,7 +500,7 @@ export default function FavoritesModal({
                                       setEditingFolderId(null)
                                     }
                                   }}
-                                  className="min-w-0 flex-1 rounded-xs border border-line-subtle bg-surface-2 px-2 py-0.5 text-meta text-fg-1 outline-none"
+                                  className="min-w-0 flex-1 rounded-xs border border-line bg-surface-3 px-2 py-0.5 text-meta text-fg-1 outline-none"
                                 />
                                 <button
                                   type="button"
@@ -664,8 +647,8 @@ export default function FavoritesModal({
                       key={item.favorite_id}
                       className={`group rounded-md border px-3 py-2.5 transition ${
                         active
-                          ? 'border-accent bg-accent/[0.06] shadow-e1'
-                          : 'border-line-subtle bg-surface-2 hover:border-line-subtle'
+                          ? 'border-accent/60 bg-accent-soft shadow-e1'
+                          : 'border-line-subtle bg-surface-2 hover:border-line'
                       }`}
                     >
                       {isEditingName ? (
@@ -685,7 +668,7 @@ export default function FavoritesModal({
                                 setEditingFavId(null)
                               }
                             }}
-                            className="min-w-0 flex-1 rounded-sm border border-line-subtle bg-surface-2 px-2 py-1 text-meta text-fg-1 outline-none focus:border-accent"
+                            className="min-w-0 flex-1 rounded-sm border border-line bg-surface-3 px-2 py-1 text-meta text-fg-1 outline-none focus:border-accent"
                           />
                           <button
                             type="button"
@@ -776,7 +759,7 @@ export default function FavoritesModal({
                                 })
                               }
                             }}
-                            className="max-w-[96px] rounded-xs border border-line-subtle bg-surface-2 px-1 py-0.5 text-meta text-fg-2 outline-none"
+                            className="max-w-[96px] rounded-xs border border-line bg-surface-3 px-1 py-0.5 text-meta text-fg-1 outline-none"
                           >
                             <option value="">未分类</option>
                             {folders.map((folder) => (
@@ -926,7 +909,7 @@ export default function FavoritesModal({
                 </>
               ) : (
                 <div className="flex flex-1 flex-col items-center justify-center px-6 text-center">
-                  <div className="flex h-12 w-12 items-center justify-center rounded-md bg-accent text-accent">
+                  <div className="flex h-12 w-12 items-center justify-center rounded-md bg-accent-soft text-accent">
                     📁
                   </div>
                   <p className="mt-3 text-body font-semibold text-fg-1">
@@ -951,8 +934,8 @@ export default function FavoritesModal({
                   }}
                   className={`rounded-full border px-3 py-1 text-meta font-medium transition ${
                     practiceMode
-                      ? 'border-accent/40 bg-accent-soft text-accent'
-                      : 'border-line-subtle bg-surface-2 text-fg-2 hover:border-line-subtle hover:text-on-accent'
+                      ? 'border-accent/60 bg-accent-soft text-accent'
+                      : 'border-line bg-surface-3 text-fg-1 hover:border-line-strong'
                   }`}
                 >
                   {practiceMode ? '已遮住答案 · 点击选项重做' : '遮住答案重做一遍'}
@@ -1003,11 +986,11 @@ export default function FavoritesModal({
                 return (
                   <article
                     key={item.wrong_id || `wq-${idx}`}
-                    className="rounded-md border border-line-subtle bg-surface-2 p-4 shadow-2xs"
+                    className="rounded-md border border-line-subtle bg-surface-2 p-4 shadow-e1"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2 text-meta text-fg-3">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="rounded-full bg-accent px-2 py-0.5 font-medium text-accent">
+                        <span className="rounded-full bg-accent-soft px-2 py-0.5 font-medium text-accent">
                           {item.subject || '通用课程'}
                         </span>
                         {item.filename && (
@@ -1020,7 +1003,7 @@ export default function FavoritesModal({
                     </div>
 
                     <p className="mt-2.5 text-body font-medium leading-7 text-fg-1">
-                      {renderInlineCode(item.question)}
+                      <MarkdownView content={item.question} inline />
                     </p>
 
                     <div className="mt-3 grid gap-2 sm:grid-cols-2">
@@ -1035,10 +1018,10 @@ export default function FavoritesModal({
                           practiceMode && retryChoice === letter
 
                         let tone =
-                          'border-line-subtle bg-surface-2 text-fg-2'
+                          'border-line bg-surface-2 text-fg-1'
                         if (practiceMode && !retryChoice) {
                           tone =
-                            'border-line-subtle bg-surface-2 text-fg-2 hover:border-line-subtle hover:bg-surface-2 cursor-pointer'
+                            'border-line bg-surface-2 text-fg-1 hover:border-line-strong hover:bg-surface-3 cursor-pointer'
                         } else if (showReveal && isCorrect) {
                           tone =
                             'border-success/40 bg-success-soft text-success'
@@ -1066,8 +1049,8 @@ export default function FavoritesModal({
                               <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-current/30 text-meta font-semibold">
                                 {letter}
                               </span>
-                              <span className="code-no-ligatures min-w-0 break-words font-mono text-meta">
-                                {renderInlineCode(opt)}
+                              <span className="min-w-0 break-words text-meta">
+                                <MarkdownView content={opt} inline />
                               </span>
                             </span>
                             {showReveal && isCorrect && (

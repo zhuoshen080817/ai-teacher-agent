@@ -8,32 +8,32 @@
   --color-current: currentColor;
   --color-inherit: inherit;
 
-  /* 颜色（深色石墨，共 19 组 / 21 个） */
+  /* 颜色（深色石墨 WCAG AA 高对比度优化，共 19 组 / 21 个） */
   --color-canvas: #0B0C0E;
   --color-surface-1: #111215;
-  --color-surface-2: #16171B;
-  --color-surface-3: #1C1D22;
+  --color-surface-2: #1B1D23;
+  --color-surface-3: #252831;
   --color-stage: #0F1114;
 
-  --color-line-subtle: rgba(255, 255, 255, 0.06);
-  --color-line: rgba(255, 255, 255, 0.09);
-  --color-line-strong: rgba(255, 255, 255, 0.14);
+  --color-line-subtle: rgba(255, 255, 255, 0.12);
+  --color-line: rgba(255, 255, 255, 0.20);
+  --color-line-strong: rgba(255, 255, 255, 0.30);
 
-  --color-fg-1: #EDEDEF;
-  --color-fg-2: #A1A1AA;
-  --color-fg-3: #7A7A83;
-  --color-fg-disabled: #45454C;
+  --color-fg-1: #F5F6F8;
+  --color-fg-2: #C8CBD4;
+  --color-fg-3: #9EA3B0;
+  --color-fg-disabled: #6B707D;
 
-  --color-accent: #F3C969;
-  --color-accent-hover: #F6D37F;
-  --color-accent-press: #E8BC55;
-  --color-accent-soft: rgba(243, 201, 105, 0.12);
-  --color-on-accent: #1A1408;
+  --color-accent: #F5CE6E;
+  --color-accent-hover: #F9DA88;
+  --color-accent-press: #E5B94C;
+  --color-accent-soft: rgba(245, 206, 110, 0.16);
+  --color-on-accent: #140F05;
 
-  --color-success: #5BC88A;
-  --color-success-soft: rgba(91, 200, 138, 0.12);
-  --color-danger: #F26D6D;
-  --color-danger-soft: rgba(242, 109, 109, 0.12);
+  --color-success: #63D997;
+  --color-success-soft: rgba(99, 217, 151, 0.14);
+  --color-danger: #FF7B7B;
+  --color-danger-soft: rgba(255, 123, 123, 0.14);
 
   /* 圆角（4 级 + 全圆） */
   --radius-xs: 6px;
@@ -44,7 +44,7 @@
 
   /* 阴影（4 级） */
   --shadow-e0: none;
-  --shadow-e1: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-e1: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 1px 2px rgba(0, 0, 0, 0.45);
   --shadow-e2: 0 0 0 1px rgba(255, 255, 255, 0.06), 0 24px 48px -12px rgba(0, 0, 0, 0.6), 0 8px 16px -8px rgba(0, 0, 0, 0.5);
   --shadow-e3: 0 0 0 1px rgba(255, 255, 255, 0.08), 0 32px 64px -16px rgba(0, 0, 0, 0.7);
 

@@ -12,6 +12,21 @@ interface MarkdownViewProps {
   variant?: 'light' | 'dark'
   /** compact 用于侧边栏伴读对话，字号与间距更紧凑 */
   compact?: boolean
+  /** inline 用于题干、选项、解析等内联文本与 LaTeX 公式混排 */
+  inline?: boolean
+}
+
+/** 将非代码区域中的 \(...\) 与 \[...\] 转换为 remark-math 识别的 $...$ / $$...$$ */
+function normalizeMathDelimiters(raw: string): string {
+  const segments = raw.split(/(```[\s\S]*?```|`[^`\n]+`)/g)
+  return segments
+    .map((seg, index) => {
+      if (index % 2 === 1) return seg
+      return seg
+        .replace(/\\\[([\s\S]+?)\\\]/g, (_m, inner: string) => `$$${inner}$$`)
+        .replace(/\\\((.+?)\\\)/g, (_m, inner: string) => `$${inner}$`)
+    })
+    .join('')
 }
 
 function CodeBlock({
@@ -75,10 +90,12 @@ function CodeBlock({
 export default function MarkdownView({
   content,
   compact = false,
+  inline = false,
 }: MarkdownViewProps) {
-  const bodyText = compact ? 'text-fg-2' : 'text-fg-1'
+  const bodyText = inline ? 'text-inherit' : compact ? 'text-fg-2' : 'text-fg-1'
   const pSpacing = compact ? 'my-1.5 text-body' : 'my-3 text-read'
   const liSpacing = compact ? 'text-body' : 'text-read'
+  const normalizedContent = normalizeMathDelimiters(content)
 
   const components: Components = {
     h1: ({ children }) => (
@@ -101,7 +118,12 @@ export default function MarkdownView({
         {children}
       </h6>
     ),
-    p: ({ children }) => <p className={`${pSpacing} ${bodyText}`}>{children}</p>,
+    p: ({ children }) =>
+      inline ? (
+        <span>{children}</span>
+      ) : (
+        <p className={`${pSpacing} ${bodyText}`}>{children}</p>
+      ),
     ul: ({ children }) => (
       <ul className={`my-2 list-disc space-y-1 pl-5 ${bodyText}`}>{children}</ul>
     ),
@@ -112,7 +134,11 @@ export default function MarkdownView({
     ),
     li: ({ children }) => <li className={`${liSpacing} ${bodyText}`}>{children}</li>,
     strong: ({ children }) => (
-      <strong className="font-semibold text-fg-1">{children}</strong>
+      <strong
+        className={`font-semibold ${inline ? 'text-inherit' : 'text-fg-1'}`}
+      >
+        {children}
+      </strong>
     ),
     a: ({ children, href }) => (
       <a
@@ -167,7 +193,11 @@ export default function MarkdownView({
       }
 
       return (
-        <code className="code-no-ligatures rounded-xs bg-surface-3 px-1.5 py-0.5 font-mono text-meta text-accent">
+        <code
+          className={`code-no-ligatures rounded-xs bg-surface-3 px-1.5 py-0.5 font-mono text-meta ${
+            inline ? 'text-fg-1' : 'text-accent'
+          }`}
+        >
           {children}
         </code>
       )
@@ -175,18 +205,22 @@ export default function MarkdownView({
   }
 
   if (!content.trim()) {
-    return <p className="text-body text-fg-3">暂无内容</p>
+    return inline ? null : <p className="text-body text-fg-3">暂无内容</p>
   }
 
-  return (
-    <div className={bodyText}>
-      <ReactMarkdown
-        remarkPlugins={[remarkGfm, remarkMath]}
-        rehypePlugins={[[rehypeKatex, { throwOnError: false, strict: false }]]}
-        components={components}
-      >
-        {content}
-      </ReactMarkdown>
-    </div>
+  const markdownElement = (
+    <ReactMarkdown
+      remarkPlugins={[remarkGfm, remarkMath]}
+      rehypePlugins={[[rehypeKatex, { throwOnError: false, strict: false }]]}
+      components={components}
+    >
+      {normalizedContent}
+    </ReactMarkdown>
   )
+
+  if (inline) {
+    return <span className="inline-markdown inline">{markdownElement}</span>
+  }
+
+  return <div className={bodyText}>{markdownElement}</div>
 }

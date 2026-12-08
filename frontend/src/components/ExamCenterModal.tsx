@@ -178,27 +178,6 @@ function getPriorityBadgeClass(tier: string | undefined): string {
   }
 }
 
-function renderInlineCode(text: string) {
-  const parts = text.split(/(`[^`]+`)/g)
-  return parts.map((part, idx) => {
-    if (part.startsWith('`') && part.endsWith('`') && part.length > 2) {
-      return (
-        <code
-          key={`ec-${idx}`}
-          className="code-no-ligatures mx-0.5 rounded-xs bg-surface-3 px-1.5 py-0.5 font-mono text-meta text-fg-1"
-        >
-          {part.slice(1, -1)}
-        </code>
-      )
-    }
-    return (
-      <span key={`et-${idx}`} className="code-no-ligatures">
-        {part}
-      </span>
-    )
-  })
-}
-
 function splitErrorAnalysisTags(raw: string): {
   tags: string[]
   body: string
@@ -617,8 +596,8 @@ function ExamCenterContent({
                 onClick={() => setActiveTab('create')}
                 className={`rounded-full px-3 py-1 text-meta font-medium transition ${
                   activeTab === 'create'
-                    ? 'bg-accent text-fg-1 shadow-e1'
-                    : 'text-fg-2 hover:text-on-accent'
+                    ? 'bg-accent text-on-accent shadow-e1'
+                    : 'text-fg-2 hover:bg-surface-3 hover:text-fg-1'
                 }`}
               >
                 开始新测试
@@ -628,8 +607,8 @@ function ExamCenterContent({
                 onClick={() => setActiveTab('mistakes')}
                 className={`rounded-full px-3 py-1 text-meta font-medium transition ${
                   activeTab === 'mistakes'
-                    ? 'bg-accent text-fg-1 shadow-e1'
-                    : 'text-fg-2 hover:text-on-accent'
+                    ? 'bg-accent text-on-accent shadow-e1'
+                    : 'text-fg-2 hover:bg-surface-3 hover:text-fg-1'
                 }`}
               >
                 错题追踪本 ({mistakes.length})
@@ -639,8 +618,8 @@ function ExamCenterContent({
                 onClick={() => setActiveTab('analysis')}
                 className={`rounded-full px-3 py-1 text-meta font-medium transition ${
                   activeTab === 'analysis'
-                    ? 'bg-accent text-fg-1 shadow-e1'
-                    : 'text-fg-2 hover:text-on-accent'
+                    ? 'bg-accent text-on-accent shadow-e1'
+                    : 'text-fg-2 hover:bg-surface-3 hover:text-fg-1'
                 }`}
               >
                 错因诊断 / 急救包
@@ -650,8 +629,8 @@ function ExamCenterContent({
                 onClick={() => setActiveTab('exams')}
                 className={`rounded-full px-3 py-1 text-meta font-medium transition ${
                   activeTab === 'exams'
-                    ? 'bg-accent text-fg-1 shadow-e1'
-                    : 'text-fg-2 hover:text-on-accent'
+                    ? 'bg-accent text-on-accent shadow-e1'
+                    : 'text-fg-2 hover:bg-surface-3 hover:text-fg-1'
                 }`}
               >
                 模拟考场 / 试卷 ({exams.length})
@@ -663,14 +642,14 @@ function ExamCenterContent({
             <button
               type="button"
               onClick={() => setReloadTick((tick) => tick + 1)}
-              className="rounded-full border border-line-subtle bg-surface-2 px-3 py-1 text-meta font-medium text-fg-2 transition hover:border-line-subtle hover:text-fg-1"
+              className="rounded-full border border-line bg-surface-3 px-3 py-1 text-meta font-medium text-fg-1 transition hover:border-line-strong"
             >
               刷新数据
             </button>
             <button
               type="button"
               onClick={onClose}
-              className="rounded-full border border-line-subtle bg-surface-2 px-3.5 py-1 text-meta font-medium text-fg-2 transition hover:border-line-subtle hover:bg-surface-2"
+              className="rounded-full border border-line bg-surface-3 px-3.5 py-1 text-meta font-medium text-fg-1 transition hover:border-line-strong"
             >
               关闭 Esc
             </button>
@@ -708,8 +687,8 @@ function ExamCenterContent({
                           onClick={() => setSelectedExamType(card.value)}
                           className={`rounded-md border p-4 text-left transition ${
                             active
-                              ? 'border-accent/40 bg-accent-soft shadow-e1 ring-1 ring-line-strong'
-                              : 'border-line-subtle bg-surface-2 hover:border-line-subtle hover:bg-surface-2'
+                              ? 'border-accent/60 bg-accent-soft shadow-e1 ring-1 ring-line-strong'
+                              : 'border-line bg-surface-2 hover:border-line-strong hover:bg-surface-3'
                           }`}
                         >
                           <div className="flex items-center justify-between gap-2">
@@ -753,8 +732,8 @@ function ExamCenterContent({
                           key={course.task_id}
                           className={`flex cursor-pointer items-center justify-between gap-3 rounded-sm border px-3.5 py-2.5 text-body transition ${
                             checked
-                              ? 'border-accent bg-accent'
-                              : 'border-line-subtle hover:border-line-subtle'
+                              ? 'border-accent/60 bg-accent-soft'
+                              : 'border-line bg-surface-2 hover:border-line-strong hover:bg-surface-3'
                           }`}
                         >
                           <div className="flex min-w-0 items-center gap-2.5">
@@ -764,7 +743,7 @@ function ExamCenterContent({
                               onChange={() =>
                                 toggleCourseSelection(course.task_id)
                               }
-                              className="h-4 w-4 rounded-xs border-line-subtle accent-slate-900"
+                              className="h-4 w-4 rounded-xs border-line accent-accent"
                             />
                             <span className="truncate font-medium text-fg-1">
                               {course.filename}
@@ -860,7 +839,7 @@ function ExamCenterContent({
                           key={item.id}
                           type="button"
                           onClick={() => void openExamDetail(item.id)}
-                          className="flex w-full items-center justify-between gap-2 rounded-sm border border-line-subtle bg-surface-2 px-3 py-2 text-left transition hover:border-line-subtle hover:bg-surface-2"
+                          className="flex w-full items-center justify-between gap-2 rounded-sm border border-line bg-surface-2 px-3 py-2 text-left transition hover:border-line-strong hover:bg-surface-3"
                         >
                           <div className="min-w-0">
                             <p className="truncate text-meta font-medium text-fg-1">
@@ -904,7 +883,7 @@ function ExamCenterContent({
                     className={`rounded-full px-3 py-1 text-meta font-medium transition ${
                       mistakeSubjectFilter === subj
                         ? 'bg-accent text-on-accent'
-                        : 'border border-line-subtle bg-surface-2 text-fg-2 hover:border-line-subtle'
+                        : 'border border-line bg-surface-3 text-fg-2 hover:border-line-strong hover:text-fg-1'
                     }`}
                   >
                     {subj}
@@ -1025,7 +1004,7 @@ function ExamCenterContent({
                       </div>
 
                       <p className="mt-3 text-body font-medium leading-6 text-fg-1">
-                        {renderInlineCode(item.question)}
+                        <MarkdownView content={item.question} inline />
                       </p>
 
                       {item.options.length > 0 && (
@@ -1035,7 +1014,7 @@ function ExamCenterContent({
                               key={`${item.id}-opt-${idx}`}
                               className="rounded-sm border border-line-subtle bg-surface-2 px-3 py-1.5 text-meta text-fg-2"
                             >
-                              {renderInlineCode(opt)}
+                              <MarkdownView content={opt} inline />
                             </div>
                           ))}
                         </div>
@@ -1074,7 +1053,10 @@ function ExamCenterContent({
                           </div>
                           {parsedAnalysis.body && (
                             <p className="mt-1">
-                              {renderInlineCode(parsedAnalysis.body)}
+                              <MarkdownView
+                                content={parsedAnalysis.body}
+                                inline
+                              />
                             </p>
                           )}
                         </div>
@@ -1156,8 +1138,8 @@ function ExamCenterContent({
                           onClick={() => toggleWeakPointSelection(wp.label)}
                           className={`flex flex-col justify-between rounded-md border p-4 text-left transition ${
                             picked
-                              ? 'border-accent/40 bg-accent-soft ring-1 ring-line-strong'
-                              : 'border-line-subtle bg-surface-2 hover:border-line-subtle hover:bg-surface-2'
+                              ? 'border-accent/60 bg-accent-soft ring-1 ring-line-strong'
+                              : 'border-line bg-surface-2 hover:border-line-strong hover:bg-surface-3'
                           }`}
                         >
                           <div className="w-full">
@@ -1191,7 +1173,11 @@ function ExamCenterContent({
                           {wp.sample_questions[0] && (
                             <div className="mt-2.5 rounded-sm bg-surface-2 px-2.5 py-1.5">
                               <p className="line-clamp-2 text-meta leading-[1.45] text-fg-2">
-                                例：{wp.sample_questions[0].question}
+                                例：
+                                <MarkdownView
+                                  content={wp.sample_questions[0].question}
+                                  inline
+                                />
                               </p>
                             </div>
                           )}
@@ -1335,8 +1321,8 @@ function ExamCenterContent({
                           onClick={() => void openExamDetail(item.id)}
                           className={`w-full rounded-md border p-3 text-left transition ${
                             selected
-                              ? 'border-accent bg-accent text-fg-1 shadow-e1'
-                              : 'border-line-subtle bg-surface-2 text-on-accent hover:border-line-subtle'
+                              ? 'border-accent bg-accent text-on-accent shadow-e1'
+                              : 'border-line bg-surface-2 text-fg-1 hover:border-line-strong hover:bg-surface-3'
                           }`}
                         >
                           <div className="flex items-center justify-between gap-2">
@@ -1346,7 +1332,7 @@ function ExamCenterContent({
                             <span
                               className={`shrink-0 rounded-full px-2 py-0.5 text-meta font-medium ${
                                 selected
-                                  ? 'bg-accent text-on-accent'
+                                  ? 'bg-on-accent/15 text-on-accent'
                                   : item.status === 'submitted'
                                     ? 'bg-success-soft text-success'
                                     : 'bg-accent-soft text-accent'
@@ -1359,7 +1345,7 @@ function ExamCenterContent({
                           </div>
                           <div
                             className={`mt-1.5 flex items-center justify-between text-meta ${
-                              selected ? 'text-fg-3' : 'text-fg-3'
+                              selected ? 'text-on-accent/80' : 'text-fg-3'
                             }`}
                           >
                             <span>
@@ -1483,7 +1469,7 @@ function ExamCenterContent({
                         </div>
 
                         <p className="mt-3 text-body font-medium leading-6 text-fg-1">
-                          {renderInlineCode(q.question)}
+                          <MarkdownView content={q.question} inline />
                         </p>
 
                         <div className="mt-3 space-y-2">
@@ -1493,7 +1479,7 @@ function ExamCenterContent({
                             const isAnswer = q.correct_answer === letter
 
                             let cardCls =
-                              'border-line-subtle bg-surface-2 text-fg-2 hover:border-line-subtle hover:bg-surface-2'
+                              'border-line bg-surface-2 text-fg-1 hover:border-line-strong hover:bg-surface-3'
                             if (!submitted && isPicked) {
                               cardCls =
                                 'border-accent bg-accent text-on-accent'
@@ -1519,7 +1505,7 @@ function ExamCenterContent({
                                 className={`flex w-full items-center gap-2 rounded-sm border px-3.5 py-2.5 text-left text-meta leading-5 transition ${cardCls}`}
                               >
                                 <span className="flex-1">
-                                  {renderInlineCode(opt)}
+                                  <MarkdownView content={opt} inline />
                                 </span>
                               </button>
                             )
@@ -1527,11 +1513,11 @@ function ExamCenterContent({
                         </div>
 
                         {submitted && q.explanation && (
-                          <div className="mt-3 rounded-sm border border-line-subtle bg-surface-2 px-3.5 py-2.5 text-meta leading-5 text-fg-2">
+                          <div className="mt-3 rounded-sm border border-line bg-surface-3 px-3.5 py-2.5 text-meta leading-5 text-fg-1">
                             <span className="font-semibold text-fg-1">
                               解析（正确答案 {q.correct_answer}）：
                             </span>
-                            {renderInlineCode(q.explanation)}
+                            <MarkdownView content={q.explanation} inline />
                           </div>
                         )}
                       </div>

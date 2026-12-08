@@ -10,7 +10,7 @@ export function Kbd({ children, tone = 'default', className = '' }: KbdProps) {
   const toneClass =
     tone === 'on-accent'
       ? 'bg-on-accent/12 text-on-accent'
-      : 'bg-surface-3 text-fg-3 border border-line-subtle'
+      : 'bg-surface-3 text-fg-2 border border-line'
 
   return (
     <kbd

@@ -205,4 +205,11 @@ body {
 
 .katex {
   font-size: 1.05em;
+  color: inherit;
+}
+
+.inline-markdown .katex-display {
+  display: inline-block;
+  margin: 0.25em 0;
+  vertical-align: middle;
 }

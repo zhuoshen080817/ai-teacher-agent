@@ -260,7 +260,7 @@ export default function ActionDock({
                       <label className="inline-flex flex-1 cursor-pointer items-center gap-2 truncate rounded-sm bg-surface-2 px-3 py-1.5 text-meta text-fg-2 shadow-e1 transition-colors hover:bg-surface-1 hover:text-fg-1">
                         <input
                           type="file"
-                          accept=".mp3,.wav,.m4a,audio/*"
+                          accept="audio/*,.mp3,.wav,.m4a,.aac,.ogg,.opus,.flac,.wma"
                           className="hidden"
                           onChange={(event) => {
                             onReferenceAudioChange(event.target.files?.[0] ?? null)

@@ -713,7 +713,7 @@ function MindmapModalContent({
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder="搜索知识点…"
-                    className="w-36 rounded-sm border border-line-subtle bg-surface-2 px-2.5 py-1 text-meta text-fg-1 placeholder:text-fg-3 focus:border-line-strong focus:outline-none sm:w-44"
+                    className="w-36 rounded-sm border border-line bg-surface-3 px-2.5 py-1 text-meta text-fg-1 placeholder:text-fg-3 focus:border-accent/60 focus:outline-none sm:w-44"
                   />
                   {normalizedQuery && (
                     <span className="ml-1.5 text-meta text-accent">

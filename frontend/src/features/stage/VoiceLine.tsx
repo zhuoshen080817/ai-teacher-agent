@@ -111,7 +111,7 @@ export default function VoiceLine({
             }
           }}
           placeholder="同学，怎么啦？说“等我一下”也可以"
-          className="min-w-0 flex-1 bg-transparent text-subtitle font-medium text-fg-1 placeholder:text-fg-3 focus:outline-none"
+          className="min-w-0 flex-1 rounded-sm border border-line bg-surface-2 px-3 py-1.5 text-subtitle font-medium text-fg-1 placeholder:text-fg-3 focus:border-accent/60 focus:outline-none"
         />
         <IconButton
           icon="send"

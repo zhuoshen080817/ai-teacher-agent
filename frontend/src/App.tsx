@@ -23,6 +23,7 @@ import FavoritesModal, {
 } from './components/FavoritesModal'
 import MindmapModal from './components/MindmapModal'
 import ExamCenterModal from './components/ExamCenterModal'
+import MarkdownView from './components/MarkdownView'
 import { audioBus } from './lib/audioBus'
 import { beatsToStaticHtml } from './lib/boardUtils'
 import { formatDateTime } from './lib/dateTime'
@@ -73,8 +74,35 @@ const MAX_UPLOAD_SIZE_LABEL = '1.5GB'
 const LARGE_FILE_WARNING_SIZE = 500 * 1024 * 1024
 const LARGE_FILE_WARNING =
   '文件过大处理缓慢，建议先转为 MP3 格式以提升速度。'
-const ALLOWED_AUDIO_EXTENSIONS = ['mp3', 'wav', 'm4a']
+const ALLOWED_AUDIO_EXTENSIONS = [
+  'mp3',
+  'wav',
+  'm4a',
+  'aac',
+  'ogg',
+  'oga',
+  'opus',
+  'flac',
+  'wma',
+  'amr',
+  'aiff',
+  'aif',
+  'mka',
+  'webm',
+  '3gp',
+  'mp4',
+  'caf',
+  'ac3',
+  'ape',
+  'm4b',
+]
+const ALLOWED_COURSEWARE_EXTENSIONS = ['pptx', 'pdf']
 const ALLOWED_IMAGE_EXTENSIONS = ['jpg', 'jpeg', 'png', 'webp', 'bmp', 'gif']
+
+function isSupportedCourseware(filename: string): boolean {
+  const ext = filename.split('.').pop()?.toLowerCase() ?? ''
+  return ALLOWED_COURSEWARE_EXTENSIONS.includes(ext)
+}
 const MAX_IMAGE_SIZE = 20 * 1024 * 1024
 const MAX_IMAGE_COUNT = 12
 const POLL_INTERVAL = 2000
@@ -532,33 +560,9 @@ function buildSynthesizedBeats(
   })
 }
 
-/** 安全渲染选择题题干/选项：保留 *、&、-> 等所有符号，并对代码片段启用无连字等宽字体。 */
+/** 安全渲染选择题题干/选项：支持 KaTeX 数学公式、保留代码符号并启用无连字等宽字体。 */
 function renderQuizInlineText(text: string) {
-  const parts = text.split(/(`[^`]+`)/g)
-  return parts.map((part, idx) => {
-    if (part.startsWith('`') && part.endsWith('`') && part.length > 2) {
-      return (
-        <code
-          key={`qcode-${idx}`}
-          className="code-no-ligatures mx-0.5 rounded-xs bg-surface-3 px-1.5 py-0.5 font-mono text-meta text-accent"
-        >
-          {part.slice(1, -1)}
-        </code>
-      )
-    }
-    const looksLikeCodeExpr =
-      /(?:->|\*[A-Za-z_]|&[A-Za-z_]|sizeof\s*\(|(?:int|char|void|float|double)\s+\*)/.test(
-        part,
-      )
-    return (
-      <span
-        key={`qtxt-${idx}`}
-        className={looksLikeCodeExpr ? 'code-no-ligatures font-mono' : undefined}
-      >
-        {part}
-      </span>
-    )
-  })
+  return <MarkdownView content={text} inline />
 }
 
 function normalizePptPage(value: unknown): number | null {
@@ -3388,7 +3392,7 @@ function App() {
       setUploadMessage(
         invalid.size > MAX_UPLOAD_SIZE
           ? `文件「${invalid.name}」大小不能超过 ${MAX_UPLOAD_SIZE_LABEL}`
-          : `文件「${invalid.name}」格式不支持，仅支持 MP3、WAV、M4A`,
+          : `文件「${invalid.name}」格式不支持，请上传常见音频格式（MP3 / WAV / M4A / AAC / OGG / FLAC 等）`,
       )
       return
     }
@@ -3525,11 +3529,11 @@ function App() {
   function handlePptFile(file: File | null | undefined) {
     if (!file || phase === 'uploading') return
 
-    if (!file.name.toLowerCase().endsWith('.pptx')) {
+    if (!isSupportedCourseware(file.name)) {
       setSelectedPpt(null)
       setPptTaskId(null)
       setPhase('error')
-      setUploadMessage('PPT 课件仅支持 .pptx 格式')
+      setUploadMessage('课件仅支持 .pptx 或 .pdf 格式')
       return
     }
 
@@ -3538,7 +3542,7 @@ function App() {
       setPptTaskId(null)
       setPhase('error')
       setUploadMessage(
-        `PPT 文件大小不能超过 ${MAX_UPLOAD_SIZE_LABEL}`,
+        `课件文件大小不能超过 ${MAX_UPLOAD_SIZE_LABEL}`,
       )
       return
     }
@@ -3606,12 +3610,10 @@ function App() {
     }
 
     if (target === 'ppt') {
-      const ppt = files.find((file) =>
-        file.name.toLowerCase().endsWith('.pptx'),
-      )
+      const ppt = files.find((file) => isSupportedCourseware(file.name))
       if (!ppt) {
         setPhase('error')
-        setUploadMessage('PPT 课件仅支持 .pptx 格式')
+        setUploadMessage('课件仅支持 .pptx 或 .pdf 格式')
         return
       }
       handlePptFile(ppt)
@@ -4119,7 +4121,7 @@ function App() {
                     <input
                       id="ppt-upload"
                       type="file"
-                      accept=".pptx,application/vnd.openxmlformats-officedocument.presentationml.presentation"
+                      accept=".pptx,.pdf,application/pdf,application/vnd.openxmlformats-officedocument.presentationml.presentation"
                       className="hidden"
                       onChange={(event) => {
                         handlePptFile(event.target.files?.[0])
@@ -4129,10 +4131,10 @@ function App() {
                     <Icon name="file" className="h-5 w-5 text-fg-2" />
                     <div className="min-w-0">
                       <p className="text-body font-medium text-fg-1">
-                        上传 PPT 课件
+                        上传 PPT / PDF 课件
                       </p>
                       <p className="mt-0.5 truncate text-meta text-fg-3">
-                        {selectedPpt ? selectedPpt.name : '可选 · .pptx · 支持直接拖拽'}
+                        {selectedPpt ? selectedPpt.name : '可选 · .pptx / .pdf · 支持直接拖拽'}
                       </p>
                     </div>
                   </label>
@@ -4163,7 +4165,7 @@ function App() {
                       id="audio-upload"
                       type="file"
                       multiple
-                      accept=".mp3,.wav,.m4a,audio/mpeg,audio/wav,audio/mp4"
+                      accept="audio/*,.mp3,.wav,.m4a,.aac,.ogg,.oga,.opus,.flac,.wma,.amr,.aiff,.aif,.mka,.webm,.3gp,.mp4,.caf,.ac3,.ape,.m4b"
                       className="hidden"
                       onChange={(event) => {
                         handleAudioFiles(event.target.files)
@@ -4178,7 +4180,7 @@ function App() {
                       <p className="mt-0.5 truncate text-meta text-fg-3">
                         {selectedFiles.length > 0
                           ? `已选择 ${selectedFiles.length} 个音频`
-                          : `MP3 / WAV / M4A · ≤ ${MAX_UPLOAD_SIZE_LABEL}`}
+                          : `常见音频格式（自动转 16kHz MP3）· ≤ ${MAX_UPLOAD_SIZE_LABEL}`}
                       </p>
                     </div>
                   </label>
@@ -4233,7 +4235,7 @@ function App() {
                 {selectedPpt && (
                   <div className="mt-3 flex items-center justify-between gap-3 rounded-sm bg-surface-2 px-4 py-2 text-ui text-fg-2">
                     <span className="truncate">
-                      PPT：{selectedPpt.name}（{formatFileSize(selectedPpt.size)}）
+                      课件：{selectedPpt.name}（{formatFileSize(selectedPpt.size)}）
                     </span>
                     <button
                       type="button"

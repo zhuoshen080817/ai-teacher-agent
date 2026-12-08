@@ -316,7 +316,7 @@ export default function FavoriteConfirmModal({
                 setCustomName(event.target.value)
               }}
               placeholder="例如：C语言-指针与数组"
-              className="mt-1.5 w-full rounded-sm border border-line-subtle bg-surface-2 px-3.5 py-2 text-body text-fg-1 shadow-e1 placeholder:text-fg-3 focus:border-line-strong focus:outline-none"
+              className="mt-1.5 w-full rounded-sm border border-line bg-surface-3 px-3.5 py-2 text-body text-fg-1 shadow-e1 placeholder:text-fg-3 focus:border-accent/60 focus:outline-none"
             />
           </div>
 
@@ -388,7 +388,7 @@ export default function FavoriteConfirmModal({
                   maxLength={32}
                   onChange={(event) => setNewFolderName(event.target.value)}
                   placeholder="输入新文件夹名，如：C语言、高数、期末突击"
-                  className="mt-2 w-full rounded-sm border border-line-subtle bg-surface-3 px-3 py-1.5 text-meta text-fg-1 placeholder:text-fg-3 focus:border-line-strong focus:outline-none"
+                  className="mt-2 w-full rounded-sm border border-line bg-surface-3 px-3 py-1.5 text-meta text-fg-1 placeholder:text-fg-3 focus:border-accent/60 focus:outline-none"
                 />
               )}
 
