@@ -33,12 +33,34 @@ from app.services.mindmap_service import (
     clear_mindmap_state,
     generate_mindmap_task,
 )
-from app.services.ppt_parser import extract_ppt_text
+from app.services.ppt_parser import extract_courseware_text, extract_ppt_text
 from app.services.vision_service import parse_images
 
-ALLOWED_EXTENSIONS = {".mp3", ".wav", ".m4a"}
+ALLOWED_EXTENSIONS = {
+    ".mp3",
+    ".wav",
+    ".m4a",
+    ".aac",
+    ".ogg",
+    ".oga",
+    ".opus",
+    ".flac",
+    ".wma",
+    ".amr",
+    ".aiff",
+    ".aif",
+    ".mka",
+    ".webm",
+    ".3gp",
+    ".mp4",
+    ".caf",
+    ".ac3",
+    ".ape",
+    ".m4b",
+}
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif"}
 PPT_EXTENSION = ".pptx"
+PPT_EXTENSIONS = {".pptx", ".pdf"}
 SUBJECT_MAX_LENGTH = 128
 IMAGE_MAX_SIZE = 20 * 1024 * 1024
 IMAGE_MAX_COUNT = 12
@@ -91,11 +113,11 @@ async def upload_ppt(
     db: Session = Depends(get_db),
 ) -> dict[str, object]:
     original_name = file.filename or ""
-    if Path(original_name).suffix.lower() != PPT_EXTENSION:
+    if Path(original_name).suffix.lower() not in PPT_EXTENSIONS:
         await file.close()
         raise HTTPException(
             status_code=400,
-            detail="仅支持 .pptx 格式的 PPT 课件",
+            detail="仅支持 .pptx 或 .pdf 格式的课件",
         )
 
     try:
@@ -106,34 +128,34 @@ async def upload_ppt(
     if len(content) > settings.MAX_UPLOAD_SIZE:
         raise HTTPException(
             status_code=413,
-            detail=f"PPT 文件大小不能超过 {_max_upload_label()}",
+            detail=f"课件文件大小不能超过 {_max_upload_label()}",
         )
 
     try:
-        ppt_text = extract_ppt_text(content)
-    except Exception as exc:  # noqa: BLE001 PPT 解析异常需转为 400
-        logger.exception("PPT 解析失败：%s", original_name)
+        ppt_text = extract_courseware_text(content, original_name)
+    except Exception as exc:  # noqa: BLE001 课件解析异常需转为 400
+        logger.exception("课件解析失败：%s", original_name)
         raise HTTPException(
             status_code=400,
-            detail=f"PPT 解析失败：{exc}",
+            detail=f"课件解析失败：{exc}",
         ) from exc
 
     if not ppt_text:
         raise HTTPException(
             status_code=400,
-            detail="PPT 中没有提取到文字内容，请检查文件",
+            detail="课件中没有提取到文字内容，请检查文件（扫描版 PDF 请改用补充图片上传）",
         )
 
     normalized_subject = _normalize_subject(subject)
     task = Task(
-        filename=f"PPT 课件：{original_name}"[:255],
+        filename=f"课件：{original_name}"[:255],
         filepath="",
         filepaths=json.dumps([], ensure_ascii=False),
         subject=normalized_subject,
         ppt_context=ppt_text,
         status="pending",
         progress=0,
-        status_message="PPT 已解析，等待上传音频…",
+        status_message="课件已解析，等待上传音频…",
     )
 
     try:
@@ -194,7 +216,7 @@ async def upload_audio(
                     status_code=400,
                     detail=(
                         f"第 {index} 个文件（{original_name}）格式不支持，"
-                        "仅支持 mp3、wav、m4a"
+                        "请上传常见音频格式（mp3/wav/m4a/aac/ogg/flac 等）"
                     ),
                 )
 
@@ -456,11 +478,11 @@ def init_chunk_upload(payload: ChunkInitRequest) -> dict[str, object]:
     if (
         suffix not in ALLOWED_EXTENSIONS
         and suffix not in IMAGE_EXTENSIONS
-        and suffix != PPT_EXTENSION
+        and suffix not in PPT_EXTENSIONS
     ):
         raise HTTPException(
             status_code=400,
-            detail="仅支持 mp3、wav、m4a 音频、pptx 课件或常见图片格式",
+            detail="仅支持常见音频格式、.pptx/.pdf 课件或常见图片格式",
         )
     if payload.size <= 0:
         raise HTTPException(status_code=400, detail="文件不能为空")
@@ -510,7 +532,7 @@ def init_chunk_upload(payload: ChunkInitRequest) -> dict[str, object]:
         "size": payload.size,
         "kind": (
             "ppt"
-            if suffix == PPT_EXTENSION
+            if suffix in PPT_EXTENSIONS
             else "image"
             if suffix in IMAGE_EXTENSIONS
             else "audio"
@@ -755,31 +777,31 @@ async def finalize_chunked_ppt(
 ) -> dict[str, object]:
     """PPT 分片合并后解析文字并创建待处理任务。"""
     meta = _load_meta(payload.upload_id)
-    if str(meta.get("suffix")) != PPT_EXTENSION:
-        raise HTTPException(status_code=400, detail="上传会话不是 PPT 文件")
+    if str(meta.get("suffix")) not in PPT_EXTENSIONS:
+        raise HTTPException(status_code=400, detail="上传会话不是 PPT/PDF 课件文件")
     if not meta.get("completed") or not meta.get("stored_path"):
-        raise HTTPException(status_code=400, detail="PPT 分片尚未上传完成")
+        raise HTTPException(status_code=400, detail="课件分片尚未上传完成")
 
     merged_path = settings.BASE_DIR / str(meta["stored_path"])
     try:
         content = await run_in_threadpool(merged_path.read_bytes)
     except OSError as exc:
-        logger.exception("读取合并 PPT 失败：%s", merged_path)
+        logger.exception("读取合并课件失败：%s", merged_path)
         raise HTTPException(
             status_code=500,
-            detail="PPT 文件读取失败，请重新上传",
+            detail="课件文件读取失败，请重新上传",
         ) from exc
 
     original_name = str(meta["filename"])
     try:
-        ppt_text = extract_ppt_text(content)
-    except Exception as exc:  # noqa: BLE001 PPT 解析异常需转为 400
+        ppt_text = extract_courseware_text(content, original_name)
+    except Exception as exc:  # noqa: BLE001 课件解析异常需转为 400
         merged_path.unlink(missing_ok=True)
         shutil.rmtree(_session_dir(payload.upload_id), ignore_errors=True)
-        logger.exception("PPT 解析失败：%s", original_name)
+        logger.exception("课件解析失败：%s", original_name)
         raise HTTPException(
             status_code=400,
-            detail=f"PPT 解析失败：{exc}",
+            detail=f"课件解析失败：{exc}",
         ) from exc
 
     if not ppt_text:
@@ -787,19 +809,19 @@ async def finalize_chunked_ppt(
         shutil.rmtree(_session_dir(payload.upload_id), ignore_errors=True)
         raise HTTPException(
             status_code=400,
-            detail="PPT 中没有提取到文字内容，请检查文件",
+            detail="课件中没有提取到文字内容，请检查文件（扫描版 PDF 请改用补充图片上传）",
         )
 
     normalized_subject = _normalize_subject(payload.subject)
     task = Task(
-        filename=f"PPT 课件：{original_name}"[:255],
+        filename=f"课件：{original_name}"[:255],
         filepath="",
         filepaths=json.dumps([], ensure_ascii=False),
         subject=normalized_subject,
         ppt_context=ppt_text,
         status="pending",
         progress=0,
-        status_message="PPT 已解析，等待上传音频…",
+        status_message="课件已解析，等待上传音频…",
     )
 
     try:

@@ -46,6 +46,7 @@ ASR_USE_BATCH = "realtime" not in ASR_MODEL.lower()
 ASR_BATCH_TIMEOUT = 600.0
 ASR_RESULT_FETCH_TIMEOUT = 60.0
 TARGET_SAMPLE_RATE = 16000
+TARGET_MP3_BITRATE = "64k"
 CHUNK_SECONDS = 5 * 60  # 每段 5 分钟
 FFMPEG_TIMEOUT = 30 * 60  # 单个文件转码切片最长 30 分钟
 # 全局 ASR 并发分片池：默认 8 路并发，可通过 ASR_MAX_WORKERS 调整
@@ -255,11 +256,11 @@ def _build_prompt(
     )
     return (
         f"{TEACHER_AUTHOR}\n\n"
-        f"你是一位专业的大学 {subject} 讲师，正在整理自己的课堂笔记。\n"
-        f"这是 PPT 内容：{ppt_text}。\n"
+        f"你是一位专业的 {subject} 讲师，正在整理自己的课堂笔记。\n"
+        f"这是 PPT/课件内容：{ppt_text}。\n"
         f"这是学生上传的补充图片内容：{image_text}。\n"
         f"这是老师上课的录音转写：{transcribed_text}。\n"
-        "请结合这些信息整理「重质不重量」的精华复习笔记：\n"
+        "请结合这些信息整理「重质不重量」的精华复习笔记（如果内容超出了标准大学课本范围，请如实针对该知识点整理，严禁强行套用课本框架，保持客观和真实）：\n"
         "1. 自动丢弃录音中的闲聊、点名、喝水打岔、课堂纪律等无关段落；\n"
         "2. 只提炼本节课最核心的 3 到 5 个知识点，推测“这里”“这个函数”等代词的真实含义；\n"
         "3. 直接切入核心概念、关键公式、核心代码和易错点，禁止编写纯标题目录页、废话或过多比喻；\n"
@@ -327,17 +328,15 @@ def _run_ffmpeg(args: list[str]) -> subprocess.CompletedProcess[str]:
     return result
 
 
-def _split_with_ffmpeg(audio_path: Path, work_dir: Path) -> list[Path]:
-    """一步完成转码与切片：16kHz / 单声道 / 16bit，每 5 分钟一段。"""
+def _transcode_to_standard_mp3(audio_path: Path, output_path: Path) -> Path:
+    """强制使用 ffmpeg 将任意格式音频统一转码为 16kHz 单声道标准 MP3。"""
     if not audio_path.exists():
         raise RuntimeError(f"音频文件不存在：{audio_path}")
 
     ffmpeg_path = _resolve_ffmpeg()
-    output_pattern = work_dir / "chunk_%03d.wav"
-
     print(
-        f"[AUDIO] 开始转码切片：{audio_path.name}，"
-        f"每段 {CHUNK_SECONDS} 秒，输出目录={work_dir}"
+        f"[AUDIO] 强制转码标准 MP3（{TARGET_SAMPLE_RATE}Hz / 单声道 / {TARGET_MP3_BITRATE}）："
+        f"{audio_path.name} -> {output_path.name}"
     )
 
     _run_ffmpeg(
@@ -345,23 +344,137 @@ def _split_with_ffmpeg(audio_path: Path, work_dir: Path) -> list[Path]:
             ffmpeg_path,
             "-i",
             str(audio_path),
+            "-vn",
             "-ar",
             str(TARGET_SAMPLE_RATE),
             "-ac",
             "1",
             "-c:a",
-            "pcm_s16le",
+            "libmp3lame",
+            "-b:a",
+            TARGET_MP3_BITRATE,
+            "-f",
+            "mp3",
+            str(output_path),
+        ]
+    )
+
+    if not output_path.exists() or output_path.stat().st_size <= 0:
+        raise RuntimeError(f"ffmpeg 转码标准 MP3 失败，输出文件为空：{output_path}")
+
+    return output_path
+
+
+def _ensure_standard_mp3_in_uploads(
+    task_id: int,
+    audio_paths: list[Path],
+) -> list[Path]:
+    """切分前先将 uploads 目录中的原始音频统一转码为 16kHz 单声道 MP3 并清理原大文件。"""
+    upload_root = settings.UPLOAD_DIR.resolve()
+    base_root = settings.BASE_DIR.resolve()
+    updated_paths: list[Path] = []
+    changed = False
+    total_files = len(audio_paths)
+
+    for index, audio_path in enumerate(audio_paths, start=1):
+        _check_task_cancelled(task_id)
+        if audio_path.name.endswith("_std16k.mp3"):
+            updated_paths.append(audio_path)
+            continue
+
+        try:
+            resolved_src = audio_path.resolve()
+            in_uploads = resolved_src.is_relative_to(upload_root)
+        except OSError:
+            in_uploads = False
+
+        if not in_uploads or not audio_path.is_file():
+            updated_paths.append(audio_path)
+            continue
+
+        _update_task_progress(
+            task_id,
+            5,
+            f"正在统一转码为 16kHz 单声道 MP3（{index}/{total_files}）：{audio_path.name}",
+        )
+        target_path = audio_path.with_name(f"{audio_path.stem}_std16k.mp3")
+        temp_target = audio_path.with_name(f"{audio_path.stem}_std16k.tmp.mp3")
+        try:
+            _transcode_to_standard_mp3(audio_path, temp_target)
+            temp_target.replace(target_path)
+            if resolved_src != target_path.resolve():
+                audio_path.unlink(missing_ok=True)
+            updated_paths.append(target_path)
+            changed = True
+        except TaskCancelledError:
+            temp_target.unlink(missing_ok=True)
+            raise
+        except Exception as exc:  # noqa: BLE001 单文件预转码失败保留原路径交给切片阶段记录
+            temp_target.unlink(missing_ok=True)
+            logger.warning(
+                "[AUDIO] 任务 %s 文件 %s 预转码 MP3 失败，将在切片阶段重试：%s",
+                task_id,
+                audio_path.name,
+                exc,
+            )
+            updated_paths.append(audio_path)
+
+    if changed:
+        try:
+            relative_paths = [
+                path.resolve().relative_to(base_root).as_posix()
+                for path in updated_paths
+            ]
+            with SessionLocal() as db:
+                task = db.get(Task, task_id)
+                if task is not None and relative_paths:
+                    task.filepath = relative_paths[0]
+                    task.filepaths = json.dumps(relative_paths, ensure_ascii=False)
+                    db.commit()
+        except Exception:  # noqa: BLE001 路径回写失败不阻断后续识别
+            logger.warning("任务 %s 更新转码后 MP3 路径失败", task_id, exc_info=True)
+
+    return updated_paths
+
+
+def _split_with_ffmpeg(audio_path: Path, work_dir: Path) -> list[Path]:
+    """统一先转码为 16kHz 单声道 MP3，再按每 5 分钟切分为标准 MP3 分片。"""
+    if not audio_path.exists():
+        raise RuntimeError(f"音频文件不存在：{audio_path}")
+
+    ffmpeg_path = _resolve_ffmpeg()
+    standard_mp3_path = (
+        audio_path
+        if audio_path.name.endswith("_std16k.mp3")
+        else _transcode_to_standard_mp3(
+            audio_path, work_dir / "standard_16k_mono.mp3"
+        )
+    )
+    output_pattern = work_dir / "chunk_%03d.mp3"
+
+    print(
+        f"[AUDIO] 开始切片标准 MP3：{standard_mp3_path.name}，"
+        f"每段 {CHUNK_SECONDS} 秒，输出目录={work_dir}"
+    )
+
+    _run_ffmpeg(
+        [
+            ffmpeg_path,
+            "-i",
+            str(standard_mp3_path),
             "-f",
             "segment",
             "-segment_time",
             str(CHUNK_SECONDS),
             "-reset_timestamps",
             "1",
+            "-c:a",
+            "copy",
             str(output_pattern),
         ]
     )
 
-    chunks = sorted(work_dir.glob("chunk_*.wav"))
+    chunks = sorted(work_dir.glob("chunk_*.mp3"))
     chunks = [chunk for chunk in chunks if chunk.stat().st_size > 0]
 
     if not chunks:
@@ -369,7 +482,7 @@ def _split_with_ffmpeg(audio_path: Path, work_dir: Path) -> list[Path]:
 
     print(
         f"[AUDIO] 转码切片完成：共 {len(chunks)} 段 "
-        f"（{TARGET_SAMPLE_RATE}Hz / 单声道 / 16bit WAV）"
+        f"（{TARGET_SAMPLE_RATE}Hz / 单声道 / MP3）"
     )
     return chunks
 
@@ -613,7 +726,8 @@ def _recognize_batch_chunk(
     if not raw:
         return ""
 
-    data_uri = "data:audio/wav;base64," + base64.b64encode(raw).decode(
+    mime = "audio/mpeg" if chunk_path.suffix.lower() == ".mp3" else "audio/wav"
+    data_uri = f"data:{mime};base64," + base64.b64encode(raw).decode(
         "ascii"
     )
     size_mb = len(raw) / (1024 * 1024)
@@ -653,10 +767,11 @@ def _recognize_realtime_chunk(
     sentences: list[str] = []
     last_partial = ""
 
+    audio_fmt = "mp3" if chunk_path.suffix.lower() == ".mp3" else "wav"
     for event in client.audio.asr.recognize_file(
         str(chunk_path.resolve()),
         model=ASR_MODEL,
-        format="wav",
+        format=audio_fmt,
         sample_rate=TARGET_SAMPLE_RATE,
         parameters={"language_hints": ["zh", "en"]},
     ):
@@ -864,6 +979,7 @@ def _transcribe_files(
         )
         return saved_text
 
+    audio_paths = _ensure_standard_mp3_in_uploads(task_id, audio_paths)
     total_files = len(audio_paths)
     errors: list[str] = []
     print(
@@ -1286,7 +1402,7 @@ def _build_storyboard_prompt(
         f"{TEACHER_AUTHOR}\n\n"
         "你是高效率、直击本质的李老师。坚持「重质不重量」，"
         "只讲本节课最核心的 3 到 5 个知识点，宁缺毋滥，速度优先。\n"
-        f"现在为大学 {subject} 准备 1v1 精华教学分镜（用于边讲边凭关键词瞬间出板书）。\n"
+        f"现在为 {subject} 准备 1v1 精华教学分镜（用于边讲边凭关键词瞬间出板书）。\n"
         f"{retry_part}"
         "【硬性过滤与质量红线（违反即废稿）】\n"
         "1. 绝对禁止生成纯标题页或章节封面页（如「第一章」「函数与递归」「本节大纲」「今日主题」），第 1 个分镜必须直接切入第一个核心知识点！\n"
@@ -1307,7 +1423,7 @@ def _build_storyboard_prompt(
         '       · "trigger_keywords"：2 到 4 个触发关键词或同义词数组（至少 1 个词必须在上面 speech_text 中原样出现！），例如 ["指针", "内存地址", "本质"]。同一分镜内不同 beat 的 trigger_keywords 必须互不重叠；\n'
         '       · "kind"：只能是 "concept"、"formula"、"code"、"warning"、"step" 之一；\n'
         '   - "ppt_page"：可选整数，对应 PPT「## 第 N 页」则填页码，否则填 null；\n'
-        '   - "quiz"：可选，全课共配 1 到 2 道紧扣核心考点的单选题（其余分镜填 null），格式为：\n'
+        '   - "quiz"：可选，全课共配 1 到 2 道紧扣核心考点的单选题（其余分镜填 null）。请基于提供的内容出题。如果内容超出了标准大学课本范围，请如实针对该知识点出题，严禁强行套用课本框架。保持客观和真实。格式为：\n'
         '       · "question"：题干，25 到 100 字（保留 *、& 等代码符号）；\n'
         '       · "options"：4 个纯文本选项数组（不带 A/B/C/D 前缀，保留 *、& 等代码符号）；\n'
         '       · "correct_answer"："A"、"B"、"C"、"D" 之一；\n'

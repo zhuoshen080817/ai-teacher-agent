@@ -84,7 +84,7 @@ EXAM_TYPE_PROFILES: dict[str, ExamTypeProfile] = {
         max_count=10,
         difficulty_label="高难拔高",
         instruction=(
-            "这是【考研模拟】，题目难度要深！请生成 8 道考研专业课压轴级单选题，"
+            "这是【考研模拟】，题目难度要深！请生成 8 道高难拔高压轴级单选题，"
             "重点考察底层原理剖析、极端边界条件、反例辨析与高迷惑性干扰项设计。"
         ),
     ),
@@ -508,7 +508,8 @@ def _build_course_exam_prompt(
 
     return (
         f"请作为资深命题教师，围绕课程【{subject}】的全部笔记生成一份{profile.key}试卷。\n"
-        f"命题要求：{profile.instruction}\n\n"
+        f"命题要求：{profile.instruction}\n"
+        "出题原则：请基于提供的内容出题。如果内容超出了标准大学课本范围，请如实针对该知识点出题，严禁强行套用课本框架。保持客观和真实。\n\n"
         f"{weight_rules}\n\n"
         "严格输出规范：\n"
         f"1. 请输出严格的 JSON 数组，必须包含 {profile.target_count} 道高质量单项选择题"
@@ -538,6 +539,7 @@ def _build_mistake_practice_prompt(records: list[MistakeRecord]) -> str:
         "请基于多维权重自适应引擎，从下方按 weight 降序排列的候选题目池中，严格挑选高权重题目并命制 5 道针对性变式题。\n\n"
         f"{weight_rules}\n\n"
         "命题要求：\n"
+        "0. 出题原则：请基于提供的内容出题。如果内容超出了标准大学课本范围，请如实针对该知识点出题，严禁强行套用课本框架。保持客观和真实。\n"
         "1. 严格按权重降序优先覆盖排在前面的高权重记录（例如：难题或易错题做错 > 难题做对 / 累计错2次 > 易错题 > 普通错题 > 多知识点综合题 > 普通题）。\n"
         "2. 不要照抄原题！请改变题设条件、变量名称、执行顺序或应用场景，命制 5 道紧扣同一核心考点或高阶思维的全新变式单选题。\n"
         "3. 对于【难题做对】的记录，请出更高一层的进阶变式来巩固高阶思维；对于【易错题】或【高危错题】，请强化反例与陷阱辨析。\n"
@@ -592,7 +594,8 @@ def generate_exam_for_course(
         weighted_records=weighted_records,
     )
     system_prompt = (
-        "你是一位严谨的高校命题专家与教研员，擅长根据不同考试规格命制梯度合理的标准试题。"
+        "你是一位严谨、客观的命题专家，擅长基于给定内容命制梯度合理的标准试题。"
+        "请基于提供的内容出题。如果内容超出了标准大学课本范围，请如实针对该知识点出题，严禁强行套用课本框架。保持客观和真实。"
         "你必须只输出纯正、可解析的 JSON 数组。"
     )
 
@@ -672,6 +675,7 @@ def generate_mistake_practice_exam(
     prompt = _build_mistake_practice_prompt(deduped_records[:15])
     system_prompt = (
         "你是一位擅长针对学生薄弱点设计变式训练题的 1v1 金牌私教。"
+        "请基于提供的内容出题。如果内容超出了标准大学课本范围，请如实针对该知识点出题，严禁强行套用课本框架。保持客观和真实。"
         "你必须只输出纯正、可解析的 5 题 JSON 数组。"
     )
 
