@@ -94,11 +94,14 @@ export default function VoiceLine({
 
   if (showInterruptInput) {
     return (
-      <div className="flex h-[76px] shrink-0 items-center gap-3 px-8 py-2">
+      <div className="flex min-h-[60px] shrink-0 items-center gap-2 px-4 py-1.5 lg:h-[76px] lg:gap-3 lg:px-8 lg:py-2">
         <input
           autoFocus
           type="text"
           value={interruptInput}
+          onFocus={(event) => {
+            event.currentTarget.scrollIntoView({ block: 'nearest' })
+          }}
           onChange={(event) => onInterruptInputChange(event.target.value)}
           onKeyDown={(event) => {
             if (event.key === 'Enter' && !event.shiftKey) {
@@ -111,7 +114,7 @@ export default function VoiceLine({
             }
           }}
           placeholder="同学，怎么啦？说“等我一下”也可以"
-          className="min-w-0 flex-1 rounded-sm border border-line bg-surface-2 px-3 py-1.5 text-subtitle font-medium text-fg-1 placeholder:text-fg-3 focus:border-accent/60 focus:outline-none"
+          className="min-h-[44px] min-w-0 flex-1 rounded-sm border border-line bg-surface-2 px-3 py-1.5 text-subtitle font-medium text-fg-1 placeholder:text-fg-3 focus:border-accent/60 focus:outline-none"
         />
         <IconButton
           icon="send"
@@ -135,7 +138,7 @@ export default function VoiceLine({
 
   if (liveError) {
     return (
-      <div className="flex h-[76px] shrink-0 items-center justify-between gap-4 px-8 py-2">
+      <div className="flex min-h-[60px] shrink-0 items-center justify-between gap-3 px-4 py-1.5 lg:h-[76px] lg:gap-4 lg:px-8 lg:py-2">
         <p className="min-w-0 flex-1 truncate text-body text-danger">
           {liveError}
         </p>
@@ -143,7 +146,7 @@ export default function VoiceLine({
           <button
             type="button"
             onClick={onReplaySegment}
-            className="cursor-pointer text-ui font-medium text-accent transition-colors hover:text-accent-hover"
+            className="min-h-[44px] cursor-pointer px-2 text-ui font-medium text-accent transition-colors hover:text-accent-hover active:text-accent-press lg:min-h-0"
           >
             重试本段
           </button>
@@ -160,7 +163,7 @@ export default function VoiceLine({
 
   if (quickFeedback) {
     return (
-      <div className="flex h-[76px] shrink-0 items-center px-8 py-2">
+      <div className="flex min-h-[60px] shrink-0 items-center px-4 py-1.5 lg:h-[76px] lg:px-8 lg:py-2">
         {quickFeedback.text ? (
           <p className="line-clamp-2 text-subtitle font-medium text-fg-1">
             {quickFeedback.text}
@@ -178,7 +181,7 @@ export default function VoiceLine({
 
   if (isPreparing) {
     return (
-      <div className="flex h-[76px] shrink-0 items-center px-8 py-2">
+      <div className="flex min-h-[60px] shrink-0 items-center px-4 py-1.5 lg:h-[76px] lg:px-8 lg:py-2">
         <p className="line-clamp-2 text-subtitle font-medium text-fg-2">
           {prepareLine || '李老师正在准备讲稿…'}
         </p>
@@ -188,7 +191,7 @@ export default function VoiceLine({
 
   if (companionRaised && !remedialActive) {
     return (
-      <div className="flex h-[76px] shrink-0 items-center px-8 py-2">
+      <div className="flex min-h-[60px] shrink-0 items-center px-4 py-1.5 lg:h-[76px] lg:px-8 lg:py-2">
         <p className="line-clamp-2 text-subtitle font-medium text-fg-2">
           伴读请李老师来讲讲「{companionFocus || liveFocus || '当前难点'}」
         </p>
@@ -198,7 +201,7 @@ export default function VoiceLine({
 
   if (liveState === 'paused') {
     return (
-      <div className="flex h-[76px] shrink-0 items-center px-8 py-2">
+      <div className="flex min-h-[60px] shrink-0 items-center px-4 py-1.5 lg:h-[76px] lg:px-8 lg:py-2">
         <p className="line-clamp-2 text-subtitle font-medium text-fg-2">
           已暂停 · 准备好了按 Enter 继续
         </p>
@@ -208,14 +211,14 @@ export default function VoiceLine({
 
   if (isSpeaking && !liveCaption && showDelayedDots) {
     return (
-      <div className="flex h-[76px] shrink-0 items-center px-8 py-2">
+      <div className="flex min-h-[60px] shrink-0 items-center px-4 py-1.5 lg:h-[76px] lg:px-8 lg:py-2">
         <BreathingDots />
       </div>
     )
   }
 
   return (
-    <div className="flex h-[76px] shrink-0 items-center px-8 py-2">
+    <div className="flex min-h-[60px] shrink-0 items-center px-4 py-1.5 lg:h-[76px] lg:px-8 lg:py-2">
       <LiveCaption
         sentence={liveCaption}
         progressRatio={captionProgress}

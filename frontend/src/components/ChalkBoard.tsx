@@ -72,8 +72,8 @@ export default function ChalkBoard({
     >
       <div
         ref={boardScrollRef}
-        className={`dark-scroll overflow-y-auto bg-stage ${
-          fill ? 'flex-1 px-8 py-6' : 'min-h-[240px] max-h-[420px] p-6'
+        className={`dark-scroll overflow-x-hidden overflow-y-auto bg-stage ${
+          fill ? 'flex-1 px-4 py-4 lg:px-8 lg:py-6' : 'min-h-[240px] max-h-[420px] p-4 lg:p-6'
         }`}
       >
         {visibleBeats.length === 0 ? (

@@ -295,7 +295,7 @@ export default function FavoritesModal({
               <button
                 type="button"
                 onClick={() => onTabChange('favorites')}
-                className={`rounded-full px-3.5 py-1 text-meta font-semibold transition ${
+                className={`min-h-[44px] rounded-full px-3.5 py-1 text-meta font-semibold transition active:bg-surface-3 lg:min-h-0 ${
                   activeTab === 'favorites'
                     ? 'bg-accent text-on-accent shadow-e1'
                     : 'text-fg-2 hover:bg-surface-3 hover:text-fg-1'
@@ -306,7 +306,7 @@ export default function FavoritesModal({
               <button
                 type="button"
                 onClick={() => onTabChange('wrong')}
-                className={`rounded-full px-3.5 py-1 text-meta font-semibold transition ${
+                className={`min-h-[44px] rounded-full px-3.5 py-1 text-meta font-semibold transition active:bg-surface-3 lg:min-h-0 ${
                   activeTab === 'wrong'
                     ? 'bg-accent text-on-accent shadow-e1'
                     : 'text-fg-2 hover:bg-surface-3 hover:text-fg-1'
@@ -324,7 +324,7 @@ export default function FavoritesModal({
             type="button"
             onClick={onClose}
             aria-label="关闭弹窗"
-            className="inline-flex items-center gap-1.5 rounded-full border border-line-subtle bg-surface-2 px-3 py-1 text-meta font-medium text-fg-2 transition hover:border-line-subtle hover:text-fg-1"
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-line-subtle bg-surface-2 px-3 py-1 text-meta font-medium text-fg-2 transition hover:border-line-subtle hover:text-fg-1 active:bg-surface-3 lg:min-h-0"
           >
             关闭
             <kbd className="rounded-xs border border-line-subtle bg-surface-2 px-1 py-0.5 text-meta text-fg-3">
@@ -1043,7 +1043,7 @@ export default function FavoritesModal({
                                 [item.wrong_id]: letter,
                               }))
                             }
-                            className={`flex items-start justify-between gap-2 rounded-sm border px-3 py-2 text-left text-meta leading-6 transition disabled:cursor-default ${tone}`}
+                            className={`flex min-h-[44px] items-start justify-between gap-2 rounded-sm border px-3 py-2 text-left text-meta leading-6 transition active:bg-surface-3 disabled:cursor-default ${tone}`}
                           >
                             <span className="flex min-w-0 items-start gap-2">
                               <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-current/30 text-meta font-semibold">

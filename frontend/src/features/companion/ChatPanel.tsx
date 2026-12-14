@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type RefObject } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import MarkdownView from '../../components/MarkdownView'
 import { Icon, IconButton } from '../../components/ui'
+import { useVisualViewportInset } from '../../lib/useVisualViewportInset'
 import { EXIT_TRANSITION, SPRINGS } from '../../styles/tokens'
 import type { ChatMessage } from '../types'
 
@@ -48,6 +49,7 @@ export default function ChatPanel({
   isFocusDimmed = false,
 }: ChatPanelProps) {
   const [mobileOpen, setMobileOpen] = useState(false)
+  const [seenCount, setSeenCount] = useState(messages.length)
   const [isDesktop, setIsDesktop] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 1024 : true,
   )
@@ -56,8 +58,11 @@ export default function ChatPanel({
   const listRef = useRef<HTMLDivElement>(null)
   const nearBottomRef = useRef(true)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
-  const mobileInputRef = useRef<HTMLInputElement>(null)
   const prevMsgCountRef = useRef(messages.length)
+  const { keyboardOffset, viewportHeight } = useVisualViewportInset(
+    !isDesktop && mobileOpen,
+  )
+  const hasUnreadMobile = !isDesktop && !mobileOpen && messages.length > seenCount
 
   useEffect(() => {
     const mq = window.matchMedia('(min-width: 1024px)')
@@ -116,16 +121,19 @@ export default function ChatPanel({
 
       if (
         event.key === 'Escape' &&
-        (document.activeElement === textareaRef.current ||
-          document.activeElement === mobileInputRef.current)
+        document.activeElement === textareaRef.current
       ) {
         ;(document.activeElement as HTMLElement).blur()
+      }
+      if (event.key === 'Escape' && !isDesktop && mobileOpen) {
+        setSeenCount(messages.length)
+        setMobileOpen(false)
       }
     }
 
     window.addEventListener('keydown', handleShortcut)
     return () => window.removeEventListener('keydown', handleShortcut)
-  }, [collapsed, isDesktop, onExpand])
+  }, [collapsed, isDesktop, mobileOpen, messages.length, onExpand])
 
   const handleListScroll = () => {
     const el = listRef.current
@@ -153,34 +161,44 @@ export default function ChatPanel({
 
   const panelBody = (
     <div className="flex min-h-0 flex-1 flex-col">
-      <header className="flex h-12 shrink-0 items-center justify-between border-b border-line-subtle px-4">
-        <span className="text-ui font-semibold text-fg-1">伴读</span>
-        {isDesktop ? (
-          <IconButton
-            size="sm"
-            icon="chevron-left"
-            label="收起伴读侧栏"
-            tooltip="收起 ["
-            onClick={onCollapse}
-          />
-        ) : (
-          <button
-            type="button"
-            onClick={() => setMobileOpen((prev) => !prev)}
-            className="cursor-pointer text-meta text-fg-3 transition-colors hover:text-fg-1"
-          >
-            {mobileOpen ? '收起' : '展开记录'}
-          </button>
+      <header className="flex shrink-0 flex-col border-b border-line-subtle">
+        {!isDesktop && (
+          <div className="flex justify-center pt-2">
+            <span
+              aria-hidden="true"
+              className="h-1 w-10 rounded-full bg-line-strong"
+            />
+          </div>
         )}
+        <div className="flex h-12 items-center justify-between px-4">
+          <span className="text-ui font-semibold text-fg-1">伴读小助手</span>
+          {isDesktop ? (
+            <IconButton
+              size="sm"
+              icon="chevron-left"
+              label="收起伴读侧栏"
+              tooltip="收起 ["
+              onClick={onCollapse}
+            />
+          ) : (
+            <IconButton
+              size="sm"
+              icon="close"
+              label="收起伴读抽屉"
+              onClick={() => {
+                setSeenCount(messages.length)
+                setMobileOpen(false)
+              }}
+            />
+          )}
+        </div>
       </header>
 
       <div className="relative min-h-0 flex-1">
         <div
           ref={listRef}
           onScroll={handleListScroll}
-          className={`dark-scroll h-full overflow-y-auto px-4 py-4 ${
-            !isDesktop && !mobileOpen ? 'hidden' : 'block'
-          }`}
+          className="dark-scroll h-full overflow-y-auto px-4 py-4"
         >
           {messages.map((message, idx) => {
             const isUser = message.role === 'user'
@@ -274,7 +292,7 @@ export default function ChatPanel({
                     />
                   </div>
 
-                  <div className="mt-1 flex items-center gap-1 opacity-0 transition-opacity duration-150 group-hover:opacity-100">
+                  <div className="mt-1 flex items-center gap-1 opacity-100 transition-opacity duration-150 lg:opacity-0 lg:group-hover:opacity-100">
                     <IconButton
                       size="sm"
                       icon={copiedMessageId === message.id ? 'check' : 'copy'}
@@ -339,13 +357,13 @@ export default function ChatPanel({
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: 4, transition: EXIT_TRANSITION }}
               transition={SPRINGS.snappy}
-              className="mb-2 flex flex-wrap gap-3 px-1"
+              className="mb-2 flex flex-wrap gap-2 px-1 lg:gap-3"
             >
               <button
                 type="button"
                 onClick={() => onRunQuickAction('summary')}
                 disabled={!hasResult || chatLoading || isEscalating}
-                className="cursor-pointer text-ui text-fg-3 transition-colors hover:text-fg-1 disabled:cursor-not-allowed disabled:opacity-40"
+                className="min-h-[44px] cursor-pointer rounded-sm bg-surface-2 px-3 text-ui text-fg-2 transition-colors hover:text-fg-1 active:bg-surface-3 disabled:cursor-not-allowed disabled:opacity-40 lg:min-h-0 lg:bg-transparent lg:px-0 lg:text-fg-3"
               >
                 总结复习重点
               </button>
@@ -353,7 +371,7 @@ export default function ChatPanel({
                 type="button"
                 onClick={() => onRunQuickAction('explain')}
                 disabled={!hasResult || chatLoading || isEscalating}
-                className="cursor-pointer text-ui text-fg-3 transition-colors hover:text-fg-1 disabled:cursor-not-allowed disabled:opacity-40"
+                className="min-h-[44px] cursor-pointer rounded-sm bg-surface-2 px-3 text-ui text-fg-2 transition-colors hover:text-fg-1 active:bg-surface-3 disabled:cursor-not-allowed disabled:opacity-40 lg:min-h-0 lg:bg-transparent lg:px-0 lg:text-fg-3"
               >
                 大白话讲概念
               </button>
@@ -361,7 +379,7 @@ export default function ChatPanel({
                 type="button"
                 onClick={() => onRunQuickAction('quiz')}
                 disabled={!hasResult || chatLoading || isEscalating}
-                className="cursor-pointer text-ui text-fg-3 transition-colors hover:text-fg-1 disabled:cursor-not-allowed disabled:opacity-40"
+                className="min-h-[44px] cursor-pointer rounded-sm bg-surface-2 px-3 text-ui text-fg-2 transition-colors hover:text-fg-1 active:bg-surface-3 disabled:cursor-not-allowed disabled:opacity-40 lg:min-h-0 lg:bg-transparent lg:px-0 lg:text-fg-3"
               >
                 出 1 道自测题
               </button>
@@ -375,7 +393,15 @@ export default function ChatPanel({
             rows={1}
             value={chatInput}
             onFocus={() => {
-              if (!isDesktop) setMobileOpen(true)
+              if (!isDesktop) {
+                setMobileOpen(true)
+                window.requestAnimationFrame(() => {
+                  textareaRef.current?.scrollIntoView({ block: 'nearest' })
+                  if (nearBottomRef.current && listRef.current) {
+                    listRef.current.scrollTop = listRef.current.scrollHeight
+                  }
+                })
+              }
             }}
             onChange={(event) => onChatInputChange(event.target.value)}
             onKeyDown={(event) => {
@@ -388,7 +414,7 @@ export default function ChatPanel({
             }}
             placeholder={placeholder}
             disabled={chatLoading || isEscalating}
-            className="dark-scroll max-h-[148px] min-h-[44px] w-full resize-none bg-transparent py-2.5 pl-3.5 pr-12 text-body text-fg-1 placeholder:text-fg-3 focus:outline-none disabled:opacity-60"
+            className="dark-scroll max-h-[148px] min-h-[48px] w-full resize-none bg-transparent py-3 pl-3.5 pr-14 text-body text-fg-1 placeholder:text-fg-3 focus:outline-none disabled:opacity-60 lg:min-h-[44px] lg:py-2.5 lg:pr-12"
           />
 
           <motion.button
@@ -400,9 +426,9 @@ export default function ChatPanel({
               scale: hasText && !chatLoading && !isEscalating ? 1 : 0.94,
             }}
             transition={SPRINGS.ui}
-            className={`absolute bottom-1.5 right-1.5 flex h-8 w-8 cursor-pointer items-center justify-center rounded-full transition-colors duration-150 disabled:cursor-not-allowed ${
+            className={`absolute bottom-1 right-1 flex h-11 w-11 cursor-pointer items-center justify-center rounded-full transition-colors duration-150 active:scale-95 disabled:cursor-not-allowed lg:bottom-1.5 lg:right-1.5 lg:h-8 lg:w-8 ${
               hasText && !chatLoading && !isEscalating
-                ? 'bg-accent text-on-accent hover:bg-accent-hover'
+                ? 'bg-accent text-on-accent hover:bg-accent-hover active:bg-accent-press'
                 : 'bg-transparent text-fg-disabled'
             }`}
           >
@@ -415,54 +441,71 @@ export default function ChatPanel({
 
   if (!isDesktop) {
     return (
-      <aside
-        className={`order-2 shrink-0 border-t border-line-subtle bg-surface-1 transition-all duration-300 ${
-          mobileOpen ? 'flex h-[48vh] flex-col' : 'h-16'
-        }`}
-      >
-        {mobileOpen ? (
-          panelBody
-        ) : (
-          <div className="flex h-16 items-center gap-2 px-3">
-            <button
-              type="button"
-              onClick={() => setMobileOpen(true)}
-              className="shrink-0 cursor-pointer rounded-sm px-2 py-1 text-meta text-fg-3 hover:bg-surface-3 hover:text-fg-1"
-            >
-              伴读
-            </button>
-            <input
-              ref={mobileInputRef}
-              type="text"
-              value={chatInput}
-              onFocus={() => setMobileOpen(true)}
-              onChange={(event) => onChatInputChange(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter' && !event.shiftKey) {
-                  event.preventDefault()
-                  if (hasText && !chatLoading && !isEscalating) onSendChat()
-                }
-              }}
-              placeholder={placeholder}
-              disabled={chatLoading || isEscalating}
-              className="min-w-0 flex-1 rounded-sm border border-line bg-surface-2 px-3 py-1.5 text-body text-fg-1 shadow-e1 placeholder:text-fg-3 focus:border-accent/60 focus:outline-none"
-            />
-            <button
-              type="button"
-              aria-label="发送消息"
-              onClick={onSendChat}
-              disabled={chatLoading || isEscalating || !hasText}
-              className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors ${
-                hasText && !chatLoading && !isEscalating
-                  ? 'bg-accent text-on-accent'
-                  : 'text-fg-disabled'
-              }`}
-            >
-              <Icon name="send" />
-            </button>
-          </div>
+      <>
+        {!mobileOpen && (
+          <motion.button
+            type="button"
+            aria-label="打开伴读对话"
+            initial={{ scale: 0.9, opacity: 0 }}
+            animate={{ scale: 1, opacity: 1 }}
+            transition={SPRINGS.ui}
+            onClick={() => {
+              setSeenCount(messages.length)
+              setMobileOpen(true)
+            }}
+            className="fixed right-4 bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-dock flex h-12 w-12 cursor-pointer items-center justify-center rounded-full bg-accent text-on-accent shadow-e3 transition-transform active:scale-95"
+          >
+            <Icon name="chat" className="h-5 w-5" />
+            {hasUnreadMobile && (
+              <span
+                aria-hidden="true"
+                className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-danger"
+              />
+            )}
+          </motion.button>
         )}
-      </aside>
+
+        <AnimatePresence>
+          {mobileOpen && (
+            <div
+              className="fixed inset-0 z-drawer"
+              role="dialog"
+              aria-modal="true"
+              aria-label="伴读小助手对话抽屉"
+            >
+              <motion.div
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={EXIT_TRANSITION}
+                onClick={() => {
+                  setSeenCount(messages.length)
+                  setMobileOpen(false)
+                }}
+                className="modal-scrim fixed inset-0"
+                aria-hidden="true"
+              />
+
+              <motion.aside
+                initial={{ y: '100%' }}
+                animate={{ y: 0 }}
+                exit={{ y: '100%', transition: EXIT_TRANSITION }}
+                transition={SPRINGS.sheet}
+                style={{
+                  bottom: keyboardOffset,
+                  maxHeight:
+                    viewportHeight > 0
+                      ? Math.min(Math.round(viewportHeight * 0.86), viewportHeight - 16)
+                      : undefined,
+                }}
+                className="fixed inset-x-0 z-drawer flex max-h-[82dvh] flex-col rounded-t-lg bg-surface-1 pb-[env(safe-area-inset-bottom)] shadow-e3"
+              >
+                {panelBody}
+              </motion.aside>
+            </div>
+          )}
+        </AnimatePresence>
+      </>
     )
   }
 

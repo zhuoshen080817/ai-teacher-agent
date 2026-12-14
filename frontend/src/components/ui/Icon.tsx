@@ -27,6 +27,10 @@ export type IconName =
   | 'folder'
   | 'arrow-down'
   | 'x-mark'
+  | 'chat'
+  | 'chevron-up'
+  | 'chevron-down'
+  | 'sliders'
 
 interface IconProps extends Omit<SVGProps<SVGSVGElement>, 'name'> {
   name: IconName
@@ -199,6 +203,34 @@ export function Icon({ name, className = '', ...rest }: IconProps) {
       return (
         <svg className={baseClass} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true" {...rest}>
           <path strokeLinecap="round" strokeLinejoin="round" d="M12 5v14m0 0-5.5-5.5M12 19l5.5-5.5" />
+        </svg>
+      )
+    case 'chat':
+      return (
+        <svg className={baseClass} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true" {...rest}>
+          <path strokeLinecap="round" strokeLinejoin="round" d="M7.5 18.25 3.75 20.5v-4.25A7.75 7.75 0 0 1 11.5 4.5h1A7.75 7.75 0 0 1 20.25 12.25v.5A7.75 7.75 0 0 1 12.5 20.5h-5Z" />
+          <path strokeLinecap="round" d="M8.5 11.5h7M8.5 14.5h4.5" />
+        </svg>
+      )
+    case 'chevron-up':
+      return (
+        <svg className={baseClass} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true" {...rest}>
+          <path strokeLinecap="round" strokeLinejoin="round" d="m6.5 14.5 5.5-5.5 5.5 5.5" />
+        </svg>
+      )
+    case 'chevron-down':
+      return (
+        <svg className={baseClass} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true" {...rest}>
+          <path strokeLinecap="round" strokeLinejoin="round" d="m6.5 9.5 5.5 5.5 5.5-5.5" />
+        </svg>
+      )
+    case 'sliders':
+      return (
+        <svg className={baseClass} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true" {...rest}>
+          <path strokeLinecap="round" d="M4 7h9m4 0h3M4 12h3m4 0h9M4 17h11m4 0h1" />
+          <circle cx="15" cy="7" r="2" />
+          <circle cx="9" cy="12" r="2" />
+          <circle cx="17" cy="17" r="2" />
         </svg>
       )
   }

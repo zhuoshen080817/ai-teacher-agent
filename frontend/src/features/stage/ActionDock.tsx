@@ -72,6 +72,7 @@ export default function ActionDock({
 }: ActionDockProps) {
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [moreOpen, setMoreOpen] = useState(false)
+  const [mobileDockOpen, setMobileDockOpen] = useState(false)
   const settingsRef = useRef<HTMLDivElement>(null)
   const moreRef = useRef<HTMLDivElement>(null)
 
@@ -201,8 +202,332 @@ export default function ActionDock({
     return null
   }
 
+  const primaryActionButton = renderPrimaryButton()
+  const showHandRaise =
+    liveState === 'playing' ||
+    liveState === 'explaining' ||
+    liveState === 'resuming'
+
   return (
-    <div className="relative z-dock flex h-16 shrink-0 items-center justify-between gap-4 border-t border-line-subtle px-6">
+    <>
+      {/* 移动端（<1024px）：可折叠底部操控坞，默认只占单行底栏以让位给板书 */}
+      <div className="relative z-dock flex flex-col border-t border-line-subtle bg-stage lg:hidden">
+        {liveStoryboard.length > 0 && (
+          <div
+            className="flex h-[3px] w-full gap-0.5 bg-surface-2"
+            aria-hidden="true"
+          >
+            {liveStoryboard.map((segment, index) => {
+              const isPast = index < liveIndex
+              const isCurrent = index === liveIndex
+              return (
+                <div
+                  key={`m-top-seg-${segment.segment_id}-${index}`}
+                  className="relative h-full flex-1 bg-line-subtle"
+                >
+                  {isPast && <div className="absolute inset-0 bg-fg-3" />}
+                  {isCurrent && (
+                    <div
+                      className="absolute inset-y-0 left-0 bg-accent transition-[width] duration-150"
+                      style={{ width: `${activeFillPct}%` }}
+                    />
+                  )}
+                </div>
+              )
+            })}
+          </div>
+        )}
+
+        <AnimatePresence>
+          {mobileDockOpen && (
+            <motion.div
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 8, transition: EXIT_TRANSITION }}
+              transition={SPRINGS.sheet}
+              className="absolute inset-x-0 bottom-full z-drawer max-h-[68dvh] overflow-y-auto rounded-t-lg border-t border-line bg-surface-1 px-4 py-4 shadow-e3"
+            >
+              <div className="space-y-4">
+                {liveStoryboard.length > 0 && (
+                  <div>
+                    <div className="mb-2 flex items-center justify-between text-meta text-fg-3">
+                      <span>分段进度</span>
+                      <span className="tabular-nums">
+                        {String(liveIndex + 1).padStart(2, '0')} /{' '}
+                        {String(liveStoryboard.length).padStart(2, '0')}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <IconButton
+                        size="sm"
+                        icon="chevron-left"
+                        label="上一段"
+                        disabled={isLiveBusy || liveIndex <= 0}
+                        onClick={() => onGoToSegment(liveIndex - 1)}
+                      />
+                      <div
+                        className="flex min-w-0 flex-1 items-center gap-1"
+                        role="navigation"
+                        aria-label="移动端分段进度"
+                      >
+                        {liveStoryboard.map((segment, index) => {
+                          const isPast = index < liveIndex
+                          const isCurrent = index === liveIndex
+                          return (
+                            <button
+                              key={`m-seg-${segment.segment_id}-${index}`}
+                              type="button"
+                              onClick={() => {
+                                onGoToSegment(index)
+                                setMobileDockOpen(false)
+                              }}
+                              disabled={isLiveBusy}
+                              aria-label={`跳至第 ${index + 1} 段`}
+                              className="flex min-h-[44px] flex-1 cursor-pointer items-center disabled:cursor-not-allowed"
+                            >
+                              <span className="relative h-1 w-full overflow-hidden rounded-full bg-line">
+                                {isPast && (
+                                  <span className="absolute inset-0 bg-fg-3" />
+                                )}
+                                {isCurrent && (
+                                  <span
+                                    className="absolute inset-y-0 left-0 bg-accent"
+                                    style={{ width: `${activeFillPct}%` }}
+                                  />
+                                )}
+                              </span>
+                            </button>
+                          )
+                        })}
+                      </div>
+                      <IconButton
+                        size="sm"
+                        icon="chevron-right"
+                        label="下一段"
+                        disabled={
+                          isLiveBusy || liveIndex >= liveStoryboard.length - 1
+                        }
+                        onClick={() => onGoToSegment(liveIndex + 1)}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {showHandRaise && (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => {
+                        setMobileDockOpen(false)
+                        onInterruptClass()
+                      }}
+                    >
+                      <Icon name="mic" />
+                      举手打断
+                    </Button>
+                  )}
+
+                  {liveState === 'waiting' && (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => {
+                        setMobileDockOpen(false)
+                        onNotUnderstood()
+                      }}
+                    >
+                      再讲一遍
+                    </Button>
+                  )}
+
+                  {isQuizCorrectWaiting && (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => {
+                        setMobileDockOpen(false)
+                        onPlayQuizFeedback?.(
+                          'guess',
+                          quizChoice ?? quizCorrectAnswer ?? '',
+                        )
+                      }}
+                    >
+                      蒙的
+                    </Button>
+                  )}
+
+                  {isQuizWrongReady && (
+                    <>
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => {
+                          setMobileDockOpen(false)
+                          onOpenWrongBook?.()
+                        }}
+                      >
+                        错题本
+                      </Button>
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => {
+                          setMobileDockOpen(false)
+                          onQuizStillNotUnderstood?.()
+                        }}
+                      >
+                        还是不懂
+                      </Button>
+                    </>
+                  )}
+
+                  {liveState === 'paused' && !showInterruptInput && (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => {
+                        setMobileDockOpen(false)
+                        onInterruptClass()
+                      }}
+                    >
+                      我还有问题
+                    </Button>
+                  )}
+
+                  {isListeningLike && (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => {
+                        setMobileDockOpen(false)
+                        if (showInterruptInput) {
+                          onDismissInterrupt?.()
+                        } else {
+                          onStopClass()
+                        }
+                      }}
+                    >
+                      取消
+                    </Button>
+                  )}
+
+                  {isLiveActive && (
+                    <Button
+                      variant="danger-ghost"
+                      size="sm"
+                      onClick={() => {
+                        setMobileDockOpen(false)
+                        onStopClass()
+                      }}
+                    >
+                      结束上课
+                    </Button>
+                  )}
+                </div>
+
+                <div>
+                  <p className="text-meta text-fg-3">讲师语速</p>
+                  <div className="mt-2 grid grid-cols-3 gap-1.5 rounded-sm bg-surface-2 p-1">
+                    {[0.8, 1, 1.2].map((speedOption) => {
+                      const selected = Math.abs(ttsSpeed - speedOption) < 0.05
+                      return (
+                        <button
+                          key={`m-speed-${speedOption}`}
+                          type="button"
+                          onClick={() => onChangeTtsSpeed(speedOption)}
+                          className={`min-h-[44px] cursor-pointer rounded-xs text-meta tabular-nums transition-colors active:bg-surface-3 ${
+                            selected
+                              ? 'bg-accent font-semibold text-on-accent'
+                              : 'text-fg-2'
+                          }`}
+                        >
+                          {speedOption.toFixed(1)}x
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="text-meta text-fg-3">音色</p>
+                    <p className="mt-0.5 text-ui text-fg-2">
+                      {ttsInfo?.display_name ?? '龙安欢'} ·{' '}
+                      {ttsInfo?.model ?? 'CosyVoice'}
+                    </p>
+                  </div>
+
+                  <label className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-sm bg-surface-2 px-3 py-2 text-meta text-fg-2 shadow-e1 active:bg-surface-3">
+                    <input
+                      type="file"
+                      accept="audio/*,.mp3,.wav,.m4a,.aac,.ogg,.opus,.flac,.wma"
+                      className="hidden"
+                      onChange={(event) => {
+                        onReferenceAudioChange(event.target.files?.[0] ?? null)
+                        event.target.value = ''
+                      }}
+                    />
+                    <Icon name="mic" className="text-fg-3" />
+                    <span className="max-w-[140px] truncate">
+                      {referenceAudio?.name ?? '参考音频…'}
+                    </span>
+                  </label>
+                </div>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        <div className="flex min-h-[56px] items-center justify-between gap-2 px-3 py-1.5">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <IconButton
+              size="sm"
+              icon={mobileDockOpen ? 'chevron-down' : 'sliders'}
+              label={mobileDockOpen ? '收起操控栏' : '展开操控栏与设置'}
+              active={mobileDockOpen}
+              onClick={() => setMobileDockOpen((prev) => !prev)}
+            />
+            {liveStoryboard.length > 0 && (
+              <span className="text-meta tabular-nums text-fg-3">
+                {String(liveIndex + 1).padStart(2, '0')}/
+                {String(liveStoryboard.length).padStart(2, '0')}
+              </span>
+            )}
+            {liveState === 'quiz' && !quizVerdict && (
+              <span className="truncate text-meta text-fg-3">· 点击作答</span>
+            )}
+          </div>
+
+          <div className="flex shrink-0 items-center gap-2">
+            {primaryActionButton ? (
+              primaryActionButton
+            ) : showHandRaise ? (
+              <Button variant="secondary" size="md" onClick={onInterruptClass}>
+                <Icon name="mic" />
+                举手
+              </Button>
+            ) : isListeningLike ? (
+              <Button
+                variant="secondary"
+                size="md"
+                onClick={() => {
+                  if (showInterruptInput) {
+                    onDismissInterrupt?.()
+                  } else {
+                    onStopClass()
+                  }
+                }}
+              >
+                取消
+              </Button>
+            ) : null}
+          </div>
+        </div>
+      </div>
+
+      {/* 桌面端（>=1024px）：保持完整 64px 单行操控坞 */}
+      <div className="relative z-dock hidden h-16 shrink-0 items-center justify-between gap-4 border-t border-line-subtle px-6 lg:flex">
       <div className="flex min-w-0 flex-1 items-center gap-3">
         <div ref={settingsRef} className="relative shrink-0">
           <IconButton
@@ -448,5 +773,6 @@ export default function ActionDock({
         {renderPrimaryButton()}
       </motion.div>
     </div>
+    </>
   )
 }

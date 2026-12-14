@@ -355,7 +355,7 @@ export default function Stage({
 
   return (
     <div
-      className={`relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg bg-stage shadow-e2 transition-opacity duration-300 ${
+      className={`relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-none bg-stage shadow-none transition-opacity duration-300 lg:rounded-lg lg:shadow-e2 ${
         dimmedByDrawer ? 'opacity-70' : 'opacity-100'
       }`}
     >
@@ -379,7 +379,7 @@ export default function Stage({
           onSaveBoard={onSaveBoard}
         />
 
-        <div className="relative min-h-[360px] flex-1 overflow-hidden">
+        <div className="relative min-h-0 flex-1 overflow-hidden lg:min-h-[360px]">
           <motion.div
             animate={{
               opacity: boardDimmed ? 0.4 : 1,
@@ -491,14 +491,14 @@ export default function Stage({
             )}
           </motion.div>
 
-          {/* 左右边缘 48px 隐形翻页热区 */}
+          {/* 左右边缘 48px 隐形翻页热区（桌面端） */}
           {!isQuizOverlayVisible && liveIndex > 0 && (
             <button
               type="button"
               disabled={isLiveBusy}
               onClick={() => onGoToSegment(liveIndex - 1)}
               aria-label="上一页分镜"
-              className="group absolute inset-y-0 left-0 z-dock flex w-12 cursor-pointer items-center justify-center bg-transparent text-fg-3 opacity-0 transition-opacity duration-150 hover:opacity-100 disabled:pointer-events-none"
+              className="group absolute inset-y-0 left-0 z-dock hidden w-12 cursor-pointer items-center justify-center bg-transparent text-fg-3 opacity-0 transition-opacity duration-150 hover:opacity-100 disabled:pointer-events-none lg:flex"
             >
               <span className="flex h-8 w-8 items-center justify-center rounded-full bg-surface-3/80">
                 <Icon name="chevron-left" />
@@ -512,7 +512,7 @@ export default function Stage({
               disabled={isLiveBusy}
               onClick={() => onGoToSegment(liveIndex + 1)}
               aria-label="下一页分镜"
-              className="group absolute inset-y-0 right-0 z-dock flex w-12 cursor-pointer items-center justify-center bg-transparent text-fg-3 opacity-0 transition-opacity duration-150 hover:opacity-100 disabled:pointer-events-none"
+              className="group absolute inset-y-0 right-0 z-dock hidden w-12 cursor-pointer items-center justify-center bg-transparent text-fg-3 opacity-0 transition-opacity duration-150 hover:opacity-100 disabled:pointer-events-none lg:flex"
             >
               <span className="flex h-8 w-8 items-center justify-center rounded-full bg-surface-3/80">
                 <Icon name="chevron-right" />

@@ -14,7 +14,7 @@ export function Kbd({ children, tone = 'default', className = '' }: KbdProps) {
 
   return (
     <kbd
-      className={`inline-flex items-center justify-center rounded-xs px-1.5 py-0.5 font-mono text-meta tabular-nums ${toneClass} ${className}`.trim()}
+      className={`hidden lg:inline-flex items-center justify-center rounded-xs px-1.5 py-0.5 font-mono text-meta tabular-nums ${toneClass} ${className}`.trim()}
     >
       {children}
     </kbd>

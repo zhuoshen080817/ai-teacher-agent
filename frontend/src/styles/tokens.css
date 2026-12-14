@@ -199,3 +199,13 @@
     color: var(--color-fg-1);
   }
 }
+
+/* 移动端字阶缩放：仅在 <1024px 生效，桌面端维持 20px 字幕与 28px 主标题 */
+@media (max-width: 1023px) {
+  :root {
+    --text-subtitle: 1rem;
+    --text-subtitle--line-height: 1.5rem;
+    --text-display: 1.375rem;
+    --text-display--line-height: 1.75rem;
+  }
+}

@@ -42,13 +42,29 @@ const BASE_STYLE = `
   html, body {
     margin: 0;
     min-height: 100%;
+    max-width: 100%;
+    overflow-x: hidden;
     background: transparent;
     color: ${COLORS.fg1};
     font-family: ${FONTS.sans};
     -webkit-font-smoothing: antialiased;
   }
   * { box-sizing: border-box; }
-  body { padding: 32px 40px; overflow: auto; }
+  body { padding: 32px 40px; overflow-y: auto; }
+  @media (max-width: 640px) {
+    body { padding: 16px; }
+  }
+  img, svg, canvas, video {
+    max-width: 100%;
+    height: auto;
+  }
+  #__board_fit_outer__ {
+    width: 100%;
+    overflow-x: hidden;
+  }
+  #__board_fit_root__ {
+    transform-origin: top left;
+  }
   pre, code {
     font-family: ${FONTS.mono};
   }
@@ -71,6 +87,66 @@ function buildRuntime(boardId: string): string {
   (function () {
     var BOARD_ID = ${escapedId};
     var doneTimer = 0;
+    var fitRaf = 0;
+
+    function ensureFitWrapper() {
+      if (!document.body) return null;
+      var outer = document.getElementById('__board_fit_outer__');
+      var root = document.getElementById('__board_fit_root__');
+      if (!outer || !root) {
+        outer = document.createElement('div');
+        outer.id = '__board_fit_outer__';
+        root = document.createElement('div');
+        root.id = '__board_fit_root__';
+        var nodes = Array.prototype.slice.call(document.body.childNodes);
+        nodes.forEach(function (node) {
+          if (node.nodeType === 1 && node.tagName === 'SCRIPT') return;
+          root.appendChild(node);
+        });
+        outer.appendChild(root);
+        document.body.insertBefore(outer, document.body.firstChild);
+      }
+      return { outer: outer, root: root };
+    }
+
+    function fitToViewport() {
+      var refs = ensureFitWrapper();
+      if (!refs) return;
+      var outer = refs.outer;
+      var root = refs.root;
+      root.style.transform = '';
+      root.style.width = '';
+      outer.style.height = '';
+
+      var availW = outer.clientWidth || document.documentElement.clientWidth || 0;
+      if (!availW) return;
+
+      var contentW = root.scrollWidth || availW;
+      var rootRect = root.getBoundingClientRect();
+      var wideEls = root.querySelectorAll('svg, table, pre, canvas, [style*="width"]');
+      for (var i = 0; i < wideEls.length; i += 1) {
+        var el = wideEls[i];
+        var rect = el.getBoundingClientRect();
+        var rightEdge = Math.ceil(rect.right - rootRect.left);
+        if (rightEdge > contentW) contentW = rightEdge;
+        if (el.scrollWidth > contentW) contentW = el.scrollWidth;
+      }
+
+      if (contentW > availW + 2) {
+        var scale = Math.max(0.32, Math.min(1, availW / contentW));
+        root.style.width = contentW + 'px';
+        root.style.transform = 'scale(' + scale.toFixed(4) + ')';
+        outer.style.height = Math.ceil(root.scrollHeight * scale) + 'px';
+      }
+    }
+
+    function scheduleFit() {
+      if (fitRaf) window.cancelAnimationFrame(fitRaf);
+      fitRaf = window.requestAnimationFrame(function () {
+        fitRaf = 0;
+        fitToViewport();
+      });
+    }
 
     function notify(type, extra) {
       try {
@@ -194,6 +270,7 @@ function buildRuntime(boardId: string): string {
         doneTimer = window.setTimeout(function () {
           notify('board:done', { triggerKey: triggerKey || 0 });
         }, 300);
+        scheduleFit();
         return;
       }
 
@@ -224,8 +301,10 @@ function buildRuntime(boardId: string): string {
           notify('board:error', { reason: '板书动画执行后仍无可见内容' });
           return;
         }
+        scheduleFit();
         notify('board:done', { triggerKey: triggerKey || 0 });
       }, settleMs);
+      scheduleFit();
     }
 
     function playStep(raw, triggerKey, highlightLines, revealCount, revealTotal) {
@@ -238,6 +317,7 @@ function buildRuntime(boardId: string): string {
       } catch (error) {}
       if (!nodes.length) {
         revealAll();
+        scheduleFit();
         notify('board:done', { triggerKey: triggerKey || 0 });
         return;
       }
@@ -248,6 +328,7 @@ function buildRuntime(boardId: string): string {
         activate(nodes[i]);
         reveal(nodes[i]);
       }
+      scheduleFit();
       notify('board:done', { triggerKey: triggerKey || 0 });
     }
 
@@ -262,10 +343,15 @@ function buildRuntime(boardId: string): string {
       }
     });
 
+    window.addEventListener('resize', scheduleFit);
+    window.addEventListener('load', scheduleFit);
+
     if (document.readyState === 'complete' || document.readyState === 'interactive') {
+      scheduleFit();
       notify('board:ready');
     } else {
       window.addEventListener('DOMContentLoaded', function () {
+        scheduleFit();
         notify('board:ready');
       });
     }
@@ -281,7 +367,7 @@ function buildSrcDoc(htmlCode: string, boardId: string) {
     '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; ' +
     "style-src 'unsafe-inline'; img-src data:; font-src data:; " +
     'script-src \'unsafe-inline\';">'
-  const head = `<meta charset="utf-8">${csp}<style>${BASE_STYLE}</style>`
+  const head = `<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">${csp}<style>${BASE_STYLE}</style>`
   const runtime = `<script>${buildRuntime(boardId)}</script>`
 
   if (/<html[\s>]/i.test(safeHtml)) {
@@ -300,7 +386,7 @@ function buildSrcDoc(htmlCode: string, boardId: string) {
   }
 
   return (
-    '<!DOCTYPE html><html><head><meta charset="utf-8">' +
+    '<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">' +
     `${head}</head><body>${safeHtml}${runtime}</body></html>`
   )
 }

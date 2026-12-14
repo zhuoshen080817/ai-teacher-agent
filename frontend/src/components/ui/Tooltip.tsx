@@ -17,7 +17,7 @@ export function Tooltip({ label, side = 'bottom', children }: TooltipProps) {
       {children}
       <span
         role="tooltip"
-        className={`pointer-events-none absolute z-toast whitespace-nowrap rounded-xs bg-surface-3 px-2 py-1 text-meta text-fg-1 opacity-0 shadow-e3 transition-opacity duration-150 group-hover/tooltip:opacity-100 group-hover/tooltip:delay-[400ms] group-focus-within/tooltip:opacity-100 ${posClass}`}
+        className={`pointer-events-none hidden lg:block absolute z-toast whitespace-nowrap rounded-xs bg-surface-3 px-2 py-1 text-meta text-fg-1 opacity-0 shadow-e3 transition-opacity duration-150 group-hover/tooltip:opacity-100 group-hover/tooltip:delay-[400ms] group-focus-within/tooltip:opacity-100 ${posClass}`}
       >
         {label}
       </span>

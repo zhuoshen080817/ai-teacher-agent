@@ -494,8 +494,8 @@ function LectureBoard({
       )}
 
       <div
-        className={`dark-scroll overflow-auto bg-stage ${
-          fill ? 'flex-1 px-8 py-6' : 'max-h-[450px] min-h-[240px] p-6'
+        className={`dark-scroll overflow-x-hidden overflow-y-auto bg-stage ${
+          fill ? 'flex-1 px-4 py-4 lg:px-8 lg:py-6' : 'max-h-[450px] min-h-[240px] p-4 lg:p-6'
         }`}
       >
         {parsed.kind === 'mermaid' &&

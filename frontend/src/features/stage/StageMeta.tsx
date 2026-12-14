@@ -46,7 +46,7 @@ export default function StageMeta({
     : focusLabel?.trim() || ''
 
   return (
-    <div className="flex h-10 shrink-0 items-center justify-between gap-4 border-b border-line-subtle px-6">
+    <div className="flex min-h-11 shrink-0 items-center justify-between gap-2 border-b border-line-subtle px-3 lg:h-10 lg:gap-4 lg:px-6">
       <div className="flex min-w-0 items-center gap-2.5">
         <span className="shrink-0 text-meta tabular-nums text-fg-3">
           {segIndexText}

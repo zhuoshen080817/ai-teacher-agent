@@ -17,17 +17,17 @@ const VARIANT_CLASSES: Record<ButtonVariant, string> = {
   primary:
     'bg-accent text-on-accent hover:bg-accent-hover active:bg-accent-press font-semibold',
   secondary:
-    'bg-surface-3 text-fg-1 border border-line shadow-e1 hover:border-line-strong hover:bg-surface-3',
+    'bg-surface-3 text-fg-1 border border-line shadow-e1 hover:border-line-strong hover:bg-surface-3 active:bg-surface-2 active:border-line-strong',
   ghost:
-    'bg-transparent text-fg-2 hover:bg-surface-3 hover:text-fg-1',
+    'bg-transparent text-fg-2 hover:bg-surface-3 hover:text-fg-1 active:bg-surface-3 active:text-fg-1',
   'danger-ghost':
-    'bg-transparent text-danger hover:bg-danger-soft',
+    'bg-transparent text-danger hover:bg-danger-soft active:bg-danger-soft',
 }
 
 const SIZE_CLASSES: Record<ButtonSize, string> = {
-  sm: 'h-7 px-2.5 text-meta gap-1.5',
-  md: 'h-9 px-4 text-ui gap-2',
-  lg: 'h-11 px-5 text-body gap-2',
+  sm: 'min-h-[44px] lg:min-h-0 lg:h-7 px-3 lg:px-2.5 text-meta gap-1.5',
+  md: 'min-h-[44px] lg:min-h-0 lg:h-9 px-4 text-ui gap-2',
+  lg: 'min-h-[44px] h-11 px-5 text-body gap-2',
 }
 
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(

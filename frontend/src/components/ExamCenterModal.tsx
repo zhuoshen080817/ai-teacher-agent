@@ -594,7 +594,7 @@ function ExamCenterContent({
               <button
                 type="button"
                 onClick={() => setActiveTab('create')}
-                className={`rounded-full px-3 py-1 text-meta font-medium transition ${
+                className={`min-h-[44px] rounded-full px-3 py-1 text-meta font-medium transition active:bg-surface-3 lg:min-h-0 ${
                   activeTab === 'create'
                     ? 'bg-accent text-on-accent shadow-e1'
                     : 'text-fg-2 hover:bg-surface-3 hover:text-fg-1'
@@ -605,7 +605,7 @@ function ExamCenterContent({
               <button
                 type="button"
                 onClick={() => setActiveTab('mistakes')}
-                className={`rounded-full px-3 py-1 text-meta font-medium transition ${
+                className={`min-h-[44px] rounded-full px-3 py-1 text-meta font-medium transition active:bg-surface-3 lg:min-h-0 ${
                   activeTab === 'mistakes'
                     ? 'bg-accent text-on-accent shadow-e1'
                     : 'text-fg-2 hover:bg-surface-3 hover:text-fg-1'
@@ -616,7 +616,7 @@ function ExamCenterContent({
               <button
                 type="button"
                 onClick={() => setActiveTab('analysis')}
-                className={`rounded-full px-3 py-1 text-meta font-medium transition ${
+                className={`min-h-[44px] rounded-full px-3 py-1 text-meta font-medium transition active:bg-surface-3 lg:min-h-0 ${
                   activeTab === 'analysis'
                     ? 'bg-accent text-on-accent shadow-e1'
                     : 'text-fg-2 hover:bg-surface-3 hover:text-fg-1'
@@ -627,7 +627,7 @@ function ExamCenterContent({
               <button
                 type="button"
                 onClick={() => setActiveTab('exams')}
-                className={`rounded-full px-3 py-1 text-meta font-medium transition ${
+                className={`min-h-[44px] rounded-full px-3 py-1 text-meta font-medium transition active:bg-surface-3 lg:min-h-0 ${
                   activeTab === 'exams'
                     ? 'bg-accent text-on-accent shadow-e1'
                     : 'text-fg-2 hover:bg-surface-3 hover:text-fg-1'
@@ -642,14 +642,14 @@ function ExamCenterContent({
             <button
               type="button"
               onClick={() => setReloadTick((tick) => tick + 1)}
-              className="rounded-full border border-line bg-surface-3 px-3 py-1 text-meta font-medium text-fg-1 transition hover:border-line-strong"
+              className="min-h-[44px] rounded-full border border-line bg-surface-3 px-3 py-1 text-meta font-medium text-fg-1 transition hover:border-line-strong active:bg-surface-2 lg:min-h-0"
             >
               刷新数据
             </button>
             <button
               type="button"
               onClick={onClose}
-              className="rounded-full border border-line bg-surface-3 px-3.5 py-1 text-meta font-medium text-fg-1 transition hover:border-line-strong"
+              className="min-h-[44px] rounded-full border border-line bg-surface-3 px-3.5 py-1 text-meta font-medium text-fg-1 transition hover:border-line-strong active:bg-surface-2 lg:min-h-0"
             >
               关闭 Esc
             </button>
@@ -776,7 +776,7 @@ function ExamCenterContent({
                       type="button"
                       onClick={() => void handleGenerateExam()}
                       disabled={generatingExam || selectedTaskIds.length === 0}
-                      className="rounded-full bg-accent px-6 py-2.5 text-body font-semibold text-on-accent transition hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50"
+                      className="min-h-[44px] rounded-full bg-accent px-6 py-2.5 text-body font-semibold text-on-accent transition hover:bg-accent-hover active:bg-accent-press disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       {generatingExam ? 'AI 正在命题组卷…' : '立即生成试卷'}
                     </button>
@@ -1502,7 +1502,7 @@ function ExamCenterContent({
                                     [qKey]: letter,
                                   }))
                                 }
-                                className={`flex w-full items-center gap-2 rounded-sm border px-3.5 py-2.5 text-left text-meta leading-5 transition ${cardCls}`}
+                                className={`flex min-h-[44px] w-full items-center gap-2 rounded-sm border px-3.5 py-2.5 text-left text-meta leading-5 transition active:bg-surface-3 ${cardCls}`}
                               >
                                 <span className="flex-1">
                                   <MarkdownView content={opt} inline />

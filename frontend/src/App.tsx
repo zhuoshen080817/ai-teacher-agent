@@ -3997,7 +3997,7 @@ function App() {
       liveState === 'resuming')
 
   return (
-    <main className="flex h-screen flex-col overflow-hidden bg-canvas text-fg-1">
+    <main className="flex h-[100dvh] flex-col overflow-hidden bg-canvas pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] text-fg-1">
       <Toast message={toastMessage} />
 
       <TopBar
@@ -4061,7 +4061,7 @@ function App() {
         <section
           className={`order-1 min-w-0 flex-1 bg-canvas lg:order-2 ${
             phase === 'completed'
-              ? 'flex min-h-0 flex-col overflow-hidden p-3 lg:pl-0'
+              ? 'flex min-h-0 flex-col overflow-hidden p-0 lg:p-3 lg:pl-0'
               : 'dark-scroll overflow-y-auto'
           }`}
         >
@@ -4621,7 +4621,7 @@ function App() {
                       type="button"
                       onClick={() => void retryFailedTask(taskId)}
                       disabled={retryingTaskId === taskId}
-                      className="cursor-pointer rounded-sm bg-accent px-5 py-2.5 text-ui font-semibold text-on-accent transition-colors hover:bg-accent-hover disabled:opacity-45"
+                      className="min-h-[44px] cursor-pointer rounded-sm bg-accent px-5 py-2.5 text-ui font-semibold text-on-accent transition-colors hover:bg-accent-hover active:bg-accent-press disabled:opacity-45"
                     >
                       {retryingTaskId === taskId
                         ? '正在恢复断点…'
@@ -4631,7 +4631,7 @@ function App() {
                   <button
                     type="button"
                     onClick={resetFlow}
-                    className="cursor-pointer rounded-sm bg-surface-2 px-5 py-2.5 text-ui font-medium text-fg-1 shadow-e1 transition-colors hover:bg-surface-3"
+                    className="min-h-[44px] cursor-pointer rounded-sm bg-surface-2 px-5 py-2.5 text-ui font-medium text-fg-1 shadow-e1 transition-colors hover:bg-surface-3 active:bg-surface-3"
                   >
                     重新上传
                   </button>

@@ -107,13 +107,14 @@ export default function TopBar({
   const displaySubject = subject.trim() || '通用课程'
 
   return (
-    <header className="flex h-14 shrink-0 items-center justify-between gap-4 border-b border-line-subtle bg-canvas px-4">
-      <div className="flex min-w-0 items-center gap-3">
+    <header className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-line-subtle bg-canvas px-2 lg:gap-4 lg:px-4">
+      <div className="flex min-w-0 items-center gap-2 lg:gap-3">
         <IconButton
           icon="sidebar"
           label={companionCollapsed ? '展开伴读侧栏' : '收起伴读侧栏'}
           tooltip={companionCollapsed ? '展开伴读 [' : '收起伴读 ['}
           active={!companionCollapsed}
+          className="hidden lg:inline-flex"
           onClick={() => {
             if (onToggleCompanion) {
               onToggleCompanion()
@@ -123,14 +124,14 @@ export default function TopBar({
           }}
         />
 
-        <div className="flex min-w-0 items-center gap-2">
+        <div className="flex min-w-0 items-center gap-2 pl-1 lg:pl-0">
           <span className="truncate text-ui font-semibold text-fg-1">
             {displayCourse}
           </span>
-          <span className="text-ui text-fg-3" aria-hidden="true">
+          <span className="hidden text-ui text-fg-3 sm:inline" aria-hidden="true">
             /
           </span>
-          <span className="shrink-0 text-ui text-fg-3">
+          <span className="hidden shrink-0 text-ui text-fg-3 sm:inline">
             {displaySubject}
           </span>
         </div>
@@ -195,7 +196,7 @@ export default function TopBar({
                     setMoreOpen(false)
                     onResetFlow()
                   }}
-                  className="flex w-full cursor-pointer items-center justify-between rounded-sm px-3 py-2 text-left text-ui text-fg-1 transition-colors hover:bg-surface-2"
+                  className="flex min-h-[44px] w-full cursor-pointer items-center justify-between rounded-sm px-3 py-2 text-left text-ui text-fg-1 transition-colors hover:bg-surface-2 active:bg-surface-2 lg:min-h-0"
                 >
                   <span className="flex items-center gap-2">
                     <Icon name="plus" className="text-fg-2" />
@@ -212,7 +213,7 @@ export default function TopBar({
                   setMoreOpen(false)
                   onLoadMockTask()
                 }}
-                className="flex w-full cursor-pointer items-center justify-between rounded-sm px-3 py-2 text-left text-ui text-fg-1 transition-colors hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-45"
+                className="flex min-h-[44px] w-full cursor-pointer items-center justify-between rounded-sm px-3 py-2 text-left text-ui text-fg-1 transition-colors hover:bg-surface-2 active:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-45 lg:min-h-0"
               >
                 <span className="flex items-center gap-2">
                   <Icon name="file" className="text-fg-2" />
@@ -230,7 +231,7 @@ export default function TopBar({
                   onProbeHealth()
                 }}
                 title={errorMessage || undefined}
-                className="flex w-full cursor-pointer items-center justify-between rounded-sm px-3 py-2 text-left text-ui text-fg-2 transition-colors hover:bg-surface-2 hover:text-fg-1"
+                className="flex min-h-[44px] w-full cursor-pointer items-center justify-between rounded-sm px-3 py-2 text-left text-ui text-fg-2 transition-colors hover:bg-surface-2 hover:text-fg-1 active:bg-surface-2 lg:min-h-0"
               >
                 <span className="flex items-center gap-2">
                   <span

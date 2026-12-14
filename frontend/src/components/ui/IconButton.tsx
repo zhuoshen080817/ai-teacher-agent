@@ -29,10 +29,11 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(
     },
     ref,
   ) => {
-    const sizeClass = size === 'sm' ? 'h-7 w-7' : 'h-8 w-8'
+    const sizeClass =
+      size === 'sm' ? 'h-11 w-11 lg:h-7 lg:w-7' : 'h-11 w-11 lg:h-8 lg:w-8'
     const toneClass = active
-      ? 'text-accent bg-accent-soft'
-      : 'text-fg-2 hover:bg-surface-3 hover:text-fg-1'
+      ? 'text-accent bg-accent-soft active:scale-95'
+      : 'text-fg-2 hover:bg-surface-3 hover:text-fg-1 active:bg-surface-3 active:text-fg-1 active:scale-95'
 
     const btn = (
       <button
