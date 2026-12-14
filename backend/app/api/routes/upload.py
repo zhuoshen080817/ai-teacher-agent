@@ -5,6 +5,7 @@ import logging
 import math
 import re
 import shutil
+import tempfile
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -33,7 +34,11 @@ from app.services.mindmap_service import (
     clear_mindmap_state,
     generate_mindmap_task,
 )
-from app.services.ppt_parser import extract_courseware_text, extract_ppt_text
+from app.services.ppt_parser import (
+    extract_courseware_text,
+    extract_courseware_text_from_path,
+    extract_ppt_text,
+)
 from app.services.vision_service import parse_images
 
 ALLOWED_EXTENSIONS = {
@@ -66,6 +71,7 @@ IMAGE_MAX_SIZE = 20 * 1024 * 1024
 IMAGE_MAX_COUNT = 12
 CHUNK_SIZE = 1024 * 1024
 UPLOAD_CHUNK_SIZE = 4 * 1024 * 1024
+MULTIPART_OVERHEAD_TOLERANCE = 2 * 1024 * 1024
 CHUNK_ROOT = settings.UPLOAD_DIR / ".chunks"
 CHUNK_SESSION_MAX_AGE = 24 * 60 * 60
 UPLOAD_ID_PATTERN = re.compile(r"^[a-f0-9]{32}$")
@@ -75,12 +81,55 @@ logger = logging.getLogger(__name__)
 router = APIRouter(tags=["upload"])
 
 
-def _max_upload_label() -> str:
-    """把单文件上限格式化为 1.5GB / 800MB 这样的展示文案。"""
-    size_gb = settings.MAX_UPLOAD_SIZE / (1024 * 1024 * 1024)
+def _format_size_label(size_bytes: int) -> str:
+    """把字节上限格式化为 1.5GB / 85MB / 512KB 这样的可读展示文案。"""
+    size_gb = size_bytes / (1024 * 1024 * 1024)
     if size_gb >= 1:
         return f"{size_gb:g}GB"
-    return f"{settings.MAX_UPLOAD_SIZE // (1024 * 1024)}MB"
+    size_mb = size_bytes / (1024 * 1024)
+    if size_mb >= 1:
+        return f"{size_mb:g}MB"
+    size_kb = max(1, math.ceil(size_bytes / 1024))
+    return f"{size_kb}KB"
+
+
+def _max_upload_label() -> str:
+    """把单文件总大小上限格式化为 1.5GB / 800MB 这样的展示文案。"""
+    return _format_size_label(settings.MAX_UPLOAD_SIZE)
+
+
+def _direct_upload_limit_bytes() -> int:
+    """返回单次非分片直传的安全字节上限（取 MAX_DIRECT_UPLOAD_SIZE 与 MAX_UPLOAD_SIZE 的较小值）。"""
+    return min(settings.MAX_DIRECT_UPLOAD_SIZE, settings.MAX_UPLOAD_SIZE)
+
+
+def _direct_upload_limit_detail(resource: str = "文件") -> str:
+    """生成单次直传超限的可读中文提示，引导使用分片上传或先压缩文件。"""
+    limit_label = _format_size_label(_direct_upload_limit_bytes())
+    return (
+        f"单次直传{resource}大小不能超过 {limit_label}，"
+        "请改用分片上传或先压缩音频/课件后再试"
+    )
+
+
+def _check_direct_content_length(
+    request: Request,
+    max_bytes: int,
+    resource: str,
+) -> None:
+    """在接收非分片请求前按 Content-Length 快速拦截超大请求体。"""
+    content_length = request.headers.get("content-length")
+    if not content_length:
+        return
+    try:
+        declared_length = int(content_length)
+    except ValueError:
+        return
+    if declared_length > max_bytes + MULTIPART_OVERHEAD_TOLERANCE:
+        raise HTTPException(
+            status_code=413,
+            detail=_direct_upload_limit_detail(resource),
+        )
 
 
 def _cleanup_files(paths: list[Path]) -> None:
@@ -108,37 +157,74 @@ def _build_task_filename(original_names: list[str]) -> str:
 
 @router.post("/upload_ppt")
 async def upload_ppt(
+    request: Request,
     file: UploadFile = File(...),
     subject: str = Form("通用课程"),
     db: Session = Depends(get_db),
 ) -> dict[str, object]:
     original_name = file.filename or ""
-    if Path(original_name).suffix.lower() not in PPT_EXTENSIONS:
+    suffix = Path(original_name).suffix.lower()
+    if suffix not in PPT_EXTENSIONS:
         await file.close()
         raise HTTPException(
             status_code=400,
             detail="仅支持 .pptx 或 .pdf 格式的课件",
         )
 
+    direct_limit = _direct_upload_limit_bytes()
     try:
-        content = await file.read(settings.MAX_UPLOAD_SIZE + 1)
+        _check_direct_content_length(request, direct_limit, "课件")
+    except HTTPException:
+        await file.close()
+        raise
+
+    settings.UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    temp_path: Path | None = None
+    total_size = 0
+    try:
+        with tempfile.NamedTemporaryFile(
+            dir=settings.UPLOAD_DIR,
+            prefix="ppt_direct_",
+            suffix=suffix,
+            delete=False,
+        ) as tmp_file:
+            temp_path = Path(tmp_file.name)
+            while chunk := await file.read(CHUNK_SIZE):
+                total_size += len(chunk)
+                if total_size > direct_limit:
+                    raise HTTPException(
+                        status_code=413,
+                        detail=_direct_upload_limit_detail("课件"),
+                    )
+                await run_in_threadpool(tmp_file.write, chunk)
+
+        if total_size == 0:
+            raise HTTPException(status_code=400, detail="课件文件不能为空")
+
+        try:
+            ppt_text = await run_in_threadpool(
+                extract_courseware_text_from_path,
+                temp_path,
+                original_name,
+            )
+        except Exception as exc:  # noqa: BLE001 课件解析异常需转为 400
+            logger.exception("课件解析失败：%s", original_name)
+            raise HTTPException(
+                status_code=400,
+                detail=f"课件解析失败：{exc}",
+            ) from exc
+    except HTTPException:
+        raise
+    except OSError as exc:
+        logger.exception("课件临时文件保存失败：%s", original_name)
+        raise HTTPException(
+            status_code=500,
+            detail="课件文件保存失败，请稍后重试",
+        ) from exc
     finally:
         await file.close()
-
-    if len(content) > settings.MAX_UPLOAD_SIZE:
-        raise HTTPException(
-            status_code=413,
-            detail=f"课件文件大小不能超过 {_max_upload_label()}",
-        )
-
-    try:
-        ppt_text = extract_courseware_text(content, original_name)
-    except Exception as exc:  # noqa: BLE001 课件解析异常需转为 400
-        logger.exception("课件解析失败：%s", original_name)
-        raise HTTPException(
-            status_code=400,
-            detail=f"课件解析失败：{exc}",
-        ) from exc
+        if temp_path is not None:
+            temp_path.unlink(missing_ok=True)
 
     if not ppt_text:
         raise HTTPException(
@@ -186,6 +272,7 @@ async def upload_ppt(
 
 @router.post("/upload")
 async def upload_audio(
+    request: Request,
     background_tasks: BackgroundTasks,
     files: list[UploadFile] = File(...),
     task_id: int | None = Form(default=None),
@@ -198,6 +285,14 @@ async def upload_audio(
             detail="请至少上传一个音频文件",
         )
 
+    direct_limit = _direct_upload_limit_bytes()
+    try:
+        _check_direct_content_length(request, direct_limit, "音频")
+    except HTTPException:
+        for item in files:
+            await item.close()
+        raise
+
     upload_dir = settings.UPLOAD_DIR
     upload_dir.mkdir(parents=True, exist_ok=True)
 
@@ -205,6 +300,7 @@ async def upload_audio(
     saved_paths: list[Path] = []
     original_names: list[str] = []
     relative_paths: list[str] = []
+    request_total_size = 0
 
     try:
         for index, file in enumerate(files, start=1):
@@ -212,6 +308,7 @@ async def upload_audio(
             suffix = Path(original_name).suffix.lower()
 
             if suffix not in ALLOWED_EXTENSIONS:
+                await file.close()
                 raise HTTPException(
                     status_code=400,
                     detail=(
@@ -229,16 +326,18 @@ async def upload_audio(
             try:
                 with dest_path.open("wb") as buffer:
                     while chunk := await file.read(CHUNK_SIZE):
-                        total_size += len(chunk)
-                        if total_size > settings.MAX_UPLOAD_SIZE:
+                        chunk_len = len(chunk)
+                        total_size += chunk_len
+                        request_total_size += chunk_len
+                        if (
+                            total_size > direct_limit
+                            or request_total_size > direct_limit
+                        ):
                             raise HTTPException(
                                 status_code=413,
-                                detail=(
-                                    f"第 {index} 个文件（{original_name}）"
-                                    f"大小不能超过 {_max_upload_label()}"
-                                ),
+                                detail=_direct_upload_limit_detail("音频"),
                             )
-                        buffer.write(chunk)
+                        await run_in_threadpool(buffer.write, chunk)
             except HTTPException:
                 raise
             except OSError as exc:
@@ -575,20 +674,40 @@ async def upload_chunk(
                 ),
             )
 
-    body = await request.body()
-    if len(body) != expected:
-        raise HTTPException(
-            status_code=413,
-            detail=(
-                f"分片大小不正确：期望 {expected} 字节，"
-                f"实际 {len(body)} 字节"
-            ),
-        )
-
     chunk_path = session_dir / f"{index:05d}.part"
+    temp_chunk_path = session_dir / f"{index:05d}.part.{uuid4().hex}.tmp"
+    received_bytes = 0
     try:
-        await run_in_threadpool(chunk_path.write_bytes, body)
+        with temp_chunk_path.open("wb") as buffer:
+            async for piece in request.stream():
+                if not piece:
+                    continue
+                received_bytes += len(piece)
+                if received_bytes > expected:
+                    raise HTTPException(
+                        status_code=413,
+                        detail=(
+                            f"分片大小超出限制：期望 {expected} 字节，"
+                            f"已接收超过 {expected} 字节，请重新分片上传"
+                        ),
+                    )
+                await run_in_threadpool(buffer.write, piece)
+
+        if received_bytes != expected:
+            raise HTTPException(
+                status_code=413,
+                detail=(
+                    f"分片大小不正确：期望 {expected} 字节，"
+                    f"实际 {received_bytes} 字节"
+                ),
+            )
+
+        await run_in_threadpool(temp_chunk_path.replace, chunk_path)
+    except HTTPException:
+        temp_chunk_path.unlink(missing_ok=True)
+        raise
     except OSError as exc:
+        temp_chunk_path.unlink(missing_ok=True)
         logger.exception("分片写入失败：%s", chunk_path)
         raise HTTPException(
             status_code=500,
@@ -599,7 +718,7 @@ async def upload_chunk(
     return {
         "upload_id": upload_id,
         "index": index,
-        "received": len(body),
+        "received": received_bytes,
         "received_chunks": len(received),
         "total_chunks": total_chunks,
     }
@@ -785,17 +904,18 @@ async def finalize_chunked_ppt(
     merged_path = settings.BASE_DIR / str(meta["stored_path"])
     original_name = str(meta["filename"])
     try:
-        try:
-            content = await run_in_threadpool(merged_path.read_bytes)
-        except OSError as exc:
-            logger.exception("读取合并课件失败：%s", merged_path)
+        if not merged_path.is_file():
             raise HTTPException(
                 status_code=500,
                 detail="课件文件读取失败，请重新上传",
-            ) from exc
+            )
 
         try:
-            ppt_text = extract_courseware_text(content, original_name)
+            ppt_text = await run_in_threadpool(
+                extract_courseware_text_from_path,
+                merged_path,
+                original_name,
+            )
         except Exception as exc:  # noqa: BLE001 课件解析异常需转为 400
             logger.exception("课件解析失败：%s", original_name)
             raise HTTPException(

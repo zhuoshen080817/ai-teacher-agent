@@ -28,3 +28,6 @@ frontend/.env
 # OS / Editor
 .DS_Store
 Thumbs.db
+
+# Phase handoff reports (never commit to Git)
+handoff_*_report.txt

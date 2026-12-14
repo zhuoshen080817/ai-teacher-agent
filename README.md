@@ -194,7 +194,83 @@ npm run dev
 VITE_API_BASE_URL=http://127.0.0.1:8080
 ```
 
-修改后需重启 Vite。后端 CORS 默认只允许 `http://localhost:5173` 与 `http://127.0.0.1:5173`，若前端换端口，请同步修改 `backend/app/config.py` 的 `CORS_ORIGINS`。
+修改后需重启 Vite。后端 CORS 默认只允许 `http://localhost:4000` / `http://127.0.0.1:4000` 与 `http://localhost:8080` / `http://127.0.0.1:8080`（单端口同源托管无需跨源）；若另行指定前端端口或域名，请通过 `CORS_ORIGINS` 环境变量追加。
+
+## 零服务器公网部署（Render 免费 Docker + 外部免费 PostgreSQL）
+
+> **安全警示（必读）**：在 Phase 4 `ACCESS_TOKEN` 访问门禁启用前，本服务尚无登录与接口鉴权机制。**切勿长期公开分发公网地址！** 仅限本人临时使用或演示验证，使用完毕建议在 Render 控制台暂停（Suspend）服务，防止 API 额度被恶意消耗或笔记数据暴露。
+
+仓库根目录已提供多阶段 `Dockerfile`、`.dockerignore`、`render.yaml`（Render Blueprint 一键部署）与本地验证用 `docker-compose.yml`。后端单端口同源托管前端构建产物（`frontend/dist`）与全部 `/api/*` 接口，并通过 `GET /api/health` 提供健康检查。
+
+### 第 1 步：准备外部免费持久化 PostgreSQL
+
+Render 免费 Docker 容器在休眠或重新部署时会清空本地临时磁盘，因此**必须**绑定外部持久化 PostgreSQL（不可依赖容器内 SQLite）。
+
+- **方案 A：Supabase PostgreSQL（必看避坑）**
+  - 在 Supabase 项目进入 **Connect → Connection Pooler**，**务必复制 Supavisor Session Pooler（端口 `5432`，IPv4，附带 `?sslmode=require`）** 连接串，形如：
+    ```text
+    postgresql://postgres.<project-ref>:<password>@aws-0-<region>.pooler.supabase.com:5432/postgres?sslmode=require
+    ```
+  - **为什么不能用 Direct Connection（直连）？** Render 免费容器当前**不支持出站 IPv6**，而 Supabase 默认直连域名仅解析 IPv6，会直接报错 `Network is unreachable`。
+  - **为什么不能用端口 `6543`（Transaction Pooler）？** `6543` 事务池模式不支持预编译语句与会话级状态，会与 SQLAlchemy 连接池冲突；**必须使用 `5432` Session Pooler**。
+- **方案 B：Neon PostgreSQL（零坑备选）**
+  - 注册 [Neon](https://neon.tech) 免费实例，默认提供 IPv4 公网连接串且自带 `?sslmode=require`，复制即可直接使用，无需额外切换端口：
+    ```text
+    postgresql://<user>:<password>@<endpoint>.neon.tech/<dbname>?sslmode=require
+    ```
+
+> 后端 `backend/app/config.py` 会自动将 `postgres://` 与 `postgresql://` 规范化为 `postgresql+psycopg2://`，并 100% 原样保留 `?sslmode=require` 等查询参数。
+
+### 第 2 步：在 Render 使用 Blueprint 一键部署
+
+1. 将代码推送到 GitHub / GitLab 仓库。
+2. 登录 [Render](https://render.com) → 点击 **New + → Blueprint** → 关联本仓库，Render 会自动读取根目录 [`render.yaml`](./render.yaml)。
+3. 在创建页面手动填入标记为 `sync: false` 的敏感环境变量（绝不要写入仓库文件）：
+   - `DATABASE_URL`：第 1 步获取的外部 PostgreSQL 连接串（必须包含 `?sslmode=require`）
+   - `GEMINI_API_KEY`：Google Gemini API Key（占位填写你自己的真实 Key）
+   - `DEEPSEEK_API_KEY`：DeepSeek API Key
+   - `DASHSCOPE_API_KEY`：阿里云百炼 DashScope API Key（用于 ASR / TTS / 视觉兜底）
+   - `CORS_ORIGINS`（可选）：单端口同源访问可留空；若前后端分离部署再填写前端完整域名
+4. `render.yaml` 与 `Dockerfile` 已内置 512 MB 免费容器防 OOM 护栏，无需手动调整：
+   - 镜像启动命令锁死单进程 `--workers 1`，动态绑定 `$PORT`；
+   - `ASR_MAX_WORKERS=2` 限制长音频并发转写内存峰值；
+   - `MAX_UPLOAD_MB=85` 限制单次非分片请求体积（安全低于云代理 100 MB 红线），页面上传默认走 4 MB 分片流式落盘；
+   - `healthCheckPath: /api/health` 自动完成存活探活。
+5. 构建完成后访问 `https://<你的服务名>.onrender.com/api/health` 返回 `{"status":"ok",...}`，访问根路径 `/` 即可打开完整前端工作台。
+
+### 第 3 步：本地 Docker 模拟验证（可选）
+
+若本机已安装并启动 Docker Desktop，可在仓库根目录用 512 MB 内存上限本地模拟 Render 容器环境：
+
+```powershell
+# 如需经宿主机代理访问外部模型，先在当前 PowerShell 窗口设置代理变量（不写入仓库）
+# $env:HTTP_PROXY="http://host.docker.internal:7890"
+# $env:HTTPS_PROXY="http://host.docker.internal:7890"
+# $env:NO_PROXY="localhost,127.0.0.1,.aliyuncs.com"
+
+docker compose up --build
+```
+
+启动后访问 `http://127.0.0.1:8080` 与 `http://127.0.0.1:8080/api/health` 即可验证。
+
+### 临时备选：Cloudflare Tunnel 本机公网穿透
+
+若仅需临时在手机或外部设备访问本机运行的工作台，可先构建前端并在本机单端口启动后端：
+
+```powershell
+cd frontend
+npm.cmd run build
+cd ..\backend
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8080
+```
+
+随后在另一终端使用已安装的 `cloudflared` 建立临时隧道：
+
+```powershell
+cloudflared tunnel --url http://127.0.0.1:8080
+```
+
+> **安全警示**：**在 Phase 4 `ACCESS_TOKEN` 门禁未上线前，禁止长期公开分发 Cloudflare Tunnel 或 Render 公网链接**；临时体验结束后请立即按 `Ctrl+C` 关闭隧道或暂停云服务。
 
 ## API 一览
 

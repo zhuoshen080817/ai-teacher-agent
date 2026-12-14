@@ -16,12 +16,15 @@ from unittest.mock import MagicMock, patch
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import event, inspect, text
+from sqlalchemy.engine.url import make_url
+from sqlalchemy.orm import sessionmaker
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 from app import config, database  # noqa: E402
+from app.api.routes import upload as upload_route  # noqa: E402
 from app.main import mount_frontend_spa, reject_path_traversal_middleware  # noqa: E402
 from app.services import audio_processing  # noqa: E402
 
@@ -134,6 +137,71 @@ class DatabaseDialectCompatibilityTestCase(unittest.TestCase):
                         pg_engine, "connect", database._configure_sqlite_pragma
                     )
                 )
+            finally:
+                pg_engine.dispose()
+
+    def test_postgres_url_preserves_sslmode_and_all_query_params(self) -> None:
+        """云端 PostgreSQL 连接串规范化时必须 100% 完整保留 sslmode=require 及其他 query 参数。"""
+        cases = [
+            (
+                "postgres://user:SecRet!@aws-0-ap.pooler.supabase.com:5432/postgres?sslmode=require",
+                "postgresql+psycopg2://user:SecRet!@aws-0-ap.pooler.supabase.com:5432/postgres?sslmode=require",
+                {"sslmode": "require"},
+            ),
+            (
+                "postgresql://user:Pass123@ep-demo.neon.tech:5432/neondb?sslmode=require&connect_timeout=10&application_name=ai-teacher",
+                "postgresql+psycopg2://user:Pass123@ep-demo.neon.tech:5432/neondb?sslmode=require&connect_timeout=10&application_name=ai-teacher",
+                {
+                    "sslmode": "require",
+                    "connect_timeout": "10",
+                    "application_name": "ai-teacher",
+                },
+            ),
+            (
+                "POSTGRES://user:Pass123@host:5432/db?sslmode=require&channel_binding=require",
+                "postgresql+psycopg2://user:Pass123@host:5432/db?sslmode=require&channel_binding=require",
+                {"sslmode": "require", "channel_binding": "require"},
+            ),
+            (
+                "postgresql+psycopg2://user:Pass123@host:5432/db?sslmode=require&options=-csearch_path%3Dpublic",
+                "postgresql+psycopg2://user:Pass123@host:5432/db?sslmode=require&options=-csearch_path%3Dpublic",
+                {"sslmode": "require", "options": "-csearch_path=public"},
+            ),
+        ]
+
+        for raw, expected, expected_query in cases:
+            normalized, kwargs = database.build_engine_kwargs(raw)
+            self.assertEqual(normalized, expected)
+            self.assertNotIn("connect_args", kwargs)
+            self.assertTrue(kwargs.get("pool_pre_ping"))
+
+            parsed = make_url(normalized)
+            self.assertEqual(parsed.drivername, "postgresql+psycopg2")
+            for key, value in expected_query.items():
+                self.assertEqual(parsed.query.get(key), value)
+
+        # 验证经 create_db_engine 透传给 SQLAlchemy create_engine 时 query 参数无丢失
+        sample_url = (
+            "postgres://user:pass@aws-0-ap.pooler.supabase.com:5432/postgres"
+            "?sslmode=require&connect_timeout=10"
+        )
+        fake_engine = MagicMock()
+        with patch(
+            "app.database.create_engine", return_value=fake_engine
+        ) as mock_create:
+            database.create_db_engine(sample_url)
+            called_url = mock_create.call_args.args[0]
+            self.assertIn("sslmode=require", called_url)
+            self.assertIn("connect_timeout=10", called_url)
+            parsed_called = make_url(called_url)
+            self.assertEqual(parsed_called.query.get("sslmode"), "require")
+            self.assertEqual(parsed_called.query.get("connect_timeout"), "10")
+
+        if importlib.util.find_spec("psycopg2") is not None:
+            pg_engine = database.create_db_engine(sample_url)
+            try:
+                self.assertEqual(pg_engine.url.query.get("sslmode"), "require")
+                self.assertEqual(pg_engine.url.query.get("connect_timeout"), "10")
             finally:
                 pg_engine.dispose()
 
@@ -354,6 +422,214 @@ class SpaHostingAndSecurityTestCase(unittest.TestCase):
                     res.headers["content-type"].split(";")[0],
                     "application/json",
                 )
+
+
+class UploadMemoryAndSizeGuardrailsTestCase(unittest.TestCase):
+    """512 MB 容器上传流式写盘与体积上限护栏离线测试。"""
+
+    def _build_upload_client(
+        self,
+        tmp_dir: str,
+    ) -> tuple[FastAPI, Path, object]:
+        base_dir = Path(tmp_dir)
+        upload_dir = base_dir / "app" / "uploads"
+        upload_dir.mkdir(parents=True, exist_ok=True)
+        db_url = f"sqlite:///{(base_dir / 'test_upload.db').as_posix()}"
+        test_engine = database.create_db_engine(db_url)
+        database.Base.metadata.create_all(bind=test_engine)
+        session_factory = sessionmaker(
+            bind=test_engine, autocommit=False, autoflush=False
+        )
+
+        def override_get_db():
+            db = session_factory()
+            try:
+                yield db
+            finally:
+                db.close()
+
+        test_app = FastAPI()
+        test_app.include_router(upload_route.router, prefix="/api")
+        test_app.dependency_overrides[upload_route.get_db] = override_get_db
+        return test_app, base_dir, test_engine
+
+    def test_chunk_size_stays_safely_below_cloud_proxy_limit(self) -> None:
+        """单分片大小必须处于低内存安全区间（<= 8MB），远低于 100MB 云代理红线。"""
+        self.assertLessEqual(upload_route.UPLOAD_CHUNK_SIZE, 8 * 1024 * 1024)
+        self.assertGreaterEqual(upload_route.UPLOAD_CHUNK_SIZE, 1024 * 1024)
+        self.assertLessEqual(config.settings.MAX_UPLOAD_MB, 95)
+
+    def test_chunk_streaming_upload_merge_and_oversized_stream_abort(self) -> None:
+        """分片上传全程流式写盘：正常分片合并字节一致，超长分片熔断 413 且无临时残留。"""
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            test_app, base_dir, test_engine = self._build_upload_client(tmp_dir)
+            upload_dir = base_dir / "app" / "uploads"
+            chunk_root = upload_dir / ".chunks"
+            try:
+                with patch.object(config.settings, "BASE_DIR", base_dir), patch.object(
+                    config.settings, "UPLOAD_DIR", upload_dir
+                ), patch.object(
+                    upload_route, "CHUNK_ROOT", chunk_root
+                ), patch.object(
+                    upload_route, "UPLOAD_CHUNK_SIZE", 512
+                ):
+                    payload = b"A" * 512 + b"B" * 300
+                    with TestClient(test_app) as client:
+                        init_res = client.post(
+                            "/api/upload/chunk/init",
+                            json={"filename": "lecture.mp3", "size": len(payload)},
+                        )
+                        self.assertEqual(init_res.status_code, 200)
+                        init_data = init_res.json()
+                        upload_id = init_data["upload_id"]
+                        self.assertEqual(init_data["total_chunks"], 2)
+
+                        # 异常态：发送大于预期长度的分片体（不带 Content-Length 模拟 chunked 灌流）
+                        def oversized_stream():
+                            yield b"X" * 400
+                            yield b"Y" * 300
+
+                        bad_res = client.post(
+                            f"/api/upload/chunk/{upload_id}/part/0",
+                            content=oversized_stream(),
+                        )
+                        self.assertEqual(bad_res.status_code, 413)
+                        self.assertIn("分片大小", bad_res.json()["detail"])
+                        session_dir = chunk_root / upload_id
+                        self.assertEqual(list(session_dir.glob("*.tmp")), [])
+
+                        # 正常态：两个分片流式写盘并合并
+                        res0 = client.post(
+                            f"/api/upload/chunk/{upload_id}/part/0",
+                            content=payload[:512],
+                        )
+                        self.assertEqual(res0.status_code, 200)
+                        res1 = client.post(
+                            f"/api/upload/chunk/{upload_id}/part/1",
+                            content=payload[512:],
+                        )
+                        self.assertEqual(res1.status_code, 200)
+
+                        comp_res = client.post(
+                            f"/api/upload/chunk/{upload_id}/complete"
+                        )
+                        self.assertEqual(comp_res.status_code, 200)
+                        stored_path = base_dir / comp_res.json()["stored_path"]
+                        self.assertEqual(stored_path.read_bytes(), payload)
+            finally:
+                test_engine.dispose()
+
+    def test_direct_audio_upload_enforces_max_upload_mb_and_cleans_files(self) -> None:
+        """非分片直传 /api/upload 单文件或累计体积超过 MAX_DIRECT_UPLOAD_SIZE 返回 413 中文提示并清理落盘文件。"""
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            test_app, base_dir, test_engine = self._build_upload_client(tmp_dir)
+            upload_dir = base_dir / "app" / "uploads"
+            try:
+                with patch.object(config.settings, "BASE_DIR", base_dir), patch.object(
+                    config.settings, "UPLOAD_DIR", upload_dir
+                ), patch.object(
+                    config.settings, "MAX_DIRECT_UPLOAD_SIZE", 1024
+                ), patch.object(
+                    upload_route, "process_audio_task"
+                ), patch.object(
+                    upload_route, "generate_mindmap_task"
+                ):
+                    with TestClient(test_app) as client:
+                        # 1) 单文件超过直传上限 -> 413 中文提示，且无残留音频文件
+                        over_res = client.post(
+                            "/api/upload",
+                            files=[("files", ("big.mp3", b"1" * 1500, "audio/mpeg"))],
+                        )
+                        self.assertEqual(over_res.status_code, 413)
+                        detail = over_res.json()["detail"]
+                        self.assertIn("分片上传", detail)
+                        self.assertEqual(list(upload_dir.glob("*.mp3")), [])
+
+                        # 2) 多文件单文件未超，但合计超过直传上限 -> 413 且第一个已保存文件被清理
+                        combo_res = client.post(
+                            "/api/upload",
+                            files=[
+                                ("files", ("part1.mp3", b"1" * 700, "audio/mpeg")),
+                                ("files", ("part2.mp3", b"2" * 700, "audio/mpeg")),
+                            ],
+                        )
+                        self.assertEqual(combo_res.status_code, 413)
+                        self.assertIn("分片上传", combo_res.json()["detail"])
+                        self.assertEqual(list(upload_dir.glob("*.mp3")), [])
+
+                        # 3) 正常小文件直传成功
+                        ok_res = client.post(
+                            "/api/upload",
+                            files=[("files", ("ok.mp3", b"1" * 500, "audio/mpeg"))],
+                        )
+                        self.assertEqual(ok_res.status_code, 200)
+                        self.assertEqual(ok_res.json()["file_count"], 1)
+            finally:
+                test_engine.dispose()
+
+    def test_direct_and_chunked_ppt_use_path_parser_without_loading_whole_bytes(self) -> None:
+        """课件直传与分片 finalize 均按磁盘路径解析，零整文件 read_bytes，且直传遵守体积上限。"""
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            test_app, base_dir, test_engine = self._build_upload_client(tmp_dir)
+            upload_dir = base_dir / "app" / "uploads"
+            chunk_root = upload_dir / ".chunks"
+            try:
+                with patch.object(config.settings, "BASE_DIR", base_dir), patch.object(
+                    config.settings, "UPLOAD_DIR", upload_dir
+                ), patch.object(
+                    upload_route, "CHUNK_ROOT", chunk_root
+                ), patch.object(
+                    config.settings, "MAX_DIRECT_UPLOAD_SIZE", 1024
+                ), patch.object(
+                    upload_route,
+                    "extract_courseware_text_from_path",
+                    return_value="## 第 1 页\n指针与内存",
+                ) as mock_parse_path:
+                    with TestClient(test_app) as client:
+                        # 1) 直传课件超过上限 -> 413 且无残留临时文件
+                        over_ppt = client.post(
+                            "/api/upload_ppt",
+                            files={"file": ("huge.pptx", b"P" * 1500, "application/octet-stream")},
+                        )
+                        self.assertEqual(over_ppt.status_code, 413)
+                        self.assertIn("分片上传", over_ppt.json()["detail"])
+                        self.assertEqual(list(upload_dir.glob("ppt_direct_*")), [])
+
+                        # 2) 直传正常课件 -> 流式落盘 + 路径解析 + 清理临时文件
+                        ok_ppt = client.post(
+                            "/api/upload_ppt",
+                            files={"file": ("lesson.pptx", b"P" * 512, "application/octet-stream")},
+                        )
+                        self.assertEqual(ok_ppt.status_code, 200)
+                        self.assertGreater(ok_ppt.json()["ppt_chars"], 0)
+                        self.assertEqual(list(upload_dir.glob("ppt_direct_*")), [])
+                        self.assertEqual(mock_parse_path.call_count, 1)
+
+                        # 3) 分片课件 finalize -> 走路径解析，不调用 Path.read_bytes
+                        init_res = client.post(
+                            "/api/upload/chunk/init",
+                            json={"filename": "slides.pdf", "size": 400},
+                        )
+                        upload_id = init_res.json()["upload_id"]
+                        client.post(
+                            f"/api/upload/chunk/{upload_id}/part/0",
+                            content=b"%PDF-1.4" + b"0" * 392,
+                        )
+                        client.post(f"/api/upload/chunk/{upload_id}/complete")
+
+                        with patch.object(
+                            Path,
+                            "read_bytes",
+                            side_effect=AssertionError("不得整文件 read_bytes 载入内存"),
+                        ):
+                            fin_res = client.post(
+                                "/api/upload_ppt/finalize",
+                                json={"upload_id": upload_id, "subject": "高数"},
+                            )
+                        self.assertEqual(fin_res.status_code, 200)
+                        self.assertEqual(mock_parse_path.call_count, 2)
+            finally:
+                test_engine.dispose()
 
 
 if __name__ == "__main__":

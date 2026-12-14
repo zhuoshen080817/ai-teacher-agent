@@ -1,0 +1,37 @@
+services:
+  ai-teacher-agent:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: ai-teacher-agent:local
+    container_name: ai-teacher-agent
+    ports:
+      - "${PORT:-8080}:8080"
+    env_file:
+      - ./backend/.env
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "8080"
+      ASR_MAX_WORKERS: "${ASR_MAX_WORKERS:-2}"
+      MAX_UPLOAD_MB: "${MAX_UPLOAD_MB:-85}"
+      # 本机如需经代理访问外部大模型，可在宿主机设置以下环境变量后透传进容器：
+      # HTTP_PROXY=http://host.docker.internal:7890
+      # HTTPS_PROXY=http://host.docker.internal:7890
+      # NO_PROXY=localhost,127.0.0.1,.aliyuncs.com
+      HTTP_PROXY: "${HTTP_PROXY:-}"
+      HTTPS_PROXY: "${HTTPS_PROXY:-}"
+      NO_PROXY: "${NO_PROXY:-localhost,127.0.0.1,.aliyuncs.com}"
+    mem_limit: 512m
+    restart: unless-stopped
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/health', timeout=5)",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s

@@ -55,6 +55,16 @@ interface UploadSession {
   totalChunks: number
 }
 
+class HttpUploadError extends Error {
+  readonly status: number
+
+  constructor(status: number, message: string) {
+    super(message)
+    this.name = 'HttpUploadError'
+    this.status = status
+  }
+}
+
 function delay(ms: number) {
   return new Promise((resolve) => window.setTimeout(resolve, ms))
 }
@@ -63,6 +73,19 @@ function errorDetail(data: unknown, fallback: string) {
   if (data && typeof data === 'object' && 'detail' in data) {
     const detail = (data as ErrorPayload).detail
     if (typeof detail === 'string' && detail.trim()) return detail
+  }
+  return fallback
+}
+
+function formatUploadHttpError(
+  status: number,
+  data: unknown,
+  fallback: string,
+) {
+  const detail = errorDetail(data, '')
+  if (detail) return detail
+  if (status === 413) {
+    return '上传文件或单次请求体积超过服务器限制（HTTP 413），请改用分片上传或先压缩音频/课件后再试'
   }
   return fallback
 }
@@ -82,7 +105,10 @@ async function postJson<T>(path: string, body?: unknown): Promise<T> {
   }
 
   if (!response.ok) {
-    throw new Error(errorDetail(data, `HTTP ${response.status}`))
+    throw new HttpUploadError(
+      response.status,
+      formatUploadHttpError(response.status, data, `请求失败（HTTP ${response.status}）`),
+    )
   }
   return data as T
 }
@@ -146,7 +172,16 @@ function uploadChunkOnce(
         return
       }
 
-      reject(new Error(errorDetail(data, `分片上传失败（HTTP ${xhr.status}）`)))
+      reject(
+        new HttpUploadError(
+          xhr.status,
+          formatUploadHttpError(
+            xhr.status,
+            data,
+            `分片上传失败（HTTP ${xhr.status}）`,
+          ),
+        ),
+      )
     }
 
     xhr.onerror = () => reject(new Error('网络异常，分片上传失败'))
@@ -176,6 +211,16 @@ async function uploadChunkWithRetry(
       return
     } catch (error) {
       lastError = error
+      // 413 / 400 等客户端明确错误不重复重试，立即把清晰提示交给页面展示
+      if (
+        error instanceof HttpUploadError &&
+        error.status >= 400 &&
+        error.status < 500 &&
+        error.status !== 408 &&
+        error.status !== 429
+      ) {
+        throw error
+      }
     }
   }
 
@@ -328,7 +373,12 @@ export function uploadFormData<T>(
         return
       }
 
-      reject(new Error(errorDetail(data, `HTTP ${xhr.status}`)))
+      reject(
+        new HttpUploadError(
+          xhr.status,
+          formatUploadHttpError(xhr.status, data, `上传失败（HTTP ${xhr.status}）`),
+        ),
+      )
     }
 
     xhr.onerror = () => reject(new Error('网络异常，上传失败，请检查后端是否在运行'))

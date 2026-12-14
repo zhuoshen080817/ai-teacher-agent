@@ -1,0 +1,40 @@
+services:
+  - type: web
+    name: ai-teacher-agent
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: HOST
+        value: "0.0.0.0"
+      - key: ASR_MAX_WORKERS
+        value: "2"
+      - key: ASR_CHUNK_MAX_RETRIES
+        value: "2"
+      - key: MAX_UPLOAD_MB
+        value: "85"
+      - key: LLM_PROVIDER
+        value: "gemini"
+      - key: GEMINI_MODEL
+        value: "gemini-4-hydrogen"
+      - key: DEEPSEEK_MODEL
+        value: "deepseek-chat"
+      - key: ASR_MODEL
+        value: "paraformer-v2"
+      - key: LLM_FALLBACK_ENABLED
+        value: "true"
+      - key: FAST_LLM_PROVIDER
+        value: "auto"
+      - key: DATABASE_URL
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: DEEPSEEK_API_KEY
+        sync: false
+      - key: DASHSCOPE_API_KEY
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false

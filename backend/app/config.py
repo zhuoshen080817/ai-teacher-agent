@@ -60,16 +60,17 @@ def normalize_database_url(
     """规范化数据库连接串。
 
     - 未配置或为空白时回退本地 SQLite；
-    - 云端常见的 `postgres://` 与未指定驱动的 `postgresql://` 统一规范为
-      `postgresql+psycopg2://`；
+    - 云端常见的 `postgres://` 与未指定驱动的 `postgresql://`（兼容大小写）统一规范为
+      `postgresql+psycopg2://`，并 100% 原样保留 `?sslmode=require` 等全部查询参数；
     - 已显式指定驱动（如 `postgresql+psycopg2://`）或 SQLite 连接串原样保留。
     """
     cleaned = (raw_url or "").strip()
     if not cleaned:
         return default_sqlite_url(base_dir)
-    if cleaned.startswith("postgres://"):
+    lowered = cleaned.lower()
+    if lowered.startswith("postgres://"):
         return "postgresql+psycopg2://" + cleaned[len("postgres://") :]
-    if cleaned.startswith("postgresql://"):
+    if lowered.startswith("postgresql://"):
         return "postgresql+psycopg2://" + cleaned[len("postgresql://") :]
     return cleaned
 
@@ -216,8 +217,11 @@ class Settings:
 
     # 上传音频的存储目录
     UPLOAD_DIR: Path = BASE_DIR / "app" / "uploads"
-    # 单文件上限，默认 1.5GB，可通过环境变量 MAX_UPLOAD_SIZE_MB 调整
+    # 单文件总大小上限（分片合并后），默认 1.5GB，可通过环境变量 MAX_UPLOAD_SIZE_MB 调整
     MAX_UPLOAD_SIZE: int = _parse_int_env("MAX_UPLOAD_SIZE_MB", 1536, minimum=1) * 1024 * 1024
+    # 单次非分片直传请求上限，默认 85MB（安全低于 Render / Cloudflare 100MB 代理红线）
+    MAX_UPLOAD_MB: int = _parse_int_env("MAX_UPLOAD_MB", 85, minimum=1)
+    MAX_DIRECT_UPLOAD_SIZE: int = MAX_UPLOAD_MB * 1024 * 1024
 
     # 数据库连接串：未设置时回退本地 SQLite；配置 Postgres 时自动规范为 postgresql+psycopg2://
     DATABASE_URL: str = normalize_database_url(os.getenv("DATABASE_URL"), base_dir=BASE_DIR)

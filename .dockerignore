@@ -1,0 +1,59 @@
+# Git & VCS
+.git
+.gitignore
+
+# Secrets & environment files (never enter build context; keep .env.example)
+.env
+.env.*
+**/.env
+**/.env.*
+!**/.env.example
+
+# Backups & handoff reports
+*.bak_*
+**/*.bak_*
+*.db.bak
+**/*.db.bak
+handoff_*_report.txt
+**/handoff_*_report.txt
+
+# Local databases & SQLite journals
+*.db
+**/*.db
+*.db-wal
+**/*.db-wal
+*.db-shm
+**/*.db-shm
+*.sqlite
+**/*.sqlite
+*.sqlite*
+**/*.sqlite*
+
+# Python virtualenvs & caches
+backend/.venv
+.venv
+venv
+**/__pycache__
+**/*.py[cod]
+**/*$py.class
+.pytest_cache
+backend/_tmp_*.py
+
+# Node / Frontend caches & local dist (rebuilt cleanly in Stage 1)
+frontend/node_modules
+**/node_modules
+frontend/dist
+frontend/dist-ssr
+
+# Windows-only binaries & local uploaded media
+backend/bin/*.exe
+backend/app/uploads/*
+!backend/app/uploads/.gitkeep
+
+# Non-runtime directories & local documents
+dsh-integration
+docs
+*.docx
+*.pdf
+.DS_Store
+Thumbs.db
