@@ -65,6 +65,13 @@ import {
   pickLine,
 } from './lib/teacherLines'
 import { API_BASE_URL } from './lib/apiBase'
+import {
+  apiFetch,
+  fetchAuthStatus,
+  logoutAccessSession,
+  onUnauthorized,
+} from './lib/auth'
+import AccessGate from './components/AccessGate'
 import { prefetchTts, setTtsSpeed } from './lib/tts'
 import { uploadApiJson, uploadFilesInChunks } from './lib/upload'
 import type { UploadProgress } from './lib/upload'
@@ -778,7 +785,12 @@ function StatusBadge({ status }: { status: string }) {
   )
 }
 
-function App() {
+interface WorkspaceAppProps {
+  authRequired: boolean
+  onLock: () => void
+}
+
+function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
   const [status, setStatus] = useState<ConnectionStatus>('loading')
   const [errorMessage, setErrorMessage] = useState('')
 
@@ -1046,7 +1058,7 @@ function App() {
   const isLiveActive = isLiveActiveState(liveState)
 
   async function fetchHealth(signal?: AbortSignal) {
-    const response = await fetch(`${API_BASE_URL}/api/health`, { signal })
+    const response = await apiFetch(`${API_BASE_URL}/api/health`, { signal })
     if (!response.ok) {
       throw new Error(`HTTP ${response.status}`)
     }
@@ -1093,7 +1105,7 @@ function App() {
 
     async function loadTtsInfo() {
       try {
-        const response = await fetch(`${API_BASE_URL}/api/tts/info`)
+        const response = await apiFetch(`${API_BASE_URL}/api/tts/info`)
         if (!response.ok) return
 
         const data = (await response.json()) as TtsInfo
@@ -1113,7 +1125,7 @@ function App() {
   }, [])
 
   async function fetchHistoryTasks(signal?: AbortSignal) {
-    const response = await fetch(`${API_BASE_URL}/api/tasks?limit=20`, {
+    const response = await apiFetch(`${API_BASE_URL}/api/tasks?limit=20`, {
       signal,
     })
     const data = (await response.json()) as
@@ -1427,7 +1439,7 @@ function App() {
 
     const timer = setInterval(async () => {
       try {
-        const response = await fetch(`${API_BASE_URL}/api/task/${taskId}`, {
+        const response = await apiFetch(`${API_BASE_URL}/api/task/${taskId}`, {
           signal: controller.signal,
         })
         const data = (await response.json()) as TaskDetail
@@ -1845,7 +1857,7 @@ function App() {
   async function loadFolders() {
     setFoldersLoading(true)
     try {
-      const response = await fetch(`${API_BASE_URL}/api/folders`)
+      const response = await apiFetch(`${API_BASE_URL}/api/folders`)
       if (!response.ok) return
       const data = (await response.json()) as {
         folders?: FolderRecord[]
@@ -1877,7 +1889,7 @@ function App() {
     setWrongLoading(true)
     setWrongError('')
     try {
-      const response = await fetch(`${API_BASE_URL}/api/wrong_questions`)
+      const response = await apiFetch(`${API_BASE_URL}/api/wrong_questions`)
       const data = (await response.json()) as
         | WrongQuestionRecord[]
         | { detail?: string }
@@ -1918,7 +1930,7 @@ function App() {
     void loadFolders()
 
     try {
-      const response = await fetch(`${API_BASE_URL}/api/favorites`)
+      const response = await apiFetch(`${API_BASE_URL}/api/favorites`)
       const data = (await response.json()) as
         | FavoriteItem[]
         | { detail?: string }
@@ -1962,7 +1974,7 @@ function App() {
     },
   ) {
     try {
-      const response = await fetch(
+      const response = await apiFetch(
         `${API_BASE_URL}/api/favorites/${favoriteId}`,
         {
           method: 'PATCH',
@@ -2000,7 +2012,7 @@ function App() {
 
   async function removeFavorite(favoriteId: string) {
     try {
-      const response = await fetch(
+      const response = await apiFetch(
         `${API_BASE_URL}/api/favorites/${favoriteId}`,
         { method: 'DELETE' },
       )
@@ -2126,7 +2138,7 @@ function App() {
     })
 
     try {
-      const response = await fetch(`${API_BASE_URL}/api/teacher_remedial`, {
+      const response = await apiFetch(`${API_BASE_URL}/api/teacher_remedial`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -2469,7 +2481,7 @@ function App() {
     ])
 
     try {
-      await fetch(
+      await apiFetch(
         `${API_BASE_URL}/api/tasks/${taskId ?? 0}/wrong_questions`,
         {
           method: 'POST',
@@ -2657,7 +2669,7 @@ function App() {
             : quiz.explanation_guess
 
       try {
-        const resp = await fetch(`${API_BASE_URL}/api/quiz_feedback`, {
+        const resp = await apiFetch(`${API_BASE_URL}/api/quiz_feedback`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(requestPayload),
@@ -2842,7 +2854,7 @@ function App() {
 
       // 降级回同步接口，避免浏览器代理拦截 SSE 时中断
       try {
-        const response = await fetch(`${API_BASE_URL}/api/explain_again`, {
+        const response = await apiFetch(`${API_BASE_URL}/api/explain_again`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload),
@@ -2955,7 +2967,7 @@ function App() {
   }
 
   async function requestTeacherAnswer(question: string, context: string) {
-    const response = await fetch(`${API_BASE_URL}/api/ask_teacher`, {
+    const response = await apiFetch(`${API_BASE_URL}/api/ask_teacher`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -3000,7 +3012,7 @@ function App() {
         : pickLine(RESUME_CUE_FALLBACKS)
 
     try {
-      const response = await fetch(`${API_BASE_URL}/api/teacher_cue`, {
+      const response = await apiFetch(`${API_BASE_URL}/api/teacher_cue`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -3655,7 +3667,7 @@ function App() {
     try {
       if (targetId !== null && targetId > 0) {
         try {
-          await fetch(`${API_BASE_URL}/api/task/${targetId}/cancel`, {
+          await apiFetch(`${API_BASE_URL}/api/task/${targetId}/cancel`, {
             method: 'POST',
           })
         } catch {
@@ -3675,7 +3687,7 @@ function App() {
     if (retryingTaskId === targetTaskId) return
     setRetryingTaskId(targetTaskId)
     try {
-      const response = await fetch(
+      const response = await apiFetch(
         `${API_BASE_URL}/api/task/${targetTaskId}/retry`,
         { method: 'POST' },
       )
@@ -3727,7 +3739,7 @@ function App() {
     setAsrSummary(null)
 
     try {
-      const response = await fetch(`${API_BASE_URL}/api/task/${id}`)
+      const response = await apiFetch(`${API_BASE_URL}/api/task/${id}`)
       const data = (await response.json()) as TaskDetail
 
       if (!response.ok) {
@@ -3780,7 +3792,7 @@ function App() {
     setMockLoading(true)
 
     try {
-      const response = await fetch(`${API_BASE_URL}/api/mock_task`)
+      const response = await apiFetch(`${API_BASE_URL}/api/mock_task`)
       const data = (await response.json()) as TaskDetail
 
       if (!response.ok) {
@@ -3885,7 +3897,7 @@ function App() {
     }))
 
     try {
-      const response = await fetch(`${API_BASE_URL}/api/companion_chat`, {
+      const response = await apiFetch(`${API_BASE_URL}/api/companion_chat`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -4032,6 +4044,8 @@ function App() {
         }}
         canOpenMindmap={taskId !== null}
         isFocusDimmed={isFocusDimmed}
+        authRequired={authRequired}
+        onLock={onLock}
         onNotify={showToast}
       />
 
@@ -4562,6 +4576,8 @@ function App() {
                   onReferenceAudioChange={setReferenceAudio}
                   onChangeTtsSpeed={changeTtsSpeed}
                   dimmedByDrawer={notesDrawerOpen}
+                  authRequired={authRequired}
+                  onLock={onLock}
                 />
 
                 <NotesDrawer
@@ -4883,6 +4899,110 @@ function App() {
       />
     </main>
   )
+}
+
+type AuthGatePhase = 'checking' | 'locked' | 'ready' | 'error'
+
+function App() {
+  const [authPhase, setAuthPhase] = useState<AuthGatePhase>('checking')
+  const [authRequired, setAuthRequired] = useState(false)
+  const [gateNotice, setGateNotice] = useState('')
+  const [statusError, setStatusError] = useState('')
+  const [retryTick, setRetryTick] = useState(0)
+
+  useEffect(() => {
+    const controller = new AbortController()
+
+    fetchAuthStatus(controller.signal)
+      .then((info) => {
+        if (controller.signal.aborted) return
+        setAuthRequired(info.auth_required)
+        if (info.auth_required && !info.authenticated) {
+          setAuthPhase('locked')
+        } else {
+          setGateNotice('')
+          setAuthPhase('ready')
+        }
+      })
+      .catch((error: unknown) => {
+        if (controller.signal.aborted) return
+        setStatusError(
+          error instanceof Error ? error.message : '无法连接后端服务',
+        )
+        setAuthPhase('error')
+      })
+
+    return () => controller.abort()
+  }, [retryTick])
+
+  useEffect(() => {
+    return onUnauthorized(() => {
+      audioBus.stopAll()
+      setAuthRequired(true)
+      setGateNotice('登录会话已失效，请重新输入访问口令')
+      setAuthPhase('locked')
+    })
+  }, [])
+
+  function handleLock() {
+    audioBus.stopAll()
+    void logoutAccessSession()
+    setGateNotice('已安全锁定工作台')
+    setAuthPhase('locked')
+  }
+
+  if (authPhase === 'checking') {
+    return (
+      <main className="flex min-h-[100dvh] w-full flex-col items-center justify-center bg-canvas px-4 text-fg-2">
+        <div className="flex items-center gap-2.5 text-ui text-fg-3">
+          <span className="breathe-dot" aria-hidden="true" />
+          <span>正在检查访问权限…</span>
+        </div>
+      </main>
+    )
+  }
+
+  if (authPhase === 'error') {
+    return (
+      <main className="flex min-h-[100dvh] w-full flex-col items-center justify-center bg-canvas px-4 py-8 text-fg-1">
+        <section className="w-full max-w-sm rounded-lg border border-line-subtle bg-stage p-6 shadow-e2">
+          <div className="flex items-center gap-2.5 text-danger">
+            <Icon name="alert" className="h-5 w-5" />
+            <h1 className="text-read font-semibold text-fg-1">后端服务暂不可达</h1>
+          </div>
+          <p className="mt-3 text-body text-fg-2">
+            {statusError || '正在等待服务就绪，云容器首次冷启动通常需要数秒。'}
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              setAuthPhase('checking')
+              setStatusError('')
+              setRetryTick((tick) => tick + 1)
+            }}
+            className="mt-5 flex min-h-[44px] w-full cursor-pointer items-center justify-center rounded-sm bg-accent px-4 py-2.5 text-ui font-semibold text-on-accent transition-colors hover:bg-accent-hover active:bg-accent-press"
+          >
+            重新连接
+          </button>
+        </section>
+      </main>
+    )
+  }
+
+  if (authPhase === 'locked') {
+    return (
+      <AccessGate
+        notice={gateNotice}
+        onAuthenticated={() => {
+          setGateNotice('')
+          setAuthRequired(true)
+          setAuthPhase('ready')
+        }}
+      />
+    )
+  }
+
+  return <WorkspaceApp authRequired={authRequired} onLock={handleLock} />
 }
 
 export default App

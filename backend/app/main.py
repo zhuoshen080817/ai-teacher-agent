@@ -23,6 +23,7 @@ from starlette.types import Scope
 from app import models  # noqa: F401  确保模型已注册到 Base.metadata
 from app.api import api_router
 from app.config import settings
+from app.core.auth import access_token_auth_middleware
 from app.database import (
     Base,
     engine,
@@ -93,13 +94,9 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 
 app = FastAPI(title=settings.PROJECT_NAME, lifespan=lifespan)
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=settings.CORS_ORIGINS,
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+# 中间件按 Starlette 洋葱模型逆序包裹（后注册者位于最外层）：
+# 请求执行顺序：CORSMiddleware -> reject_path_traversal_middleware -> access_token_auth_middleware -> 路由
+app.middleware("http")(access_token_auth_middleware)
 
 
 @app.middleware("http")
@@ -118,6 +115,15 @@ async def reject_path_traversal_middleware(request: Request, call_next) -> Respo
             content={"detail": "非法路径请求，已拒绝访问"},
         )
     return await call_next(request)
+
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.CORS_ORIGINS,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 
 @app.exception_handler(SQLAlchemyError)

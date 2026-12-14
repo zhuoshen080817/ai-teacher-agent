@@ -85,6 +85,8 @@ export interface StageProps {
   onReferenceAudioChange: (file: File | null) => void
   onChangeTtsSpeed: (speed: number) => void
   dimmedByDrawer?: boolean
+  authRequired?: boolean
+  onLock?: () => void
 }
 
 interface BoardSnapshot {
@@ -164,6 +166,8 @@ export default function Stage({
   onReferenceAudioChange,
   onChangeTtsSpeed,
   dimmedByDrawer = false,
+  authRequired = false,
+  onLock,
 }: StageProps) {
   const boardIsActive =
     liveState === 'playing' ||
@@ -596,6 +600,8 @@ export default function Stage({
           onOpenWrongBook={onOpenWrongBook}
           onReferenceAudioChange={onReferenceAudioChange}
           onChangeTtsSpeed={onChangeTtsSpeed}
+          authRequired={authRequired}
+          onLock={onLock}
         />
       </div>
     </div>

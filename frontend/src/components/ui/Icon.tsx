@@ -31,6 +31,7 @@ export type IconName =
   | 'chevron-up'
   | 'chevron-down'
   | 'sliders'
+  | 'lock'
 
 interface IconProps extends Omit<SVGProps<SVGSVGElement>, 'name'> {
   name: IconName
@@ -231,6 +232,14 @@ export function Icon({ name, className = '', ...rest }: IconProps) {
           <circle cx="15" cy="7" r="2" />
           <circle cx="9" cy="12" r="2" />
           <circle cx="17" cy="17" r="2" />
+        </svg>
+      )
+    case 'lock':
+      return (
+        <svg className={baseClass} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true" {...rest}>
+          <rect x="4.5" y="10.5" width="15" height="9.5" rx="2.5" />
+          <path strokeLinecap="round" d="M8 10.5V7.75a4 4 0 1 1 8 0v2.75" />
+          <circle cx="12" cy="15.25" r="1" fill="currentColor" stroke="none" />
         </svg>
       )
   }

@@ -198,9 +198,15 @@ VITE_API_BASE_URL=http://127.0.0.1:8080
 
 ## 零服务器公网部署（Render 免费 Docker + 外部免费 PostgreSQL）
 
-> **安全警示（必读）**：在 Phase 4 `ACCESS_TOKEN` 访问门禁启用前，本服务尚无登录与接口鉴权机制。**切勿长期公开分发公网地址！** 仅限本人临时使用或演示验证，使用完毕建议在 Render 控制台暂停（Suspend）服务，防止 API 额度被恶意消耗或笔记数据暴露。
+仓库根目录已提供多阶段 `Dockerfile`、`.dockerignore`、`render.yaml`（Render Blueprint 一键部署）与本地验证用 `docker-compose.yml`。后端单端口同源托管前端构建产物（`frontend/dist`）与全部 `/api/*` 接口，并通过 `GET /api/health` 提供健康检查，内置可选的 `ACCESS_TOKEN` 公网访问门禁（HMAC-SHA256 派生 `HttpOnly` 会话 Cookie + `Bearer` 兼容 + 单 IP 60 秒防爆破限流）。
 
-仓库根目录已提供多阶段 `Dockerfile`、`.dockerignore`、`render.yaml`（Render Blueprint 一键部署）与本地验证用 `docker-compose.yml`。后端单端口同源托管前端构建产物（`frontend/dist`）与全部 `/api/*` 接口，并通过 `GET /api/health` 提供健康检查。
+### Render 上云与公网安全演示 5 步检查表
+
+1. **建免费持久化 PostgreSQL**：在 Supabase（务必选 **5432 端口 Supavisor Session Pooler**，IPv4 + `?sslmode=require`）或 Neon（原生 IPv4 + `?sslmode=require`）创建免费实例，复制连接串备用。
+2. **在 Render 填敏感环境变量与强 `ACCESS_TOKEN`**：进入 Render → **New + → Blueprint** 关联本仓库（自动识别 `render.yaml`），在控制台手动填入全部 `sync: false` 变量：`DATABASE_URL`、`GEMINI_API_KEY`、`DEEPSEEK_API_KEY`、`DASHSCOPE_API_KEY`，并务必配置高强度随机 `ACCESS_TOKEN`（建议 ≥24 位，启用后未授权请求连一次大模型/语音调用都无法触发）。
+3. **等待部署绿灯与探活通过**：等待 Docker 构建完成，Render 自动探测 `GET /api/health`（公开白名单）返回 `200 OK` 即上线；访问根路径 `/` 应先看到深色石墨「访问口令」门禁页。
+4. **手机输入公网 HTTPS + 口令并“添加到主屏幕”**：在手机浏览器（Safari / Chrome）打开 `https://<你的服务名>.onrender.com`，输入 `ACCESS_TOKEN` 解锁进入工作台，点击浏览器「分享 → 添加到主屏幕」即可像原生 PWA 一样全屏使用（所有 `/api/*` 走 `NetworkOnly` 隔离且自动携带 `HttpOnly; Secure; SameSite=Lax` 会话 Cookie）。
+5. **演示后安全收口**：演示完毕可随时点击顶栏或移动端操控区「锁定/退出」清除本机 Cookie；若需吊销全部设备会话，在 Render 控制台轮换 `ACCESS_TOKEN` 环境变量即可令旧会话立即失效（使用本地临时隧道时请按 `Ctrl+C` 关闭隧道）。
 
 ### 第 1 步：准备外部免费持久化 PostgreSQL
 
@@ -230,6 +236,7 @@ Render 免费 Docker 容器在休眠或重新部署时会清空本地临时磁�
    - `GEMINI_API_KEY`：Google Gemini API Key（占位填写你自己的真实 Key）
    - `DEEPSEEK_API_KEY`：DeepSeek API Key
    - `DASHSCOPE_API_KEY`：阿里云百炼 DashScope API Key（用于 ASR / TTS / 视觉兜底）
+   - `ACCESS_TOKEN`：公网访问门禁口令（强烈建议设置 ≥24 位随机高强度口令；留空则免密开放，仅限本地开发）
    - `CORS_ORIGINS`（可选）：单端口同源访问可留空；若前后端分离部署再填写前端完整域名
 4. `render.yaml` 与 `Dockerfile` 已内置 512 MB 免费容器防 OOM 护栏，无需手动调整：
    - 镜像启动命令锁死单进程 `--workers 1`，动态绑定 `$PORT`；
@@ -270,13 +277,16 @@ cd ..\backend
 cloudflared tunnel --url http://127.0.0.1:8080
 ```
 
-> **安全警示**：**在 Phase 4 `ACCESS_TOKEN` 门禁未上线前，禁止长期公开分发 Cloudflare Tunnel 或 Render 公网链接**；临时体验结束后请立即按 `Ctrl+C` 关闭隧道或暂停云服务。
+> **安全提示**：使用 Cloudflare Tunnel 暴露本机端口前，请先在当前终端设置高强度 `$env:ACCESS_TOKEN="你的高强度口令"` 再启动 Uvicorn，避免未授权访问消耗付费 API 额度；临时演示结束后请立即按 `Ctrl+C` 关闭隧道，或点击界面「锁定」并轮换 `ACCESS_TOKEN`。
 
 ## API 一览
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/health` | 健康检查，返回 `{"status":"ok"}` |
+| GET | `/api/health` | 健康检查（始终公开，供 Render 探活），返回 `{"status":"ok",...}` |
+| GET | `/api/auth/status` | 查询是否启用 `ACCESS_TOKEN` 门禁及当前会话是否已认证 |
+| POST | `/api/auth/login` | 校验 `ACCESS_TOKEN` 并签发 `HMAC-SHA256` 派生 `HttpOnly` 会话 Cookie（单 IP 60 秒连错 >10 次返 429） |
+| POST | `/api/auth/logout` | 清除会话 Cookie，立即锁定工作台 |
 | POST | `/api/upload_ppt` | 上传 `.pptx`，提取文字并创建任务，返回 `task_id` |
 | POST | `/api/upload` | 上传一个或多个音频，字段 `files`、可选 `subject`、可选 `task_id`，返回合并任务 |
 | POST | `/api/upload/chunk/init` | 初始化分片上传会话，返回 `upload_id`、服务端分片大小与总分片数 |
@@ -378,7 +388,7 @@ cloudflared tunnel --url http://127.0.0.1:8080
 - 前端使用 react-markdown + remark-gfm + remark-math + rehype-katex 渲染正文与板书，`$...$` / `$$...$$` 会显示为数学公式，GFM 表格会渲染为真正的 HTML 表格。
 - 举手打断依赖浏览器 `webkitSpeechRecognition`，需在 `localhost` 或 HTTPS 环境运行并允许麦克风权限，Chrome / Edge 体验最佳。
 - 「生成讲解视频」按钮为 Seedance 类接口预留位，当前禁用。
-- 当前无用户体系与鉴权，适合本地开发与课程演示，不建议直接暴露到公网。
+- 默认本地开发（`ACCESS_TOKEN` 留空）免密直通；公网部署请务必配置高强度 `ACCESS_TOKEN` 启用单人访问口令门禁与防爆破限流。
 - SQLite 适合单机演示；多实例部署需改用 PostgreSQL 等数据库。
 - 历史记录接口保留最近任务，默认 20 条，可通过 `limit` 调整（最大 100）。
 

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { motion } from 'motion/react'
 import { SPRINGS } from '../styles/tokens'
+import { apiFetch } from '../lib/auth'
 import type { FavoriteRecord } from './FavoritesModal'
 
 export interface FavoriteBoardSnapshot {
@@ -94,7 +95,7 @@ export default function FavoriteConfirmModal({
     const controller = new AbortController()
     setRecommending(true)
 
-    void fetch(`${apiBaseUrl}/api/favorites/recommend_folder`, {
+    void apiFetch(`${apiBaseUrl}/api/favorites/recommend_folder`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       signal: controller.signal,
@@ -205,7 +206,7 @@ export default function FavoriteConfirmModal({
         })
       }
 
-      const response = await fetch(
+      const response = await apiFetch(
         `${apiBaseUrl}/api/tasks/${target.taskId}/favorites`,
         {
           method: 'POST',

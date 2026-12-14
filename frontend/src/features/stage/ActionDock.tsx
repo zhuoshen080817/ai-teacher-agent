@@ -36,6 +36,8 @@ export interface ActionDockProps {
   onOpenWrongBook?: () => void
   onReferenceAudioChange: (file: File | null) => void
   onChangeTtsSpeed: (speed: number) => void
+  authRequired?: boolean
+  onLock?: () => void
 }
 
 export default function ActionDock({
@@ -69,6 +71,8 @@ export default function ActionDock({
   onOpenWrongBook,
   onReferenceAudioChange,
   onChangeTtsSpeed,
+  authRequired = false,
+  onLock,
 }: ActionDockProps) {
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [moreOpen, setMoreOpen] = useState(false)
@@ -430,6 +434,20 @@ export default function ActionDock({
                       }}
                     >
                       结束上课
+                    </Button>
+                  )}
+
+                  {authRequired && onLock && (
+                    <Button
+                      variant="danger-ghost"
+                      size="sm"
+                      onClick={() => {
+                        setMobileDockOpen(false)
+                        onLock()
+                      }}
+                    >
+                      <Icon name="lock" />
+                      锁定并退出
                     </Button>
                   )}
                 </div>

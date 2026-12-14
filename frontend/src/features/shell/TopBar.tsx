@@ -22,6 +22,8 @@ export interface TopBarProps {
   onOpenMindmap?: () => void
   canOpenMindmap?: boolean
   isFocusDimmed?: boolean
+  authRequired?: boolean
+  onLock?: () => void
   onNotify?: (text: string, tone?: 'ok' | 'warn') => void
 }
 
@@ -45,6 +47,8 @@ export default function TopBar({
   onOpenMindmap,
   canOpenMindmap = false,
   isFocusDimmed = false,
+  authRequired = false,
+  onLock,
   onNotify,
 }: TopBarProps) {
   const [moreOpen, setMoreOpen] = useState(false)
@@ -138,7 +142,7 @@ export default function TopBar({
       </div>
 
       <div
-        className={`flex shrink-0 items-center gap-1 transition-opacity duration-300 hover:opacity-100 focus-within:opacity-100 ${
+        className={`flex shrink-0 items-center gap-0.5 sm:gap-1 transition-opacity duration-300 hover:opacity-100 focus-within:opacity-100 ${
           isFocusDimmed ? 'opacity-50' : 'opacity-100'
         }`}
       >
@@ -172,6 +176,20 @@ export default function TopBar({
           tooltip="收藏夹"
           onClick={onOpenFavorites}
         />
+
+        {authRequired && onLock && (
+          <button
+            type="button"
+            data-testid="auth-lock-button"
+            aria-label="锁定并退出"
+            title="锁定并退出"
+            onClick={onLock}
+            className="inline-flex min-h-[44px] min-w-[44px] shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-full text-ui text-fg-2 transition-colors duration-150 hover:bg-surface-3 hover:text-fg-1 active:bg-surface-3 active:text-fg-1 focus-visible:outline-2 focus-visible:outline-accent/60 focus-visible:outline-offset-2 lg:rounded-sm lg:border lg:border-line-subtle lg:bg-surface-2 lg:px-3"
+          >
+            <Icon name="lock" />
+            <span className="hidden lg:inline">锁定</span>
+          </button>
+        )}
 
         <div ref={moreRef} className="relative">
           <IconButton
@@ -251,6 +269,26 @@ export default function TopBar({
                 </span>
                 <Kbd>[</Kbd>
               </button>
+
+              {authRequired && onLock && (
+                <>
+                  <div className="my-1 h-px bg-line-subtle" />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMoreOpen(false)
+                      onLock()
+                    }}
+                    className="flex min-h-[44px] w-full cursor-pointer items-center justify-between rounded-sm px-3 py-2 text-left text-ui text-danger transition-colors hover:bg-danger-soft active:bg-danger-soft"
+                  >
+                    <span className="flex items-center gap-2">
+                      <Icon name="lock" />
+                      锁定并退出
+                    </span>
+                  </button>
+                </>
+              )}
             </div>
           )}
         </div>

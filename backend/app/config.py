@@ -269,5 +269,13 @@ class Settings:
     # 允许跨域的 Origin（本地 Vite 固定 4000 端口与同源 8080 端口，彻底隔离 5173）
     CORS_ORIGINS: list[str] = _parse_cors_origins()
 
+    # 可选公网访问口令：留空时本地免密直通；配置非空值时强制拦截全部受保护 /api/* 请求
+    ACCESS_TOKEN: str = os.getenv("ACCESS_TOKEN", "").strip()
+
+    @property
+    def auth_enabled(self) -> bool:
+        """是否启用访问口令门禁（ACCESS_TOKEN 非空时启用）。"""
+        return bool((self.ACCESS_TOKEN or "").strip())
+
 
 settings = Settings()

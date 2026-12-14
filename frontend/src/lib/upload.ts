@@ -1,4 +1,5 @@
 import { API_BASE_URL } from './apiBase'
+import { apiFetch, notifyUnauthorized } from './auth'
 
 export type UploadPhase = 'uploading' | 'merging' | 'finalizing'
 
@@ -91,7 +92,7 @@ function formatUploadHttpError(
 }
 
 async function postJson<T>(path: string, body?: unknown): Promise<T> {
-  const response = await fetch(`${API_BASE_URL}${path}`, {
+  const response = await apiFetch(`${API_BASE_URL}${path}`, {
     method: 'POST',
     headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -150,6 +151,9 @@ function uploadChunkOnce(
       'POST',
       `${API_BASE_URL}/api/upload/chunk/${session.uploadId}/part/${task.index}`,
     )
+    if (API_BASE_URL) {
+      xhr.withCredentials = true
+    }
     xhr.timeout = 180000
     xhr.responseType = 'text'
 
@@ -170,6 +174,10 @@ function uploadChunkOnce(
         onChunkProgress(task.blob.size)
         resolve()
         return
+      }
+
+      if (xhr.status === 401) {
+        notifyUnauthorized()
       }
 
       reject(
@@ -352,6 +360,9 @@ export function uploadFormData<T>(
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest()
     xhr.open('POST', `${API_BASE_URL}${path}`)
+    if (API_BASE_URL) {
+      xhr.withCredentials = true
+    }
     xhr.timeout = 0
     xhr.responseType = 'text'
 
@@ -371,6 +382,10 @@ export function uploadFormData<T>(
       if (xhr.status >= 200 && xhr.status < 300) {
         resolve(data as T)
         return
+      }
+
+      if (xhr.status === 401) {
+        notifyUnauthorized()
       }
 
       reject(

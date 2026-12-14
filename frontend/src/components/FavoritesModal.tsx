@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { motion } from 'motion/react'
 import { SPRINGS } from '../styles/tokens'
 import { formatDateTime } from '../lib/dateTime'
+import { apiFetch } from '../lib/auth'
 import DynamicBoard from './DynamicBoard'
 import MarkdownView from './MarkdownView'
 
@@ -185,7 +186,7 @@ export default function FavoritesModal({
     setFolderBusy(true)
     setFolderActionError('')
     try {
-      const response = await fetch(`${apiBaseUrl}/api/folders`, {
+      const response = await apiFetch(`${apiBaseUrl}/api/folders`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name }),
@@ -218,7 +219,7 @@ export default function FavoritesModal({
     setFolderBusy(true)
     setFolderActionError('')
     try {
-      const response = await fetch(`${apiBaseUrl}/api/folders/${folderId}`, {
+      const response = await apiFetch(`${apiBaseUrl}/api/folders/${folderId}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name }),
@@ -244,7 +245,7 @@ export default function FavoritesModal({
     setFolderBusy(true)
     setFolderActionError('')
     try {
-      const response = await fetch(`${apiBaseUrl}/api/folders/${folderId}`, {
+      const response = await apiFetch(`${apiBaseUrl}/api/folders/${folderId}`, {
         method: 'DELETE',
       })
       const data = (await response.json()) as { detail?: string }

@@ -1,4 +1,5 @@
 import { API_BASE_URL } from './apiBase'
+import { apiFetch } from './auth'
 
 const CACHE_LIMIT = 60
 const MIN_SPEED = 0.5
@@ -61,7 +62,7 @@ function requestTtsBlob(
         )
       }
       try {
-        const response = await fetch(`${API_BASE_URL}/api/tts`, {
+        const response = await apiFetch(`${API_BASE_URL}/api/tts`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -75,6 +76,9 @@ function requestTtsBlob(
           const err = new Error(
             detail || `语音合成失败（HTTP ${response.status}）`,
           )
+          if (response.status === 401 || response.status === 403) {
+            throw err
+          }
           const retryableStatus =
             response.status === 502 ||
             response.status === 503 ||
@@ -91,7 +95,10 @@ function requestTtsBlob(
         const message =
           error instanceof Error ? error.message.toLowerCase() : ''
         const isClientReject =
-          message.includes('400') || message.includes('不能为空')
+          message.includes('400') ||
+          message.includes('401') ||
+          message.includes('未授权') ||
+          message.includes('不能为空')
         if (!isClientReject && attempt < TTS_FETCH_MAX_RETRIES) {
           continue
         }

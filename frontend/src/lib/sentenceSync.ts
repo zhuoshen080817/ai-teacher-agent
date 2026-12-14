@@ -1,5 +1,7 @@
 /** 按句拆分与 SSE 流式文本消费工具，用于逐句字幕同步与秒级首音 TTS。 */
 
+import { apiFetch } from './auth'
+
 export function splitSentences(raw: string): string[] {
   const text = (raw || '').replace(/\r\n/g, '\n').trim()
   if (!text) return []
@@ -80,7 +82,7 @@ export async function streamSseText(
   body: Record<string, unknown>,
   callbacks: StreamSseCallbacks = {},
 ): Promise<string> {
-  const response = await fetch(url, {
+  const response = await apiFetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),

@@ -14,6 +14,7 @@ import {
   parseMindmapMarkdown,
   type MindmapNode,
 } from '../lib/mindmapParser'
+import { apiFetch } from '../lib/auth'
 import {
   COLORS,
   FONTS,
@@ -388,7 +389,7 @@ function MindmapModalContent({
   useEffect(() => {
     const controller = new AbortController()
 
-    fetch(`${apiBaseUrl}/api/task/${taskId}/mindmap`, {
+    apiFetch(`${apiBaseUrl}/api/task/${taskId}/mindmap`, {
       signal: controller.signal,
     })
       .then(async (response) => {
@@ -626,7 +627,7 @@ function MindmapModalContent({
     if (taskId <= 0 || regenerating) return
     setRegenerating(true)
     try {
-      const response = await fetch(
+      const response = await apiFetch(
         `${apiBaseUrl}/api/task/${taskId}/mindmap/regenerate`,
         { method: 'POST' },
       )

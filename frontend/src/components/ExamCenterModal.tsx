@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { motion } from 'motion/react'
 import { SPRINGS } from '../styles/tokens'
 import { formatDateTime } from '../lib/dateTime'
+import { apiFetch } from '../lib/auth'
 import MarkdownView from './MarkdownView'
 
 interface CourseTaskOption {
@@ -265,7 +266,7 @@ function ExamCenterContent({
     const controller = new AbortController()
 
     Promise.all([
-      fetch(`${apiBaseUrl}/api/exams`, { signal: controller.signal }).then(
+      apiFetch(`${apiBaseUrl}/api/exams`, { signal: controller.signal }).then(
         async (res) => {
           const data = (await res.json()) as ExamRecord[] | { detail?: string }
           if (!res.ok) {
@@ -276,7 +277,7 @@ function ExamCenterContent({
           return Array.isArray(data) ? data : []
         },
       ),
-      fetch(`${apiBaseUrl}/api/mistakes`, { signal: controller.signal }).then(
+      apiFetch(`${apiBaseUrl}/api/mistakes`, { signal: controller.signal }).then(
         async (res) => {
           const data = (await res.json()) as MistakeItem[] | { detail?: string }
           if (!res.ok) {
@@ -287,7 +288,7 @@ function ExamCenterContent({
           return Array.isArray(data) ? data : []
         },
       ),
-      fetch(`${apiBaseUrl}/api/analysis/weak_points`, {
+      apiFetch(`${apiBaseUrl}/api/analysis/weak_points`, {
         signal: controller.signal,
       }).then(async (res) => {
         const data = (await res.json()) as WeakPointsAnalysisResponse & {
@@ -355,7 +356,7 @@ function ExamCenterContent({
     setExamDetailLoading(true)
     setActionError('')
     try {
-      const response = await fetch(`${apiBaseUrl}/api/exam/${examId}`)
+      const response = await apiFetch(`${apiBaseUrl}/api/exam/${examId}`)
       const data = (await response.json()) as ExamRecord & { detail?: string }
       if (!response.ok) {
         throw new Error(data.detail ?? `HTTP ${response.status}`)
@@ -381,7 +382,7 @@ function ExamCenterContent({
     setGeneratingExam(true)
     setActionError('')
     try {
-      const response = await fetch(`${apiBaseUrl}/api/exam/generate`, {
+      const response = await apiFetch(`${apiBaseUrl}/api/exam/generate`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -412,7 +413,7 @@ function ExamCenterContent({
     setPracticingMistakes(true)
     setActionError('')
     try {
-      const response = await fetch(`${apiBaseUrl}/api/exam/practice_mistakes`, {
+      const response = await apiFetch(`${apiBaseUrl}/api/exam/practice_mistakes`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -461,7 +462,7 @@ function ExamCenterContent({
           ? selectedWeakPoints
           : (analysisData?.top_weak_points.slice(0, 2).map((w) => w.label) ??
             [])
-      const response = await fetch(`${apiBaseUrl}/api/analysis/rescue_pack`, {
+      const response = await apiFetch(`${apiBaseUrl}/api/analysis/rescue_pack`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -505,7 +506,7 @@ function ExamCenterContent({
     setSubmittingExam(true)
     setActionError('')
     try {
-      const response = await fetch(
+      const response = await apiFetch(
         `${apiBaseUrl}/api/exam/${activeExam.id}/submit`,
         {
           method: 'POST',
@@ -543,7 +544,7 @@ function ExamCenterContent({
 
   async function handleDeleteMistake(mistakeId: number) {
     try {
-      const response = await fetch(`${apiBaseUrl}/api/mistakes/${mistakeId}`, {
+      const response = await apiFetch(`${apiBaseUrl}/api/mistakes/${mistakeId}`, {
         method: 'DELETE',
       })
       if (!response.ok) {
