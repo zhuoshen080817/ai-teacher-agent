@@ -87,11 +87,13 @@ import {
 import { API_BASE_URL } from './lib/apiBase'
 import {
   apiFetch,
-  fetchAuthStatus,
   logoutAccessSession,
   onUnauthorized,
+  startAuthStatusProbe,
+  type AuthProbeHandle,
 } from './lib/auth'
 import AccessGate from './components/AccessGate'
+import ColdStartOverlay from './components/ColdStartOverlay'
 import { prefetchTts, setTtsSpeed } from './lib/tts'
 import { uploadApiJson, uploadFilesInChunks } from './lib/upload'
 import type { UploadProgress } from './lib/upload'
@@ -4134,7 +4136,7 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
   const stableChangeTtsSpeed = useStableCallback(changeTtsSpeed)
 
   return (
-    <main className="flex h-[100dvh] flex-col overflow-hidden bg-canvas pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] text-fg-1">
+    <main className="workspace-backdrop flex h-[100dvh] flex-col overflow-hidden pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] text-fg-1">
       <Toast message={toastMessage} />
 
       <TopBar
@@ -4186,7 +4188,7 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
         />
 
         <section
-          className={`order-1 min-w-0 flex-1 bg-canvas lg:order-2 ${
+          className={`workspace-backdrop order-1 min-w-0 flex-1 lg:order-2 ${
             phase === 'completed'
               ? 'flex min-h-0 flex-col overflow-hidden p-0 lg:p-3 lg:pl-0'
               : 'dark-scroll overflow-y-auto'
@@ -4798,8 +4800,38 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
                 )}
 
                 {historyLoading && history.length === 0 ? (
-                  <div className="mt-4 flex items-center justify-center gap-2 rounded-lg bg-surface-1 px-4 py-8 text-ui text-fg-3">
-                    正在加载历史记录…
+                  <div
+                    role="status"
+                    aria-live="polite"
+                    aria-busy="true"
+                    aria-label="正在加载历史记录"
+                    className="mt-4 overflow-hidden rounded-lg border border-line-subtle bg-surface-1"
+                  >
+                    <ul className="divide-y divide-line-subtle">
+                      {[
+                        { titleW: 'w-[48%]', metaW: 'w-[34%]' },
+                        { titleW: 'w-[60%]', metaW: 'w-[42%]' },
+                        { titleW: 'w-[42%]', metaW: 'w-[30%]' },
+                        { titleW: 'w-[54%]', metaW: 'w-[36%]' },
+                      ].map((row, idx) => (
+                        <li
+                          key={`history-skeleton-${idx}`}
+                          className="flex flex-col justify-between gap-2 px-4 py-3 sm:flex-row sm:items-center"
+                        >
+                          <div className="min-w-0 flex-1 space-y-2 py-0.5">
+                            <div className="flex items-center gap-2">
+                              <div className={`chalk-skeleton-bar h-4 ${row.titleW}`} />
+                              <div className="chalk-skeleton-bar h-4 w-14 shrink-0" />
+                            </div>
+                            <div className={`chalk-skeleton-bar h-3 ${row.metaW}`} />
+                          </div>
+                          <div className="hidden shrink-0 items-center gap-1.5 sm:flex">
+                            <div className="chalk-skeleton-bar h-6 w-16" />
+                            <div className="chalk-skeleton-bar h-6 w-16" />
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
                   </div>
                 ) : history.length === 0 ? (
                   <div className="mt-4 rounded-lg border border-dashed border-line bg-surface-1 px-4 py-8 text-center text-ui text-fg-3">
@@ -5032,19 +5064,32 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
 
 type AuthGatePhase = 'checking' | 'locked' | 'ready' | 'error'
 
+const COLD_START_WAKEUP_DELAY_MS = 3000
+const COLD_START_RETRY_INTERVAL_MS = 3500
+const COLD_START_MAX_WINDOW_MS = 75000
+
 function App() {
   const [authPhase, setAuthPhase] = useState<AuthGatePhase>('checking')
   const [authRequired, setAuthRequired] = useState(false)
   const [gateNotice, setGateNotice] = useState('')
   const [statusError, setStatusError] = useState('')
-  const [retryTick, setRetryTick] = useState(0)
+  const [checkSessionId, setCheckSessionId] = useState(0)
+  const [showWakeupCard, setShowWakeupCard] = useState(false)
+  const [elapsedSeconds, setElapsedSeconds] = useState(0)
+  const [reconnectAttempt, setReconnectAttempt] = useState(0)
+  const probeHandleRef = useRef<AuthProbeHandle | null>(null)
 
   useEffect(() => {
-    const controller = new AbortController()
+    if (authPhase !== 'checking') return
 
-    fetchAuthStatus(controller.signal)
-      .then((info) => {
-        if (controller.signal.aborted) return
+    const probe = startAuthStatusProbe({
+      wakeupDelayMs: COLD_START_WAKEUP_DELAY_MS,
+      retryIntervalMs: COLD_START_RETRY_INTERVAL_MS,
+      maxRetryWindowMs: COLD_START_MAX_WINDOW_MS,
+      onWakeupDelayElapsed: () => setShowWakeupCard(true),
+      onElapsedSeconds: (seconds) => setElapsedSeconds(seconds),
+      onReconnectAttempt: (attempt) => setReconnectAttempt(attempt),
+      onSuccess: (info) => {
         setAuthRequired(info.auth_required)
         if (info.auth_required && !info.authenticated) {
           setAuthPhase('locked')
@@ -5052,17 +5097,19 @@ function App() {
           setGateNotice('')
           setAuthPhase('ready')
         }
-      })
-      .catch((error: unknown) => {
-        if (controller.signal.aborted) return
-        setStatusError(
-          error instanceof Error ? error.message : '无法连接后端服务',
-        )
+      },
+      onError: (message) => {
+        setStatusError(message)
         setAuthPhase('error')
-      })
+      },
+    })
+    probeHandleRef.current = probe
 
-    return () => controller.abort()
-  }, [retryTick])
+    return () => {
+      probeHandleRef.current = null
+      probe.dispose()
+    }
+  }, [authPhase, checkSessionId])
 
   useEffect(() => {
     return onUnauthorized(() => {
@@ -5080,34 +5127,41 @@ function App() {
     setAuthPhase('locked')
   }, [])
 
+  const handleWakeupRetryNow = useCallback(() => {
+    probeHandleRef.current?.retryNow()
+  }, [])
+
   if (authPhase === 'checking') {
     return (
-      <main className="flex min-h-[100dvh] w-full flex-col items-center justify-center bg-canvas px-4 text-fg-2">
-        <div className="flex items-center gap-2.5 text-ui text-fg-3">
-          <span className="breathe-dot" aria-hidden="true" />
-          <span>正在检查访问权限…</span>
-        </div>
-      </main>
+      <ColdStartOverlay
+        showWakeupCard={showWakeupCard}
+        elapsedSeconds={elapsedSeconds}
+        reconnectAttempt={reconnectAttempt}
+        onRetryNow={handleWakeupRetryNow}
+      />
     )
   }
 
   if (authPhase === 'error') {
     return (
-      <main className="flex min-h-[100dvh] w-full flex-col items-center justify-center bg-canvas px-4 py-8 text-fg-1">
-        <section className="w-full max-w-sm rounded-lg border border-line-subtle bg-stage p-6 shadow-e2">
+      <main className="workspace-backdrop flex min-h-[100dvh] w-full flex-col items-center justify-center px-4 py-8 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] text-fg-1">
+        <section className="stage-frame w-full max-w-sm rounded-lg border border-line-subtle bg-stage p-6 shadow-e2">
           <div className="flex items-center gap-2.5 text-danger">
             <Icon name="alert" className="h-5 w-5" />
             <h1 className="text-read font-semibold text-fg-1">后端服务暂不可达</h1>
           </div>
           <p className="mt-3 text-body text-fg-2">
-            {statusError || '正在等待服务就绪，云容器首次冷启动通常需要数秒。'}
+            {statusError || '正在等待服务就绪，云容器首次冷启动通常需要 20–50 秒。'}
           </p>
           <button
             type="button"
             onClick={() => {
-              setAuthPhase('checking')
+              setShowWakeupCard(false)
+              setElapsedSeconds(0)
+              setReconnectAttempt(0)
               setStatusError('')
-              setRetryTick((tick) => tick + 1)
+              setAuthPhase('checking')
+              setCheckSessionId((id) => id + 1)
             }}
             className="mt-5 flex min-h-[44px] w-full cursor-pointer items-center justify-center rounded-sm bg-accent px-4 py-2.5 text-ui font-semibold text-on-accent transition-colors hover:bg-accent-hover active:bg-accent-press"
           >

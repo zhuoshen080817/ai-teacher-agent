@@ -91,6 +91,14 @@ function VoiceLine({
   }, [waitingFirstChar])
 
   const showDelayedDots = waitingFirstChar && delayedDots
+  const speakingIndicator = (
+    <span
+      aria-hidden="true"
+      className={`pointer-events-none absolute top-1/2 left-2 h-6 w-0.5 -translate-y-1/2 rounded-full bg-accent transition-opacity duration-300 lg:left-4 lg:h-8 ${
+        isSpeaking ? 'opacity-90' : 'opacity-0'
+      }`}
+    />
+  )
 
   if (showInterruptInput) {
     return (
@@ -163,7 +171,8 @@ function VoiceLine({
 
   if (quickFeedback) {
     return (
-      <div className="flex min-h-[60px] shrink-0 items-center px-4 py-1.5 lg:h-[76px] lg:px-8 lg:py-2">
+      <div className="relative flex min-h-[60px] shrink-0 items-center px-4 py-1.5 lg:h-[76px] lg:px-8 lg:py-2">
+        {speakingIndicator}
         {quickFeedback.text ? (
           <p className="line-clamp-2 text-subtitle font-medium text-fg-1">
             {quickFeedback.text}
@@ -211,14 +220,16 @@ function VoiceLine({
 
   if (isSpeaking && !liveCaption && showDelayedDots) {
     return (
-      <div className="flex min-h-[60px] shrink-0 items-center px-4 py-1.5 lg:h-[76px] lg:px-8 lg:py-2">
+      <div className="relative flex min-h-[60px] shrink-0 items-center px-4 py-1.5 lg:h-[76px] lg:px-8 lg:py-2">
+        {speakingIndicator}
         <BreathingDots />
       </div>
     )
   }
 
   return (
-    <div className="flex min-h-[60px] shrink-0 items-center px-4 py-1.5 lg:h-[76px] lg:px-8 lg:py-2">
+    <div className="relative flex min-h-[60px] shrink-0 items-center px-4 py-1.5 lg:h-[76px] lg:px-8 lg:py-2">
+      {speakingIndicator}
       <LiveCaption
         sentence={liveCaption}
         progressRatio={captionProgress}

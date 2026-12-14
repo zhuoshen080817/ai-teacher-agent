@@ -74,6 +74,31 @@ export async function apiFetch(
   return response
 }
 
+export class AuthStatusError extends Error {
+  readonly status?: number
+
+  constructor(message: string, status?: number) {
+    super(message)
+    this.name = 'AuthStatusError'
+    this.status = status
+  }
+}
+
+export function isColdStartRetryableError(error: unknown): boolean {
+  if (error instanceof DOMException && error.name === 'AbortError') {
+    return false
+  }
+  if (error instanceof AuthStatusError) {
+    return (
+      error.status === undefined ||
+      error.status === 502 ||
+      error.status === 503 ||
+      error.status === 504
+    )
+  }
+  return error instanceof TypeError
+}
+
 export async function fetchAuthStatus(signal?: AbortSignal): Promise<AuthStatus> {
   const response = await fetch(`${API_BASE_URL}/api/auth/status`, {
     method: 'GET',
@@ -82,12 +107,135 @@ export async function fetchAuthStatus(signal?: AbortSignal): Promise<AuthStatus>
     signal,
   })
   if (!response.ok) {
-    throw new Error(`认证状态检查失败（HTTP ${response.status}）`)
+    throw new AuthStatusError(
+      `认证状态检查失败（HTTP ${response.status}）`,
+      response.status,
+    )
   }
-  const data = (await response.json()) as Partial<AuthStatus>
+  let data: Partial<AuthStatus>
+  try {
+    data = (await response.json()) as Partial<AuthStatus>
+  } catch {
+    throw new AuthStatusError('云端服务正在完成初始化响应，请稍候…', 503)
+  }
   return {
     auth_required: Boolean(data.auth_required),
     authenticated: Boolean(data.authenticated),
+  }
+}
+
+export interface AuthProbeOptions {
+  wakeupDelayMs?: number
+  retryIntervalMs?: number
+  maxRetryWindowMs?: number
+  onWakeupDelayElapsed: () => void
+  onElapsedSeconds: (seconds: number) => void
+  onReconnectAttempt: (attempt: number) => void
+  onSuccess: (info: AuthStatus) => void
+  onError: (message: string) => void
+}
+
+export interface AuthProbeHandle {
+  retryNow: () => void
+  dispose: () => void
+}
+
+/**
+ * 启动期认证探针（兼容 Render 免费容器休眠冷启动唤醒）：
+ * - 3s 静默阈值后触发冷启动安抚回调；
+ * - 75s 窗口内遇到 502/503/504 或网络中断时每 3.5s 自动重试，不抛硬错；
+ * - 卸载或成功连通时立即中止在途请求并释放全部定时器。
+ */
+export function startAuthStatusProbe({
+  wakeupDelayMs = 3000,
+  retryIntervalMs = 3500,
+  maxRetryWindowMs = 75000,
+  onWakeupDelayElapsed,
+  onElapsedSeconds,
+  onReconnectAttempt,
+  onSuccess,
+  onError,
+}: AuthProbeOptions): AuthProbeHandle {
+  let disposed = false
+  let activeController: AbortController | null = null
+  let retryTimer: number | null = null
+  let attemptCount = 0
+  const startedAt = Date.now()
+
+  const clearRetryTimer = () => {
+    if (retryTimer !== null) {
+      window.clearTimeout(retryTimer)
+      retryTimer = null
+    }
+  }
+
+  const wakeupTimer = window.setTimeout(() => {
+    if (!disposed) {
+      onWakeupDelayElapsed()
+    }
+  }, wakeupDelayMs)
+
+  const elapsedTicker = window.setInterval(() => {
+    if (!disposed) {
+      onElapsedSeconds(Math.floor((Date.now() - startedAt) / 1000))
+    }
+  }, 1000)
+
+  const runAttempt = () => {
+    if (disposed) return
+    clearRetryTimer()
+    activeController?.abort()
+    const controller = new AbortController()
+    activeController = controller
+
+    fetchAuthStatus(controller.signal)
+      .then((info) => {
+        if (disposed || controller.signal.aborted) return
+        onSuccess(info)
+      })
+      .catch((error: unknown) => {
+        if (disposed || controller.signal.aborted) return
+
+        const elapsedMs = Date.now() - startedAt
+        if (
+          isColdStartRetryableError(error) &&
+          elapsedMs < maxRetryWindowMs
+        ) {
+          attemptCount += 1
+          onReconnectAttempt(attemptCount)
+          const remainingMs = maxRetryWindowMs - elapsedMs
+          const nextDelay = Math.min(
+            retryIntervalMs,
+            Math.max(400, remainingMs),
+          )
+          retryTimer = window.setTimeout(() => {
+            retryTimer = null
+            runAttempt()
+          }, nextDelay)
+          return
+        }
+
+        onError(error instanceof Error ? error.message : '无法连接后端服务')
+      })
+  }
+
+  runAttempt()
+
+  return {
+    retryNow() {
+      if (disposed) return
+      attemptCount += 1
+      onReconnectAttempt(attemptCount)
+      runAttempt()
+    },
+    dispose() {
+      disposed = true
+      clearRetryTimer()
+      window.clearTimeout(wakeupTimer)
+      window.clearInterval(elapsedTicker)
+      activeController?.abort()
+      activeController = null
+    },
   }
 }
 

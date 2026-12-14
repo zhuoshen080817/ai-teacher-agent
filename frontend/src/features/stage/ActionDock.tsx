@@ -116,6 +116,7 @@ function ActionDock({
       : liveState === 'waiting' || liveState === 'quiz' || liveState === 'ended'
         ? 100
         : 0
+  const activeFillScale = activeFillPct / 100
 
   const isQuizWrongReady =
     liveState === 'quiz-feedback' &&
@@ -235,13 +236,13 @@ function ActionDock({
               return (
                 <div
                   key={`m-top-seg-${segment.segment_id}-${index}`}
-                  className="relative h-full flex-1 bg-line-subtle"
+                  className="relative h-full flex-1 overflow-hidden bg-line-subtle"
                 >
                   {isPast && <div className="absolute inset-0 bg-fg-3" />}
                   {isCurrent && (
                     <div
-                      className="absolute inset-y-0 left-0 bg-accent transition-[width] duration-150"
-                      style={{ width: `${activeFillPct}%` }}
+                      className="absolute inset-0 origin-left bg-accent transition-transform duration-150 will-change-transform"
+                      style={{ transform: `scaleX(${activeFillScale})` }}
                     />
                   )}
                 </div>
@@ -303,8 +304,10 @@ function ActionDock({
                                 )}
                                 {isCurrent && (
                                   <span
-                                    className="absolute inset-y-0 left-0 bg-accent"
-                                    style={{ width: `${activeFillPct}%` }}
+                                    className="absolute inset-0 origin-left bg-accent transition-transform duration-150 will-change-transform"
+                                    style={{
+                                      transform: `scaleX(${activeFillScale})`,
+                                    }}
                                   />
                                 )}
                               </span>
@@ -676,8 +679,8 @@ function ActionDock({
                     )}
                     {isCurrent && (
                       <span
-                        className="absolute inset-y-0 left-0 bg-accent transition-[width] duration-150"
-                        style={{ width: `${activeFillPct}%` }}
+                        className="absolute inset-0 origin-left bg-accent transition-transform duration-150 will-change-transform"
+                        style={{ transform: `scaleX(${activeFillScale})` }}
                       />
                     )}
                   </span>

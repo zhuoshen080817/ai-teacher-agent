@@ -106,6 +106,97 @@
   );
 }
 
+/* 工作台与门禁页克制顶部双层漫射环境光（零杂色、零霓虹） */
+.workspace-backdrop {
+  background-color: var(--color-canvas);
+  background-image:
+    radial-gradient(
+      58% 42% at 50% 0%,
+      rgba(245, 206, 110, 0.032),
+      transparent 72%
+    ),
+    radial-gradient(
+      88% 52% at 50% -8%,
+      rgba(255, 255, 255, 0.024),
+      transparent 78%
+    );
+  background-repeat: no-repeat;
+}
+
+/* 板书舞台精密石板微点阵与克制顶部画廊光洗 */
+.stage-canvas-surface {
+  background-color: var(--color-stage);
+  background-image:
+    radial-gradient(
+      86% 48% at 50% 0%,
+      rgba(255, 255, 255, 0.032),
+      transparent 76%
+    ),
+    radial-gradient(rgba(255, 255, 255, 0.036) 1px, transparent 1px);
+  background-size:
+    100% 100%,
+    24px 24px;
+  background-repeat: no-repeat, repeat;
+}
+
+@keyframes stage-filament-breathe {
+  0%,
+  100% {
+    opacity: 0.38;
+  }
+  50% {
+    opacity: 0.92;
+  }
+}
+
+/* 舞台与核心卡片 1px 顶部微高光及授课中粉笔金呼吸光丝（纯合成层 opacity 过渡） */
+.stage-frame {
+  position: relative;
+}
+
+.stage-frame::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  pointer-events: none;
+  z-index: 1;
+}
+
+.stage-frame::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 12%;
+  right: 12%;
+  height: 1px;
+  border-radius: var(--radius-full);
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(245, 206, 110, 0.72) 50%,
+    transparent 100%
+  );
+  opacity: 0;
+  pointer-events: none;
+  z-index: 2;
+  will-change: opacity;
+  transition: opacity 360ms var(--ease-ui);
+}
+
+.stage-frame-active::after {
+  opacity: 0.85;
+  animation: stage-filament-breathe 2.6s var(--ease-ui) infinite;
+}
+
+/* 冷启动渐进进度条（纯合成层 scaleX 变换，零布局重排） */
+.wakeup-progress-fill {
+  transform-origin: left center;
+  will-change: transform;
+  transition: transform 420ms var(--ease-ui);
+}
+
 @keyframes chalk-shimmer {
   0%,
   100% {
@@ -116,12 +207,14 @@
   }
 }
 
-.chalk-skeleton-bar {
-  height: 14px;
-  border-radius: var(--radius-xs);
-  background: rgba(255, 255, 255, 0.04);
-  will-change: opacity;
-  animation: chalk-shimmer 1.2s var(--ease-ui) infinite;
+@layer components {
+  .chalk-skeleton-bar {
+    height: 14px;
+    border-radius: var(--radius-xs);
+    background: rgba(255, 255, 255, 0.04);
+    will-change: opacity;
+    animation: chalk-shimmer 1.2s var(--ease-ui) infinite;
+  }
 }
 
 @keyframes text-shimmer {
@@ -214,10 +307,17 @@
   .quiz-shake,
   .caption-fade,
   .chalk-beat-in,
-  .voice-wave-bar {
+  .voice-wave-bar,
+  .stage-frame::after,
+  .stage-frame-active::after,
+  .wakeup-progress-fill {
     animation: none !important;
     transition: none !important;
     will-change: auto;
+  }
+
+  .stage-frame-active::after {
+    opacity: 0.72;
   }
 
   .chalk-skeleton-bar {

@@ -14,6 +14,7 @@ function renderSegments(
   text: string,
   keywords: string[],
   baseClass: string,
+  keywordClass: string,
 ) {
   const unique = Array.from(
     new Set(keywords.map((k) => k.trim()).filter((k) => k.length >= 2)),
@@ -31,10 +32,7 @@ function renderSegments(
     const isHit = unique.some((k) => k.toLowerCase() === part.toLowerCase())
     if (isHit) {
       return (
-        <span
-          key={`kw-${idx}`}
-          className="text-accent underline decoration-accent underline-offset-4"
-        >
+        <span key={`kw-${idx}`} className={keywordClass}>
           {part}
         </span>
       )
@@ -50,6 +48,7 @@ function renderSegments(
 function LiveCaption({
   sentence,
   progressRatio,
+  isActive = false,
   matchedKeywords = [],
   placeholder = '点击「开始上课」，老师会边讲边凭关键词书写黑板',
 }: LiveCaptionProps) {
@@ -69,14 +68,37 @@ function LiveCaption({
   const spokenLen = spokenPrefix.length
   const spokenPart = sentence.slice(0, spokenLen)
   const unreadPart = sentence.slice(spokenLen)
+  const spokenTextClass = 'text-fg-1 transition-colors duration-150'
+  const unreadTextClass = isActive
+    ? 'text-fg-3/75 transition-colors duration-150'
+    : 'text-fg-3 transition-colors duration-150'
+  const spokenKeywordClass =
+    'text-accent underline decoration-accent underline-offset-4 transition-colors duration-150'
+  const unreadKeywordClass = isActive
+    ? 'text-accent/80 underline decoration-accent/55 underline-offset-4 transition-colors duration-150'
+    : 'text-accent underline decoration-accent underline-offset-4 transition-colors duration-150'
 
   return (
     <p className="line-clamp-2 text-subtitle font-medium">
       {spokenPart && (
-        <Fragment>{renderSegments(spokenPart, matchedKeywords, 'text-fg-1')}</Fragment>
+        <Fragment>
+          {renderSegments(
+            spokenPart,
+            matchedKeywords,
+            spokenTextClass,
+            spokenKeywordClass,
+          )}
+        </Fragment>
       )}
       {unreadPart && (
-        <Fragment>{renderSegments(unreadPart, matchedKeywords, 'text-fg-3')}</Fragment>
+        <Fragment>
+          {renderSegments(
+            unreadPart,
+            matchedKeywords,
+            unreadTextClass,
+            unreadKeywordClass,
+          )}
+        </Fragment>
       )}
     </p>
   )

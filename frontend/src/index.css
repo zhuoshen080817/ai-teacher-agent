@@ -28,6 +28,21 @@ body {
   text-rendering: optimizeLegibility;
 }
 
+/* ---------- 全局无障碍焦点环（WCAG 2.2 AAA，输入框保持既有聚焦边框） ---------- */
+
+@layer base {
+  :focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+  }
+
+  input:not([type='checkbox']):not([type='radio']):not([type='range']):focus-visible,
+  textarea:focus-visible,
+  select:focus-visible {
+    outline: none;
+  }
+}
+
 /* ---------- 动态板书画布 ---------- */
 
 @keyframes caption-in {
@@ -42,7 +57,18 @@ body {
 }
 
 .lecture-board {
-  background: var(--color-stage);
+  background-color: var(--color-stage);
+  background-image:
+    radial-gradient(
+      86% 48% at 50% 0%,
+      rgba(255, 255, 255, 0.032),
+      transparent 76%
+    ),
+    radial-gradient(rgba(255, 255, 255, 0.036) 1px, transparent 1px);
+  background-size:
+    100% 100%,
+    24px 24px;
+  background-repeat: no-repeat, repeat;
 }
 
 .caption-fade {

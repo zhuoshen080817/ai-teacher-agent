@@ -381,15 +381,10 @@ function Stage({
 
   return (
     <div
-      className={`relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-none bg-stage shadow-none transition-opacity duration-300 lg:rounded-lg lg:shadow-e2 ${
-        dimmedByDrawer ? 'opacity-70' : 'opacity-100'
-      }`}
+      className={`stage-canvas-surface stage-frame relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-none shadow-none transition-opacity duration-300 lg:rounded-lg lg:shadow-e2 ${
+        boardIsActive ? 'stage-frame-active' : ''
+      } ${dimmedByDrawer ? 'opacity-70' : 'opacity-100'}`}
     >
-      <div
-        aria-hidden="true"
-        className="stage-toplight pointer-events-none absolute inset-x-0 top-0 h-[60%]"
-      />
-
       <div className="relative mx-auto flex min-h-0 w-full max-w-[1440px] flex-1 flex-col">
         <StageMeta
           subject={subject}
@@ -510,7 +505,7 @@ function Stage({
             </motion.div>
 
             {isPreparing && (
-              <div className="absolute inset-0 z-10 flex flex-col justify-center gap-4 bg-stage px-10">
+              <div className="stage-canvas-surface absolute inset-0 z-10 flex flex-col justify-center gap-4 px-10">
                 <div className="chalk-skeleton-bar w-[55%]" />
                 <div className="chalk-skeleton-bar w-[80%]" />
                 <div className="chalk-skeleton-bar w-[72%]" />

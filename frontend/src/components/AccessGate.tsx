@@ -59,10 +59,10 @@ export default function AccessGate({
       : errorMessage
 
   return (
-    <main className="flex min-h-[100dvh] w-full flex-col items-center justify-center bg-canvas px-4 py-8 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] text-fg-1">
+    <main className="workspace-backdrop flex min-h-[100dvh] w-full flex-col items-center justify-center px-4 py-8 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] text-fg-1">
       <section
         aria-labelledby="access-gate-title"
-        className="w-full max-w-sm rounded-lg border border-line-subtle bg-stage p-6 shadow-e2 sm:p-8"
+        className="stage-frame w-full max-w-sm rounded-lg border border-line-subtle bg-stage p-6 shadow-e2 sm:p-8"
       >
         <div className="flex items-center gap-3">
           <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-md bg-accent-soft text-accent">

@@ -724,7 +724,7 @@ function DynamicBoard({
 
       <BoardErrorBoundary plainLines={validation.plainLines}>
         {effectiveFallbackReason ? (
-          <div className={`dark-scroll overflow-y-auto bg-stage p-8 ${heightClass}`}>
+          <div className={`dark-scroll overflow-y-auto bg-transparent p-8 ${heightClass}`}>
             <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-sm bg-surface-2 px-4 py-2 text-meta text-fg-2">
               <span>
                 板书 HTML 渲染容错触发（{effectiveFallbackReason}
