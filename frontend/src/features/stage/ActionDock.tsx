@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { Button, Icon, IconButton } from '../../components/ui'
 import type { LiveState, RemedialMode } from '../../lib/liveReducer'
@@ -40,7 +40,7 @@ export interface ActionDockProps {
   onLock?: () => void
 }
 
-export default function ActionDock({
+function ActionDock({
   liveState,
   liveIndex,
   liveStoryboard,
@@ -813,3 +813,5 @@ export default function ActionDock({
     </>
   )
 }
+
+export default memo(ActionDock)

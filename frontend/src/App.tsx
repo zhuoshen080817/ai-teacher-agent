@@ -1,4 +1,7 @@
 import {
+  Suspense,
+  lazy,
+  useCallback,
   useEffect,
   useMemo,
   useReducer,
@@ -7,23 +10,40 @@ import {
   type DragEvent,
 } from 'react'
 import { motion } from 'motion/react'
-import { Icon, Toast } from './components/ui'
+import {
+  DrawerSuspenseFallback,
+  Icon,
+  ModalSuspenseFallback,
+  Toast,
+} from './components/ui'
 import { SPRINGS } from './styles/tokens'
-import NotesDrawer from './features/notes/NotesDrawer'
 import ChatPanel from './features/companion/ChatPanel'
 import TopBar from './features/shell/TopBar'
 import Stage from './features/stage/Stage'
-import FavoriteConfirmModal, {
-  type FavoriteTargetPayload,
-} from './components/FavoriteConfirmModal'
-import FavoritesModal, {
-  type FavoriteRecord,
-  type FolderRecord,
-  type WrongQuestionRecord,
+import type { FavoriteTargetPayload } from './components/FavoriteConfirmModal'
+import type {
+  FavoriteRecord,
+  FolderRecord,
+  WrongQuestionRecord,
 } from './components/FavoritesModal'
-import MindmapModal from './components/MindmapModal'
-import ExamCenterModal from './components/ExamCenterModal'
 import MarkdownView from './components/MarkdownView'
+import {
+  loadExamCenter,
+  loadFavoriteConfirm,
+  loadFavorites,
+  loadMindmap,
+  loadNotesDrawer,
+  prefetchFavoriteConfirm,
+  prefetchFavorites,
+  prefetchMindmap,
+} from './lib/lazyModules'
+import { useStableCallback } from './lib/useStableCallback'
+
+const NotesDrawer = lazy(loadNotesDrawer)
+const FavoriteConfirmModal = lazy(loadFavoriteConfirm)
+const FavoritesModal = lazy(loadFavorites)
+const MindmapModal = lazy(loadMindmap)
+const ExamCenterModal = lazy(loadExamCenter)
 import { audioBus } from './lib/audioBus'
 import { beatsToStaticHtml } from './lib/boardUtils'
 import { formatDateTime } from './lib/dateTime'
@@ -572,6 +592,10 @@ function renderQuizInlineText(text: string) {
   return <MarkdownView content={text} inline />
 }
 
+function splitFirstSentence(text: string) {
+  return splitSentences(text)[0] ?? ''
+}
+
 function normalizePptPage(value: unknown): number | null {
   if (typeof value === 'number' && Number.isFinite(value) && value > 0 && value <= 500) {
     return Math.floor(value)
@@ -834,6 +858,7 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
   } | null>(null)
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null)
   const [notesDrawerOpen, setNotesDrawerOpen] = useState(false)
+  const [notesDrawerMounted, setNotesDrawerMounted] = useState(false)
   const [asrSummary, setAsrSummary] = useState<AsrSummary | null>(null)
   const [retryingTaskId, setRetryingTaskId] = useState<number | null>(null)
   const [cancellingTask, setCancellingTask] = useState(false)
@@ -1029,7 +1054,7 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
     }
   }
 
-  const noteSegments = splitNoteSegments(result)
+  const noteSegments = useMemo(() => splitNoteSegments(result), [result])
   const liveStoryboard = useMemo(
     () =>
       storyboard.length > 0 ? storyboard : buildFallbackStoryboard(result),
@@ -4008,6 +4033,106 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
       liveState === 'explaining' ||
       liveState === 'resuming')
 
+  const handleExpandCompanion = useCallback(
+    () => setCompanionCollapsed(false),
+    [],
+  )
+  const handleCollapseCompanion = useCallback(
+    () => setCompanionCollapsed(true),
+    [],
+  )
+  const handleToggleCompanion = useCallback(
+    () => setCompanionCollapsed((prev) => !prev),
+    [],
+  )
+  const handleToggleNotesDrawer = useCallback(() => {
+    setNotesDrawerOpen((prev) => {
+      const next = !prev
+      if (next) setNotesDrawerMounted(true)
+      return next
+    })
+  }, [])
+  const handleCloseNotesDrawer = useCallback(() => setNotesDrawerOpen(false), [])
+  const handleOpenExamCenter = useCallback(() => {
+    setExamCenterTab('create')
+    setExamCenterOpen(true)
+  }, [])
+  const handleStopCompanionSpeaking = useCallback(
+    () => audioBus.stopAll('companion'),
+    [],
+  )
+  const handleCloseQuickFeedback = useCallback(() => setQuickFeedback(null), [])
+  const handleDismissInterrupt = useCallback(
+    () => dispatchLive({ type: 'DISMISS_INTERRUPT_INPUT' }),
+    [],
+  )
+  const handleDismissLiveError = useCallback(() => setLiveError(''), [])
+
+  const stableResetFlow = useStableCallback(resetFlow)
+  const stableShowToast = useStableCallback(showToast)
+  const stableOpenFavorites = useStableCallback(() => {
+    void openFavorites('favorites')
+  })
+  const stableOpenWrongBook = useStableCallback(() => {
+    void openFavorites('wrong')
+  })
+  const stableLoadMockTask = useStableCallback(() => {
+    void loadMockTask()
+  })
+  const stableProbeHealth = useStableCallback(() => {
+    void probeHealth()
+  })
+  const stableOpenCurrentMindmap = useStableCallback(() => {
+    if (taskId !== null) {
+      openMindmapModal(
+        taskId,
+        subject.trim() ? `${subject.trim()} 知识导图` : '课堂全局思维导图',
+      )
+    }
+  })
+  const stableCopyMessage = useStableCallback((id: string, content: string) => {
+    void copyMessageText(id, content)
+  })
+  const stableSpeakMessage = useStableCallback((content: string, id: string) => {
+    void speakChatReply(content, id)
+  })
+  const stableSendChat = useStableCallback(() => {
+    void sendChat()
+  })
+  const stableRunQuickAction = useStableCallback(runQuickAction)
+  const stableBoardAnimationComplete = useStableCallback(
+    handleBoardAnimationComplete,
+  )
+  const stableSaveCurrentBoard = useStableCallback(saveCurrentBoard)
+  const stableGoToLiveSegment = useStableCallback(goToLiveSegment)
+  const stableAdvanceAfterQuiz = useStableCallback((segmentIndex: number) => {
+    advanceAfterQuiz(segmentIndex, liveSessionRef.current)
+  })
+  const stableQuizStillNotUnderstood = useStableCallback(
+    handleQuizStillNotUnderstood,
+  )
+  const stableSubmitInterruptQuestion = useStableCallback((question: string) => {
+    void handleInterruptQuestion(question)
+  })
+  const stableResumeAfterInterrupt = useStableCallback(resumeAfterInterrupt)
+  const stableInterruptClass = useStableCallback(() => {
+    void interruptClass()
+  })
+  const stableReplayCurrentSegment = useStableCallback(replayCurrentSegment)
+  const stableQuizSelect = useStableCallback(handleQuizSelect)
+  const stablePlayQuizFeedback = useStableCallback(
+    (kind: 'correct' | 'guess', chosenAnswer: string) => {
+      void playQuizFeedback(kind, chosenAnswer)
+    },
+  )
+  const stableUnderstood = useStableCallback(handleUnderstood)
+  const stableNotUnderstood = useStableCallback(() => {
+    void handleNotUnderstood()
+  })
+  const stableStartClass = useStableCallback(startClass)
+  const stableStopClass = useStableCallback(stopClass)
+  const stableChangeTtsSpeed = useStableCallback(changeTtsSpeed)
+
   return (
     <main className="flex h-[100dvh] flex-col overflow-hidden bg-canvas pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] text-fg-1">
       <Toast message={toastMessage} />
@@ -4015,59 +4140,47 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
       <TopBar
         phase={phase}
         companionCollapsed={companionCollapsed}
-        onExpandCompanion={() => setCompanionCollapsed(false)}
-        onToggleCompanion={() => setCompanionCollapsed((prev) => !prev)}
+        onExpandCompanion={handleExpandCompanion}
+        onToggleCompanion={handleToggleCompanion}
         courseName={courseName}
         subject={subject}
         status={status}
         errorMessage={errorMessage}
         mockLoading={mockLoading}
-        onResetFlow={resetFlow}
-        onOpenExamCenter={() => {
-          setExamCenterTab('create')
-          setExamCenterOpen(true)
-        }}
-        onOpenFavorites={() => void openFavorites('favorites')}
-        onLoadMockTask={() => void loadMockTask()}
-        onProbeHealth={() => void probeHealth()}
-        onToggleNotesDrawer={() => setNotesDrawerOpen((prev) => !prev)}
+        onResetFlow={stableResetFlow}
+        onOpenExamCenter={handleOpenExamCenter}
+        onOpenFavorites={stableOpenFavorites}
+        onLoadMockTask={stableLoadMockTask}
+        onProbeHealth={stableProbeHealth}
+        onToggleNotesDrawer={handleToggleNotesDrawer}
         notesDrawerOpen={notesDrawerOpen}
-        onOpenMindmap={() => {
-          if (taskId !== null) {
-            openMindmapModal(
-              taskId,
-              subject.trim()
-                ? `${subject.trim()} 知识导图`
-                : '课堂全局思维导图',
-            )
-          }
-        }}
+        onOpenMindmap={stableOpenCurrentMindmap}
         canOpenMindmap={taskId !== null}
         isFocusDimmed={isFocusDimmed}
         authRequired={authRequired}
         onLock={onLock}
-        onNotify={showToast}
+        onNotify={stableShowToast}
       />
 
       <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
         <ChatPanel
           collapsed={companionCollapsed}
-          onCollapse={() => setCompanionCollapsed(true)}
-          onExpand={() => setCompanionCollapsed(false)}
+          onCollapse={handleCollapseCompanion}
+          onExpand={handleExpandCompanion}
           chatScrollRef={chatScrollRef}
           messages={messages}
           speakingMessageId={speakingMessageId}
           copiedMessageId={copiedMessageId}
-          onCopyMessage={(id, content) => void copyMessageText(id, content)}
-          onSpeakMessage={(content, id) => void speakChatReply(content, id)}
-          onStopSpeaking={() => audioBus.stopAll('companion')}
+          onCopyMessage={stableCopyMessage}
+          onSpeakMessage={stableSpeakMessage}
+          onStopSpeaking={handleStopCompanionSpeaking}
           chatLoading={chatLoading}
           isEscalating={isEscalating}
           hasResult={Boolean(result)}
           chatInput={chatInput}
           onChatInputChange={setChatInput}
-          onSendChat={() => void sendChat()}
-          onRunQuickAction={runQuickAction}
+          onSendChat={stableSendChat}
+          onRunQuickAction={stableRunQuickAction}
           isLiveActive={isLiveActive}
           isFocusDimmed={isFocusDimmed}
         />
@@ -4543,71 +4656,61 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
                   referenceAudio={referenceAudio}
                   ttsInfo={ttsInfo}
                   ttsSpeed={ttsSpeed}
-                  splitFirstSentence={(text) => splitSentences(text)[0] ?? ''}
+                  splitFirstSentence={splitFirstSentence}
                   renderQuizInlineText={renderQuizInlineText}
-                  onBoardAnimationComplete={handleBoardAnimationComplete}
-                  onSaveBoard={saveCurrentBoard}
-                  onGoToSegment={goToLiveSegment}
-                  onCloseQuickFeedback={() => setQuickFeedback(null)}
-                  onAdvanceAfterQuiz={(segmentIndex) =>
-                    advanceAfterQuiz(segmentIndex, liveSessionRef.current)
-                  }
-                  onQuizStillNotUnderstood={handleQuizStillNotUnderstood}
-                  onOpenWrongBook={() => void openFavorites('wrong')}
+                  onBoardAnimationComplete={stableBoardAnimationComplete}
+                  onSaveBoard={stableSaveCurrentBoard}
+                  onGoToSegment={stableGoToLiveSegment}
+                  onCloseQuickFeedback={handleCloseQuickFeedback}
+                  onAdvanceAfterQuiz={stableAdvanceAfterQuiz}
+                  onQuizStillNotUnderstood={stableQuizStillNotUnderstood}
+                  onOpenWrongBook={stableOpenWrongBook}
                   onInterruptInputChange={setInterruptInput}
-                  onSubmitInterruptQuestion={(question) =>
-                    void handleInterruptQuestion(question)
-                  }
-                  onDismissInterrupt={() =>
-                    dispatchLive({ type: 'DISMISS_INTERRUPT_INPUT' })
-                  }
-                  onResumeAfterInterrupt={resumeAfterInterrupt}
-                  onInterruptClass={() => void interruptClass()}
-                  onReplaySegment={replayCurrentSegment}
-                  onDismissError={() => setLiveError('')}
-                  onQuizSelect={handleQuizSelect}
-                  onPlayQuizFeedback={(kind, chosenAnswer) =>
-                    void playQuizFeedback(kind, chosenAnswer)
-                  }
-                  onUnderstood={handleUnderstood}
-                  onNotUnderstood={() => void handleNotUnderstood()}
-                  onStartClass={startClass}
-                  onStopClass={stopClass}
+                  onSubmitInterruptQuestion={stableSubmitInterruptQuestion}
+                  onDismissInterrupt={handleDismissInterrupt}
+                  onResumeAfterInterrupt={stableResumeAfterInterrupt}
+                  onInterruptClass={stableInterruptClass}
+                  onReplaySegment={stableReplayCurrentSegment}
+                  onDismissError={handleDismissLiveError}
+                  onQuizSelect={stableQuizSelect}
+                  onPlayQuizFeedback={stablePlayQuizFeedback}
+                  onUnderstood={stableUnderstood}
+                  onNotUnderstood={stableNotUnderstood}
+                  onStartClass={stableStartClass}
+                  onStopClass={stableStopClass}
                   onReferenceAudioChange={setReferenceAudio}
-                  onChangeTtsSpeed={changeTtsSpeed}
+                  onChangeTtsSpeed={stableChangeTtsSpeed}
                   dimmedByDrawer={notesDrawerOpen}
                   authRequired={authRequired}
                   onLock={onLock}
                 />
 
-                <NotesDrawer
-                  open={notesDrawerOpen}
-                  onClose={() => setNotesDrawerOpen(false)}
-                  courseName={courseName}
-                  subject={subject}
-                  result={result}
-                  taskId={taskId}
-                  noteSegments={noteSegments}
-                  copyState={copyState}
-                  onFavoriteCourse={() =>
-                    openCourseFavoriteConfirm(
-                      taskId ?? 0,
-                      courseName.trim() || subject.trim() || '课堂精华课程',
-                      subject.trim() || '通用课程',
-                      result,
-                    )
-                  }
-                  onOpenMindmap={() =>
-                    taskId !== null &&
-                    openMindmapModal(
-                      taskId,
-                      subject.trim()
-                        ? `${subject.trim()} 知识导图`
-                        : '课堂全局思维导图',
-                    )
-                  }
-                  onCopyResult={() => void copyResult()}
-                />
+                {(notesDrawerMounted || notesDrawerOpen) && (
+                  <Suspense
+                    fallback={notesDrawerOpen ? <DrawerSuspenseFallback /> : null}
+                  >
+                    <NotesDrawer
+                      open={notesDrawerOpen}
+                      onClose={handleCloseNotesDrawer}
+                      courseName={courseName}
+                      subject={subject}
+                      result={result}
+                      taskId={taskId}
+                      noteSegments={noteSegments}
+                      copyState={copyState}
+                      onFavoriteCourse={() =>
+                        openCourseFavoriteConfirm(
+                          taskId ?? 0,
+                          courseName.trim() || subject.trim() || '课堂精华课程',
+                          subject.trim() || '通用课程',
+                          result,
+                        )
+                      }
+                      onOpenMindmap={stableOpenCurrentMindmap}
+                      onCopyResult={() => void copyResult()}
+                    />
+                  </Suspense>
+                )}
               </div>
             )}
 
@@ -4670,6 +4773,8 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
                   <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
+                      onMouseEnter={prefetchFavorites}
+                      onFocus={prefetchFavorites}
                       onClick={() => void openFavorites('favorites')}
                       className="inline-flex min-h-[44px] min-w-[44px] shrink-0 cursor-pointer items-center justify-center rounded-sm bg-surface-2 px-3 py-1.5 text-meta font-medium text-fg-2 shadow-e1 transition-colors hover:bg-surface-3 hover:text-fg-1 active:bg-surface-3 lg:min-h-0 lg:min-w-0"
                     >
@@ -4757,6 +4862,8 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
                               <div className="flex shrink-0 flex-wrap items-center gap-2 px-4 pb-3 sm:mr-3 sm:gap-1.5 sm:px-0 sm:pb-0">
                                 <button
                                   type="button"
+                                  onMouseEnter={prefetchFavoriteConfirm}
+                                  onFocus={prefetchFavoriteConfirm}
                                   onClick={() =>
                                     openCourseFavoriteConfirm(
                                       item.task_id,
@@ -4777,6 +4884,8 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
                                 </button>
                                 <button
                                   type="button"
+                                  onMouseEnter={prefetchMindmap}
+                                  onFocus={prefetchMindmap}
                                   onClick={() =>
                                     openMindmapModal(
                                       item.task_id,
@@ -4824,79 +4933,99 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
         </section>
       </div>
 
-      <FavoritesModal
-        open={favoritesOpen}
-        apiBaseUrl={API_BASE_URL}
-        activeTab={favoritesTab}
-        onTabChange={setFavoritesTab}
-        onClose={() => setFavoritesOpen(false)}
-        favorites={favorites}
-        favoritesLoading={favoritesLoading}
-        favoritesError={favoritesError}
-        folders={folders}
-        foldersLoading={foldersLoading}
-        uncategorizedCount={uncategorizedCount}
-        onFoldersChanged={refreshFavoritesAndFolders}
-        replayFavorite={replayFavorite}
-        replayRun={replayRun}
-        replayTrigger={replayTrigger}
-        onChooseFavorite={chooseFavorite}
-        onReplayAgain={replayFavoriteAgain}
-        onRemoveFavorite={(favoriteId) => void removeFavorite(favoriteId)}
-        onRenameOrMoveFavorite={renameOrMoveFavorite}
-        onOpenCourseTask={(targetTaskId) => {
-          if (targetTaskId === 0) {
-            void loadMockTask()
-          } else {
-            void openHistoryTask(targetTaskId)
-          }
-        }}
-        wrongQuestions={wrongQuestions}
-        wrongLoading={wrongLoading}
-        wrongError={wrongError}
-        onRefreshWrong={() => void loadWrongQuestions()}
-      />
+      {favoritesOpen && (
+        <Suspense fallback={<ModalSuspenseFallback label="正在打开收藏夹…" />}>
+          <FavoritesModal
+            open={favoritesOpen}
+            apiBaseUrl={API_BASE_URL}
+            activeTab={favoritesTab}
+            onTabChange={setFavoritesTab}
+            onClose={() => setFavoritesOpen(false)}
+            favorites={favorites}
+            favoritesLoading={favoritesLoading}
+            favoritesError={favoritesError}
+            folders={folders}
+            foldersLoading={foldersLoading}
+            uncategorizedCount={uncategorizedCount}
+            onFoldersChanged={refreshFavoritesAndFolders}
+            replayFavorite={replayFavorite}
+            replayRun={replayRun}
+            replayTrigger={replayTrigger}
+            onChooseFavorite={chooseFavorite}
+            onReplayAgain={replayFavoriteAgain}
+            onRemoveFavorite={(favoriteId) => void removeFavorite(favoriteId)}
+            onRenameOrMoveFavorite={renameOrMoveFavorite}
+            onOpenCourseTask={(targetTaskId) => {
+              if (targetTaskId === 0) {
+                void loadMockTask()
+              } else {
+                void openHistoryTask(targetTaskId)
+              }
+            }}
+            wrongQuestions={wrongQuestions}
+            wrongLoading={wrongLoading}
+            wrongError={wrongError}
+            onRefreshWrong={() => void loadWrongQuestions()}
+          />
+        </Suspense>
+      )}
 
-      <FavoriteConfirmModal
-        open={favoriteConfirmTarget !== null}
-        apiBaseUrl={API_BASE_URL}
-        target={favoriteConfirmTarget}
-        onClose={() => setFavoriteConfirmTarget(null)}
-        onSaved={({ folderName, favoriteType }) => {
-          setFavoriteConfirmTarget(null)
-          if (favoriteType === 'board') {
-            setFavoriteSaved(true)
-            window.setTimeout(() => setFavoriteSaved(false), 2000)
-          }
-          showToast(
-            `已收藏${favoriteType === 'course' ? '整门课程' : '板书'}至「${folderName || '未分类'}」`,
-          )
-          void loadFolders()
-          void loadHistory()
-        }}
-      />
+      {favoriteConfirmTarget !== null && (
+        <Suspense
+          fallback={<ModalSuspenseFallback label="正在准备收藏窗口…" compact />}
+        >
+          <FavoriteConfirmModal
+            open={favoriteConfirmTarget !== null}
+            apiBaseUrl={API_BASE_URL}
+            target={favoriteConfirmTarget}
+            onClose={() => setFavoriteConfirmTarget(null)}
+            onSaved={({ folderName, favoriteType }) => {
+              setFavoriteConfirmTarget(null)
+              if (favoriteType === 'board') {
+                setFavoriteSaved(true)
+                window.setTimeout(() => setFavoriteSaved(false), 2000)
+              }
+              showToast(
+                `已收藏${favoriteType === 'course' ? '整门课程' : '板书'}至「${folderName || '未分类'}」`,
+              )
+              void loadFolders()
+              void loadHistory()
+            }}
+          />
+        </Suspense>
+      )}
 
-      <MindmapModal
-        open={mindmapModal.open}
-        taskId={mindmapModal.taskId}
-        title={mindmapModal.title}
-        apiBaseUrl={API_BASE_URL}
-        onClose={() => {
-          setMindmapModal((prev) => ({ ...prev, open: false }))
-          void loadHistory()
-        }}
-        onNotify={showToast}
-      />
+      {mindmapModal.open && (
+        <Suspense fallback={<ModalSuspenseFallback label="正在加载思维导图…" />}>
+          <MindmapModal
+            open={mindmapModal.open}
+            taskId={mindmapModal.taskId}
+            title={mindmapModal.title}
+            apiBaseUrl={API_BASE_URL}
+            onClose={() => {
+              setMindmapModal((prev) => ({ ...prev, open: false }))
+              void loadHistory()
+            }}
+            onNotify={showToast}
+          />
+        </Suspense>
+      )}
 
-      <ExamCenterModal
-        open={examCenterOpen}
-        initialTab={examCenterTab}
-        apiBaseUrl={API_BASE_URL}
-        tasks={history}
-        currentTaskId={taskId}
-        onClose={() => setExamCenterOpen(false)}
-        onNotify={showToast}
-      />
+      {examCenterOpen && (
+        <Suspense
+          fallback={<ModalSuspenseFallback label="正在进入题库与考试中心…" />}
+        >
+          <ExamCenterModal
+            open={examCenterOpen}
+            initialTab={examCenterTab}
+            apiBaseUrl={API_BASE_URL}
+            tasks={history}
+            currentTaskId={taskId}
+            onClose={() => setExamCenterOpen(false)}
+            onNotify={showToast}
+          />
+        </Suspense>
+      )}
     </main>
   )
 }
@@ -4944,12 +5073,12 @@ function App() {
     })
   }, [])
 
-  function handleLock() {
+  const handleLock = useCallback(() => {
     audioBus.stopAll()
     void logoutAccessSession()
     setGateNotice('已安全锁定工作台')
     setAuthPhase('locked')
-  }
+  }, [])
 
   if (authPhase === 'checking') {
     return (

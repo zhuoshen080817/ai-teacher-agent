@@ -1,5 +1,7 @@
+import { memo } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { IconButton } from '../../components/ui'
+import { prefetchFavoriteConfirm } from '../../lib/lazyModules'
 import type { LiveState } from '../../lib/liveReducer'
 import { EXIT_TRANSITION, SPRINGS } from '../../styles/tokens'
 
@@ -24,7 +26,7 @@ export interface StageMetaProps {
   onGoToSegment?: (index: number) => void
 }
 
-export default function StageMeta({
+function StageMeta({
   liveIndex,
   totalSegments,
   remedialActive,
@@ -98,9 +100,13 @@ export default function StageMeta({
           tooltip={favoriteSaved ? '已收藏' : '收藏板书'}
           active={favoriteSaved}
           disabled={!canFavorite || isEscalating}
+          onMouseEnter={prefetchFavoriteConfirm}
+          onFocus={prefetchFavoriteConfirm}
           onClick={onSaveBoard}
         />
       </motion.div>
     </div>
   )
 }
+
+export default memo(StageMeta)

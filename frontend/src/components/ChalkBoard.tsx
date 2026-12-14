@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react'
+import { memo, useEffect, useMemo, useRef } from 'react'
 import { motion } from 'motion/react'
 import { BEAT_KIND_META } from '../lib/boardUtils'
 import {
@@ -27,7 +27,7 @@ interface ChalkBoardProps {
   headless?: boolean
 }
 
-export default function ChalkBoard({
+function ChalkBoard({
   beats,
   triggeredIds,
   activeBeatId,
@@ -143,3 +143,5 @@ export default function ChalkBoard({
     </div>
   )
 }
+
+export default memo(ChalkBoard)

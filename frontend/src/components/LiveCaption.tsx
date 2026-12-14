@@ -1,4 +1,4 @@
-import { Fragment, useMemo } from 'react'
+import { Fragment, memo, useMemo } from 'react'
 import { sliceSpokenText } from '../lib/keywordTrigger'
 
 export interface LiveCaptionProps {
@@ -47,7 +47,7 @@ function renderSegments(
   })
 }
 
-export default function LiveCaption({
+function LiveCaption({
   sentence,
   progressRatio,
   matchedKeywords = [],
@@ -81,3 +81,5 @@ export default function LiveCaption({
     </p>
   )
 }
+
+export default memo(LiveCaption)

@@ -1,5 +1,10 @@
+import { memo } from 'react'
 import MarkdownView from '../../components/MarkdownView'
 import { IconButton, Sheet } from '../../components/ui'
+import {
+  prefetchFavoriteConfirm,
+  prefetchMindmap,
+} from '../../lib/lazyModules'
 import type { CopyState } from '../types'
 
 export interface NotesDrawerProps {
@@ -16,7 +21,7 @@ export interface NotesDrawerProps {
   onCopyResult: () => void
 }
 
-export default function NotesDrawer({
+function NotesDrawer({
   open,
   onClose,
   courseName,
@@ -47,6 +52,8 @@ export default function NotesDrawer({
               icon="bookmark"
               label="收藏整门课程"
               tooltip="收藏整门课"
+              onMouseEnter={prefetchFavoriteConfirm}
+              onFocus={prefetchFavoriteConfirm}
               onClick={onFavoriteCourse}
             />
           )}
@@ -56,6 +63,8 @@ export default function NotesDrawer({
               icon="mindmap"
               label="查看思维导图"
               tooltip="思维导图"
+              onMouseEnter={prefetchMindmap}
+              onFocus={prefetchMindmap}
               onClick={onOpenMindmap}
             />
           )}
@@ -95,3 +104,5 @@ export default function NotesDrawer({
     </Sheet>
   )
 }
+
+export default memo(NotesDrawer)

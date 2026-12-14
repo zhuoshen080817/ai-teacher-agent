@@ -52,6 +52,26 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
+        globIgnores: [
+          '**/elk-*.js',
+          '**/cytoscape*.js',
+          '**/*Diagram-*.js',
+          '**/diagram-*.js',
+          '**/swimlanes-*.js',
+          '**/cose-bilkent-*.js',
+          '**/mermaid*.js',
+          '**/chunk-*.js',
+          '**/*-definition-*.js',
+          '**/dagre-*.js',
+          '**/d3-*.js',
+          '**/rough.esm-*.js',
+          '**/graphlib-*.js',
+          '**/treemap-*.js',
+          '**/flowchart-*.js',
+          '**/katex-*.js',
+          '**/KaTeX_*.ttf',
+          '**/KaTeX_*.woff',
+        ],
         maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
         clientsClaim: true,
         skipWaiting: true,
@@ -64,10 +84,54 @@ export default defineConfig({
               url.pathname === '/api' || url.pathname.startsWith('/api/'),
             handler: 'NetworkOnly',
           },
+          {
+            urlPattern: ({ url }) => url.pathname.startsWith('/assets/'),
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'hashed-assets-cache',
+              expiration: {
+                maxEntries: 160,
+                maxAgeSeconds: 30 * 24 * 60 * 60,
+              },
+              cacheableResponse: {
+                statuses: [0, 200],
+              },
+            },
+          },
         ],
       },
     }),
   ],
+  build: {
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            {
+              name: 'vendor-react',
+              test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/,
+              priority: 30,
+            },
+            {
+              name: 'vendor-motion',
+              test: /node_modules[\\/](motion|framer-motion)[\\/]/,
+              priority: 25,
+            },
+            {
+              name: 'vendor-katex',
+              test: /^(?!.*node_modules[\\/]mermaid[\\/]).*node_modules[\\/](katex|rehype-katex|remark-math)[\\/]/,
+              priority: 20,
+            },
+            {
+              name: 'vendor-markdown',
+              test: /node_modules[\\/](react-markdown|remark-|rehype-|unified|mdast-|hast-|micromark|unist-|vfile|property-information|comma-separated-tokens|space-separated-tokens|decode-named-character-reference|character-entities)/,
+              priority: 18,
+            },
+          ],
+        },
+      },
+    },
+  },
   server: {
     host: true,
     port: 4000,

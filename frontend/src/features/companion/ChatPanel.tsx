@@ -1,10 +1,140 @@
-import { useEffect, useRef, useState, type RefObject } from 'react'
+import { memo, useEffect, useRef, useState, type RefObject } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import MarkdownView from '../../components/MarkdownView'
 import { Icon, IconButton } from '../../components/ui'
 import { useVisualViewportInset } from '../../lib/useVisualViewportInset'
 import { EXIT_TRANSITION, SPRINGS } from '../../styles/tokens'
 import type { ChatMessage } from '../types'
+
+interface ChatMessageItemProps {
+  message: ChatMessage
+  isFirst: boolean
+  sameSpeaker: boolean
+  isCopied: boolean
+  isSpeaking: boolean
+  onCopyMessage: (id: string, content: string) => void
+  onSpeakMessage: (content: string, id: string) => void
+  onStopSpeaking: () => void
+}
+
+const ChatMessageItem = memo(function ChatMessageItem({
+  message,
+  isFirst,
+  sameSpeaker,
+  isCopied,
+  isSpeaking,
+  onCopyMessage,
+  onSpeakMessage,
+  onStopSpeaking,
+}: ChatMessageItemProps) {
+  const isUser = message.role === 'user'
+  const agent = message.agent ?? 'companion'
+
+  if (!isUser && agent === 'system') {
+    return (
+      <div
+        className={`${isFirst ? '' : 'mt-4'} flex items-center gap-2 py-1`}
+      >
+        <span className="h-px flex-1 bg-line-subtle" />
+        <span className="text-meta text-fg-3">{message.content}</span>
+        <span className="h-px flex-1 bg-line-subtle" />
+      </div>
+    )
+  }
+
+  const spacingClass = isFirst ? '' : sameSpeaker ? 'mt-1' : 'mt-4'
+
+  if (isUser) {
+    return (
+      <motion.div
+        initial={{ opacity: 0, y: 12 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={SPRINGS.ui}
+        className={`${spacingClass} flex justify-end`}
+      >
+        <div className="max-w-[85%] whitespace-pre-wrap rounded-md bg-surface-3 px-3 py-2 text-body text-fg-1">
+          {message.content}
+        </div>
+      </motion.div>
+    )
+  }
+
+  const isTeacher = agent === 'teacher'
+
+  return (
+    <div className={`${spacingClass} group flex items-start gap-2.5`}>
+      <div className="w-5 shrink-0 pt-0.5">
+        {(!sameSpeaker || isSpeaking) && (
+          <div
+            className={`flex h-5 w-5 items-center justify-center rounded-full text-meta ${
+              isSpeaking
+                ? 'bg-transparent'
+                : isTeacher
+                  ? 'bg-accent-soft text-accent'
+                  : 'bg-surface-3 text-fg-2'
+            }`}
+          >
+            {isSpeaking ? (
+              <span
+                className="inline-flex items-end gap-0.5"
+                aria-label="正在朗读"
+              >
+                <span className="voice-wave-bar bg-accent [animation-delay:0ms]" />
+                <span className="voice-wave-bar bg-accent [animation-delay:180ms]" />
+                <span className="voice-wave-bar bg-accent [animation-delay:340ms]" />
+              </span>
+            ) : isTeacher ? (
+              '李'
+            ) : (
+              '伴'
+            )}
+          </div>
+        )}
+      </div>
+
+      <div className="min-w-0 flex-1">
+        {!sameSpeaker && (
+          <div className="mb-1 text-meta font-medium text-fg-2">
+            {isTeacher ? '李老师' : '伴读'}
+          </div>
+        )}
+
+        <div className="chat-markdown w-full text-body text-fg-2">
+          <MarkdownView
+            content={message.content}
+            variant="dark"
+            compact
+          />
+        </div>
+
+        <div className="mt-1 flex items-center gap-1 opacity-100 transition-opacity duration-150 lg:opacity-0 lg:group-hover:opacity-100">
+          <IconButton
+            size="sm"
+            icon={isCopied ? 'check' : 'copy'}
+            label={isCopied ? '已复制' : '复制'}
+            tooltip={isCopied ? '已复制' : '复制'}
+            active={isCopied}
+            onClick={() => onCopyMessage(message.id, message.content)}
+          />
+          <IconButton
+            size="sm"
+            icon={isSpeaking ? 'stop' : 'volume'}
+            label={isSpeaking ? '停止朗读' : '朗读'}
+            tooltip={isSpeaking ? '停止' : '朗读'}
+            active={isSpeaking}
+            onClick={() => {
+              if (isSpeaking) {
+                onStopSpeaking()
+              } else {
+                onSpeakMessage(message.content, message.id)
+              }
+            }}
+          />
+        </div>
+      </div>
+    </div>
+  )
+})
 
 export interface ChatPanelProps {
   collapsed: boolean
@@ -28,7 +158,7 @@ export interface ChatPanelProps {
   isFocusDimmed?: boolean
 }
 
-export default function ChatPanel({
+function ChatPanel({
   collapsed,
   onCollapse,
   onExpand,
@@ -201,123 +331,25 @@ export default function ChatPanel({
           className="dark-scroll h-full overflow-y-auto px-4 py-4"
         >
           {messages.map((message, idx) => {
-            const isUser = message.role === 'user'
             const agent = message.agent ?? 'companion'
-
-            if (!isUser && agent === 'system') {
-              return (
-                <div
-                  key={message.id}
-                  className={`${idx === 0 ? '' : 'mt-4'} flex items-center gap-2 py-1`}
-                >
-                  <span className="h-px flex-1 bg-line-subtle" />
-                  <span className="text-meta text-fg-3">{message.content}</span>
-                  <span className="h-px flex-1 bg-line-subtle" />
-                </div>
-              )
-            }
-
             const prev = idx > 0 ? messages[idx - 1] : null
             const sameSpeaker =
               prev !== null &&
               prev.role === message.role &&
               (prev.agent ?? 'companion') === agent
-            const spacingClass = idx === 0 ? '' : sameSpeaker ? 'mt-1' : 'mt-4'
-
-            const isTeacher = agent === 'teacher'
-            const isSpeakingThis = speakingMessageId === message.id
-
-            if (isUser) {
-              return (
-                <motion.div
-                  key={message.id}
-                  initial={{ opacity: 0, y: 12 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={SPRINGS.ui}
-                  className={`${spacingClass} flex justify-end`}
-                >
-                  <div className="max-w-[85%] whitespace-pre-wrap rounded-md bg-surface-3 px-3 py-2 text-body text-fg-1">
-                    {message.content}
-                  </div>
-                </motion.div>
-              )
-            }
 
             return (
-              <div
+              <ChatMessageItem
                 key={message.id}
-                className={`${spacingClass} group flex items-start gap-2.5`}
-              >
-                <div className="w-5 shrink-0 pt-0.5">
-                  {(!sameSpeaker || isSpeakingThis) && (
-                    <div
-                      className={`flex h-5 w-5 items-center justify-center rounded-full text-meta ${
-                        isSpeakingThis
-                          ? 'bg-transparent'
-                          : isTeacher
-                            ? 'bg-accent-soft text-accent'
-                            : 'bg-surface-3 text-fg-2'
-                      }`}
-                    >
-                      {isSpeakingThis ? (
-                        <span
-                          className="inline-flex items-end gap-0.5"
-                          aria-label="正在朗读"
-                        >
-                          <span className="voice-wave-bar bg-accent [animation-delay:0ms]" />
-                          <span className="voice-wave-bar bg-accent [animation-delay:180ms]" />
-                          <span className="voice-wave-bar bg-accent [animation-delay:340ms]" />
-                        </span>
-                      ) : isTeacher ? (
-                        '李'
-                      ) : (
-                        '伴'
-                      )}
-                    </div>
-                  )}
-                </div>
-
-                <div className="min-w-0 flex-1">
-                  {!sameSpeaker && (
-                    <div className="mb-1 text-meta font-medium text-fg-2">
-                      {isTeacher ? '李老师' : '伴读'}
-                    </div>
-                  )}
-
-                  <div className="chat-markdown w-full text-body text-fg-2">
-                    <MarkdownView
-                      content={message.content}
-                      variant="dark"
-                      compact
-                    />
-                  </div>
-
-                  <div className="mt-1 flex items-center gap-1 opacity-100 transition-opacity duration-150 lg:opacity-0 lg:group-hover:opacity-100">
-                    <IconButton
-                      size="sm"
-                      icon={copiedMessageId === message.id ? 'check' : 'copy'}
-                      label={copiedMessageId === message.id ? '已复制' : '复制'}
-                      tooltip={copiedMessageId === message.id ? '已复制' : '复制'}
-                      active={copiedMessageId === message.id}
-                      onClick={() => onCopyMessage(message.id, message.content)}
-                    />
-                    <IconButton
-                      size="sm"
-                      icon={isSpeakingThis ? 'stop' : 'volume'}
-                      label={isSpeakingThis ? '停止朗读' : '朗读'}
-                      tooltip={isSpeakingThis ? '停止' : '朗读'}
-                      active={isSpeakingThis}
-                      onClick={() => {
-                        if (isSpeakingThis) {
-                          onStopSpeaking()
-                        } else {
-                          onSpeakMessage(message.content, message.id)
-                        }
-                      }}
-                    />
-                  </div>
-                </div>
-              </div>
+                message={message}
+                isFirst={idx === 0}
+                sameSpeaker={sameSpeaker}
+                isCopied={copiedMessageId === message.id}
+                isSpeaking={speakingMessageId === message.id}
+                onCopyMessage={onCopyMessage}
+                onSpeakMessage={onSpeakMessage}
+                onStopSpeaking={onStopSpeaking}
+              />
             )
           })}
 
@@ -529,3 +561,5 @@ export default function ChatPanel({
     </motion.aside>
   )
 }
+
+export default memo(ChatPanel)

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { memo, useEffect, useState } from 'react'
 import LiveCaption from '../../components/LiveCaption'
 import { IconButton } from '../../components/ui'
 import type { LiveState, RemedialMode } from '../../lib/liveReducer'
@@ -44,7 +44,7 @@ function BreathingDots() {
   )
 }
 
-export default function VoiceLine({
+function VoiceLine({
   liveState,
   liveCaption,
   captionProgress,
@@ -230,3 +230,5 @@ export default function VoiceLine({
     </div>
   )
 }
+
+export default memo(VoiceLine)

@@ -1,5 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
-import mermaid from 'mermaid'
+import { memo, useEffect, useMemo, useState } from 'react'
 import MarkdownView from './MarkdownView'
 import { FONTS, MERMAID_THEME_VARS } from '../styles/tokens'
 
@@ -134,25 +133,36 @@ const LANGUAGE_LABELS: Record<string, string> = {
   json: 'JSON',
 }
 
-let mermaidInitialized = false
+type MermaidModule = typeof import('mermaid').default
 
-function ensureMermaid() {
-  if (mermaidInitialized) return
+let mermaidPromise: Promise<MermaidModule> | null = null
 
-  mermaid.initialize({
-    startOnLoad: false,
-    securityLevel: 'loose',
-    theme: 'dark',
-    fontFamily: FONTS.sans,
-    themeVariables: {
-      background: 'transparent',
-      ...MERMAID_THEME_VARS,
-    },
-    flowchart: { curve: 'basis', padding: 12 },
-    mindmap: { padding: 8 },
-  })
+async function loadMermaid(): Promise<MermaidModule> {
+  if (!mermaidPromise) {
+    mermaidPromise = import('mermaid')
+      .then((mod) => {
+        const mermaid = mod.default
+        mermaid.initialize({
+          startOnLoad: false,
+          securityLevel: 'loose',
+          theme: 'dark',
+          fontFamily: FONTS.sans,
+          themeVariables: {
+            background: 'transparent',
+            ...MERMAID_THEME_VARS,
+          },
+          flowchart: { curve: 'basis', padding: 12 },
+          mindmap: { padding: 8 },
+        })
+        return mermaid
+      })
+      .catch((err) => {
+        mermaidPromise = null
+        throw err
+      })
+  }
 
-  mermaidInitialized = true
+  return mermaidPromise
 }
 
 type BoardContent =
@@ -413,13 +423,24 @@ function LectureBoard({
     const controller = new AbortController()
     const idBase = `lecture-mermaid-${Math.random().toString(36).slice(2, 10)}`
 
-    ensureMermaid()
-
     const candidates = [targetCode, sanitizeMermaid(targetCode)].filter(
       (code, index, list) => list.indexOf(code) === index,
     )
 
     async function renderMermaid() {
+      let mermaid: MermaidModule
+      try {
+        mermaid = await loadMermaid()
+      } catch {
+        if (controller.signal.aborted) return
+        setMermaidState({
+          code: targetCode,
+          svg: '',
+          error: '图表引擎加载失败，已为你优化为源码板书',
+        })
+        return
+      }
+
       for (let index = 0; index < candidates.length; index += 1) {
         if (controller.signal.aborted) return
 
@@ -571,4 +592,4 @@ function LectureBoard({
   )
 }
 
-export default LectureBoard
+export default memo(LectureBoard)

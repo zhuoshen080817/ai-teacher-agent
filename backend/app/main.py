@@ -24,6 +24,7 @@ from app import models  # noqa: F401  确保模型已注册到 Base.metadata
 from app.api import api_router
 from app.config import settings
 from app.core.auth import access_token_auth_middleware
+from app.core.compression import SelectiveGZipMiddleware
 from app.database import (
     Base,
     engine,
@@ -95,7 +96,9 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 app = FastAPI(title=settings.PROJECT_NAME, lifespan=lifespan)
 
 # 中间件按 Starlette 洋葱模型逆序包裹（后注册者位于最外层）：
-# 请求执行顺序：CORSMiddleware -> reject_path_traversal_middleware -> access_token_auth_middleware -> 路由
+# 注册顺序（内 -> 外）：SelectiveGZipMiddleware -> access_token_auth_middleware -> reject_path_traversal_middleware -> CORSMiddleware
+# 请求执行顺序（外 -> 内）：CORSMiddleware -> reject_path_traversal_middleware -> access_token_auth_middleware -> SelectiveGZipMiddleware -> 路由
+app.add_middleware(SelectiveGZipMiddleware, minimum_size=500, compresslevel=6)
 app.middleware("http")(access_token_auth_middleware)
 
 
@@ -152,6 +155,37 @@ async def handle_unexpected_error(
 app.include_router(api_router, prefix=settings.API_PREFIX)
 
 
+IMMUTABLE_CACHE_CONTROL = "public, max-age=31536000, immutable"
+NO_CACHE_CONTROL = "no-cache"
+ICON_CACHE_CONTROL = "public, max-age=86400"
+_NO_CACHE_STATIC_NAMES = frozenset(
+    {"index.html", "sw.js", "manifest.json", "registersw.js"}
+)
+_ICON_STATIC_SUFFIXES = frozenset({".png", ".svg", ".ico"})
+
+
+class _ImmutableAssetsStaticFiles(StaticFiles):
+    """为 /assets 下带内容哈希的构建静态资源附加 1 年不可变强缓存头。"""
+
+    async def get_response(self, path: str, scope: Scope) -> Response:
+        response = await super().get_response(path, scope)
+        if response.status_code == 200:
+            response.headers["Cache-Control"] = IMMUTABLE_CACHE_CONTROL
+        return response
+
+
+def _cache_control_for_spa_static(file_path: Path) -> str | None:
+    """按文件类型确定 SPA 根目录下静态文件的 Cache-Control 策略。"""
+    lower_name = file_path.name.lower()
+    if lower_name in _NO_CACHE_STATIC_NAMES:
+        return NO_CACHE_CONTROL
+    if lower_name.startswith("workbox-") and file_path.suffix.lower() == ".js":
+        return IMMUTABLE_CACHE_CONTROL
+    if file_path.suffix.lower() in _ICON_STATIC_SUFFIXES:
+        return ICON_CACHE_CONTROL
+    return None
+
+
 class _NonApiSpaRoute(Route):
     """仅匹配非 /api/* 路径的 SPA 兜底路由。
 
@@ -177,7 +211,7 @@ def mount_frontend_spa(
     if assets_dir.is_dir():
         target_app.mount(
             "/assets",
-            StaticFiles(directory=assets_dir),
+            _ImmutableAssetsStaticFiles(directory=assets_dir),
             name="frontend-assets",
         )
     elif not (dist_root / "index.html").is_file():
@@ -222,7 +256,9 @@ def mount_frontend_spa(
 
         static_file = _resolve_safe_static_file(dist_root, normalized)
         if static_file is not None:
-            return FileResponse(static_file)
+            cache_control = _cache_control_for_spa_static(static_file)
+            headers = {"Cache-Control": cache_control} if cache_control else None
+            return FileResponse(static_file, headers=headers)
 
         return _serve_index_or_404()
 

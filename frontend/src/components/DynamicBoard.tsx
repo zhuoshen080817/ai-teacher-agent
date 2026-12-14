@@ -1,5 +1,6 @@
 import {
   Component,
+  memo,
   type ErrorInfo,
   type ReactNode,
   useEffect,
@@ -540,7 +541,7 @@ class BoardErrorBoundary extends Component<
   }
 }
 
-export default function DynamicBoard({
+function DynamicBoard({
   htmlCode,
   trigger,
   segmentIndex,
@@ -773,3 +774,5 @@ export default function DynamicBoard({
     </div>
   )
 }
+
+export default memo(DynamicBoard)

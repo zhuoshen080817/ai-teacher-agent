@@ -120,30 +120,24 @@
   height: 14px;
   border-radius: var(--radius-xs);
   background: rgba(255, 255, 255, 0.04);
+  will-change: opacity;
   animation: chalk-shimmer 1.2s var(--ease-ui) infinite;
 }
 
 @keyframes text-shimmer {
-  0% {
-    background-position: 120% 0;
-  }
+  0%,
   100% {
-    background-position: -120% 0;
+    opacity: 0.48;
+  }
+  50% {
+    opacity: 1;
   }
 }
 
 .shimmer-text {
-  background: linear-gradient(
-    90deg,
-    var(--color-fg-3) 0%,
-    var(--color-fg-1) 50%,
-    var(--color-fg-3) 100%
-  );
-  background-size: 200% 100%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  animation: text-shimmer 1.2s linear infinite;
+  color: var(--color-fg-2);
+  will-change: opacity;
+  animation: text-shimmer 1.2s var(--ease-ui) infinite;
 }
 
 @keyframes dot-breathe {
@@ -162,6 +156,7 @@
   height: 6px;
   border-radius: var(--radius-full);
   background: var(--color-fg-3);
+  will-change: opacity;
   animation: dot-breathe 1.2s ease-in-out infinite;
 }
 
@@ -185,6 +180,7 @@
 }
 
 .quiz-shake {
+  will-change: transform;
   animation: quiz-shake 320ms linear both;
 }
 
@@ -207,5 +203,41 @@
     --text-subtitle--line-height: 1.5rem;
     --text-display: 1.375rem;
     --text-display--line-height: 1.75rem;
+  }
+}
+
+/* 遵循系统减少动态偏好：关闭高频呼吸/波形/抖动动效，保留静态可达状态 */
+@media (prefers-reduced-motion: reduce) {
+  .chalk-skeleton-bar,
+  .shimmer-text,
+  .breathe-dot,
+  .quiz-shake,
+  .caption-fade,
+  .chalk-beat-in,
+  .voice-wave-bar {
+    animation: none !important;
+    transition: none !important;
+    will-change: auto;
+  }
+
+  .chalk-skeleton-bar {
+    opacity: 0.65;
+  }
+
+  .shimmer-text {
+    opacity: 0.9;
+  }
+
+  .breathe-dot {
+    opacity: 0.72;
+  }
+
+  .voice-wave-bar {
+    opacity: 0.85;
+    transform: scaleY(0.8);
+  }
+
+  .quiz-option-hover:hover:not(:disabled) {
+    transform: none;
   }
 }

@@ -1,9 +1,18 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import {
+  Suspense,
+  lazy,
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import { motion } from 'motion/react'
 import ChalkBoard from '../../components/ChalkBoard'
 import DynamicBoard, { type BoardTrigger } from '../../components/DynamicBoard'
-import LectureBoard from '../../components/LectureBoard'
-import { Icon } from '../../components/ui'
+import { BoardSuspenseFallback, Icon } from '../../components/ui'
+import { loadLectureBoard } from '../../lib/lazyModules'
 import type { LiveState, RemedialMode, RemedialSegment } from '../../lib/liveReducer'
 import { SPRINGS, STAGE_EXIT_TRANSITION } from '../../styles/tokens'
 import type {
@@ -18,6 +27,8 @@ import ActionDock from './ActionDock'
 import QuizSheet from './QuizSheet'
 import StageMeta from './StageMeta'
 import VoiceLine from './VoiceLine'
+
+const LectureBoard = lazy(loadLectureBoard)
 
 export interface StageProps {
   subject: string
@@ -102,7 +113,7 @@ interface BoardSnapshot {
   highlightLines: number[]
 }
 
-export default function Stage({
+function Stage({
   subject,
   liveState,
   liveIndex,
@@ -301,6 +312,15 @@ export default function Stage({
 
   const boardDimmed = isQuizOverlayVisible || isEscalating
 
+  const activeSpeechText = activeStep?.speech_text
+  const voicePlaceholder = useMemo(
+    () =>
+      activeSpeechText
+        ? splitFirstSentence(activeSpeechText)
+        : '点击「开始上课」，老师会边讲边凭关键词书写黑板',
+    [activeSpeechText, splitFirstSentence],
+  )
+
   const renderExitingBoard = (snap: BoardSnapshot) => {
     if (snap.kind === 'chalk') {
       const beats =
@@ -346,14 +366,16 @@ export default function Stage({
     }
 
     return (
-      <LectureBoard
-        content={snap.segment?.board_content ?? ''}
-        segmentIndex={snap.segmentIndex}
-        highlightLines={snap.highlightLines}
-        isActive={false}
-        fill
-        headless
-      />
+      <Suspense fallback={<BoardSuspenseFallback />}>
+        <LectureBoard
+          content={snap.segment?.board_content ?? ''}
+          segmentIndex={snap.segmentIndex}
+          highlightLines={snap.highlightLines}
+          isActive={false}
+          fill
+          headless
+        />
+      </Suspense>
     )
   }
 
@@ -474,14 +496,16 @@ export default function Stage({
                   headless
                 />
               ) : (
-                <LectureBoard
-                  content={activeLiveSegment?.board_content ?? ''}
-                  segmentIndex={liveIndex}
-                  highlightLines={liveHighlightLines}
-                  isActive={boardIsActive}
-                  fill
-                  headless
-                />
+                <Suspense fallback={<BoardSuspenseFallback />}>
+                  <LectureBoard
+                    content={activeLiveSegment?.board_content ?? ''}
+                    segmentIndex={liveIndex}
+                    highlightLines={liveHighlightLines}
+                    isActive={boardIsActive}
+                    fill
+                    headless
+                  />
+                </Suspense>
               )}
             </motion.div>
 
@@ -541,11 +565,7 @@ export default function Stage({
           captionProgress={captionProgress}
           activeSentenceKeywords={activeSentenceKeywords}
           liveFocus={liveFocus}
-          placeholder={
-            activeStep?.speech_text
-              ? splitFirstSentence(activeStep.speech_text)
-              : '点击「开始上课」，老师会边讲边凭关键词书写黑板'
-          }
+          placeholder={voicePlaceholder}
           isPreparing={isPreparing}
           prepareLine={prepareLine}
           companionRaised={companionRaised}
@@ -607,3 +627,5 @@ export default function Stage({
     </div>
   )
 }
+
+export default memo(Stage)

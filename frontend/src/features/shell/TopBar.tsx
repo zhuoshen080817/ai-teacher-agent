@@ -1,5 +1,11 @@
-import { useEffect, useRef, useState } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 import { Icon, IconButton, Kbd } from '../../components/ui'
+import {
+  prefetchExamCenter,
+  prefetchFavorites,
+  prefetchMindmap,
+  prefetchNotesDrawer,
+} from '../../lib/lazyModules'
 import type { ConnectionStatus, Phase } from '../types'
 
 export interface TopBarProps {
@@ -27,7 +33,7 @@ export interface TopBarProps {
   onNotify?: (text: string, tone?: 'ok' | 'warn') => void
 }
 
-export default function TopBar({
+function TopBar({
   phase,
   companionCollapsed,
   onExpandCompanion,
@@ -152,6 +158,8 @@ export default function TopBar({
           tooltip="复习笔记"
           active={notesDrawerOpen}
           disabled={phase !== 'completed'}
+          onMouseEnter={prefetchNotesDrawer}
+          onFocus={prefetchNotesDrawer}
           onClick={() => onToggleNotesDrawer?.()}
         />
 
@@ -160,6 +168,8 @@ export default function TopBar({
           label="思维导图"
           tooltip="思维导图"
           disabled={!canOpenMindmap}
+          onMouseEnter={prefetchMindmap}
+          onFocus={prefetchMindmap}
           onClick={() => onOpenMindmap?.()}
         />
 
@@ -167,6 +177,8 @@ export default function TopBar({
           icon="exam"
           label="题库与考试中心"
           tooltip="题库 / 考试"
+          onMouseEnter={prefetchExamCenter}
+          onFocus={prefetchExamCenter}
           onClick={onOpenExamCenter}
         />
 
@@ -174,6 +186,8 @@ export default function TopBar({
           icon="bookmark"
           label="我的收藏夹"
           tooltip="收藏夹"
+          onMouseEnter={prefetchFavorites}
+          onFocus={prefetchFavorites}
           onClick={onOpenFavorites}
         />
 
@@ -296,3 +310,5 @@ export default function TopBar({
     </header>
   )
 }
+
+export default memo(TopBar)

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { memo, useEffect, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { Icon } from '../../components/ui'
 import type { LiveState } from '../../lib/liveReducer'
@@ -15,7 +15,7 @@ export interface QuizSheetProps {
   onPlayFeedback?: (kind: 'correct' | 'guess', chosenAnswer: string) => void
 }
 
-export default function QuizSheet({
+function QuizSheet({
   liveState,
   activeQuiz,
   quizChoice,
@@ -286,3 +286,5 @@ export default function QuizSheet({
     </AnimatePresence>
   )
 }
+
+export default memo(QuizSheet)
