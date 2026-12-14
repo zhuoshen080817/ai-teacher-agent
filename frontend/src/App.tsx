@@ -64,11 +64,11 @@ import {
   TTS_ERROR_LINES,
   pickLine,
 } from './lib/teacherLines'
+import { API_BASE_URL } from './lib/apiBase'
 import { prefetchTts, setTtsSpeed } from './lib/tts'
 import { uploadApiJson, uploadFilesInChunks } from './lib/upload'
 import type { UploadProgress } from './lib/upload'
 
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? 'http://127.0.0.1:8080'
 const MAX_UPLOAD_SIZE = 1536 * 1024 * 1024
 const MAX_UPLOAD_SIZE_LABEL = '1.5GB'
 const LARGE_FILE_WARNING_SIZE = 500 * 1024 * 1024

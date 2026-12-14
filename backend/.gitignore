@@ -2,6 +2,9 @@
 __pycache__/
 *.py[cod]
 app.db
+*.bak_*
+*.db.bak
+app.db.bak*
 *.db-wal
 *.db-shm
 *.log

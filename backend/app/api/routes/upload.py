@@ -748,12 +748,12 @@ def finalize_chunked_audio(
             status_code=500,
             detail="任务记录保存失败，请稍后重试",
         ) from exc
+    finally:
+        for upload_id in upload_ids:
+            shutil.rmtree(_session_dir(upload_id), ignore_errors=True)
 
     background_tasks.add_task(process_audio_task, task.id)
     background_tasks.add_task(generate_mindmap_task, task.id)
-
-    for upload_id in upload_ids:
-        shutil.rmtree(_session_dir(upload_id), ignore_errors=True)
 
     print(
         f"[UPLOAD] 分片上传完成，任务 {task.id}，"
@@ -783,58 +783,55 @@ async def finalize_chunked_ppt(
         raise HTTPException(status_code=400, detail="课件分片尚未上传完成")
 
     merged_path = settings.BASE_DIR / str(meta["stored_path"])
-    try:
-        content = await run_in_threadpool(merged_path.read_bytes)
-    except OSError as exc:
-        logger.exception("读取合并课件失败：%s", merged_path)
-        raise HTTPException(
-            status_code=500,
-            detail="课件文件读取失败，请重新上传",
-        ) from exc
-
     original_name = str(meta["filename"])
     try:
-        ppt_text = extract_courseware_text(content, original_name)
-    except Exception as exc:  # noqa: BLE001 课件解析异常需转为 400
-        merged_path.unlink(missing_ok=True)
-        shutil.rmtree(_session_dir(payload.upload_id), ignore_errors=True)
-        logger.exception("课件解析失败：%s", original_name)
-        raise HTTPException(
-            status_code=400,
-            detail=f"课件解析失败：{exc}",
-        ) from exc
+        try:
+            content = await run_in_threadpool(merged_path.read_bytes)
+        except OSError as exc:
+            logger.exception("读取合并课件失败：%s", merged_path)
+            raise HTTPException(
+                status_code=500,
+                detail="课件文件读取失败，请重新上传",
+            ) from exc
 
-    if not ppt_text:
-        merged_path.unlink(missing_ok=True)
-        shutil.rmtree(_session_dir(payload.upload_id), ignore_errors=True)
-        raise HTTPException(
-            status_code=400,
-            detail="课件中没有提取到文字内容，请检查文件（扫描版 PDF 请改用补充图片上传）",
+        try:
+            ppt_text = extract_courseware_text(content, original_name)
+        except Exception as exc:  # noqa: BLE001 课件解析异常需转为 400
+            logger.exception("课件解析失败：%s", original_name)
+            raise HTTPException(
+                status_code=400,
+                detail=f"课件解析失败：{exc}",
+            ) from exc
+
+        if not ppt_text:
+            raise HTTPException(
+                status_code=400,
+                detail="课件中没有提取到文字内容，请检查文件（扫描版 PDF 请改用补充图片上传）",
+            )
+
+        normalized_subject = _normalize_subject(payload.subject)
+        task = Task(
+            filename=f"课件：{original_name}"[:255],
+            filepath="",
+            filepaths=json.dumps([], ensure_ascii=False),
+            subject=normalized_subject,
+            ppt_context=ppt_text,
+            status="pending",
+            progress=0,
+            status_message="课件已解析，等待上传音频…",
         )
 
-    normalized_subject = _normalize_subject(payload.subject)
-    task = Task(
-        filename=f"课件：{original_name}"[:255],
-        filepath="",
-        filepaths=json.dumps([], ensure_ascii=False),
-        subject=normalized_subject,
-        ppt_context=ppt_text,
-        status="pending",
-        progress=0,
-        status_message="课件已解析，等待上传音频…",
-    )
-
-    try:
-        db.add(task)
-        db.commit()
-        db.refresh(task)
-    except SQLAlchemyError as exc:
-        db.rollback()
-        logger.exception("PPT 任务记录保存失败：%s", original_name)
-        raise HTTPException(
-            status_code=500,
-            detail="PPT 任务保存失败，请稍后重试",
-        ) from exc
+        try:
+            db.add(task)
+            db.commit()
+            db.refresh(task)
+        except SQLAlchemyError as exc:
+            db.rollback()
+            logger.exception("PPT 任务记录保存失败：%s", original_name)
+            raise HTTPException(
+                status_code=500,
+                detail="PPT 任务保存失败，请稍后重试",
+            ) from exc
     finally:
         merged_path.unlink(missing_ok=True)
         shutil.rmtree(_session_dir(payload.upload_id), ignore_errors=True)
@@ -892,69 +889,70 @@ async def finalize_chunked_images(
         )
 
     try:
-        image_context = await run_in_threadpool(parse_images, images)
-    except RuntimeError as exc:
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
-    except Exception as exc:  # noqa: BLE001 视觉解析异常统一返回 502
-        logger.exception("图片视觉解析失败")
-        raise HTTPException(
-            status_code=502,
-            detail="图片解析服务暂时不可用，请稍后重试",
-        ) from exc
-
-    if not image_context.strip():
-        raise HTTPException(
-            status_code=400,
-            detail="图片中没有提取到有效内容",
-        )
-
-    normalized_subject = _normalize_subject(payload.subject)
-
-    if payload.task_id is not None:
-        task = db.get(Task, payload.task_id)
-        if task is None:
+        try:
+            image_context = await run_in_threadpool(parse_images, images)
+        except RuntimeError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        except Exception as exc:  # noqa: BLE001 视觉解析异常统一返回 502
+            logger.exception("图片视觉解析失败")
             raise HTTPException(
-                status_code=404,
-                detail=f"任务 {payload.task_id} 不存在，无法关联图片上下文",
+                status_code=502,
+                detail="图片解析服务暂时不可用，请稍后重试",
+            ) from exc
+
+        if not image_context.strip():
+            raise HTTPException(
+                status_code=400,
+                detail="图片中没有提取到有效内容",
             )
-        existing = (task.image_context or "").strip()
-        task.image_context = (
-            f"{existing}\n\n{image_context}"[:30000]
-            if existing
-            else image_context
-        )
-        if not task.subject or task.subject == "通用课程":
-            task.subject = normalized_subject
-        if task.status == "pending":
-            task.status_message = "图片已解析，等待上传音频…"
-    else:
-        task = Task(
-            filename=f"补充图片：{len(images)} 张"[:255],
-            filepath="",
-            filepaths=json.dumps([], ensure_ascii=False),
-            subject=normalized_subject,
-            image_context=image_context,
-            status="pending",
-            progress=0,
-            status_message="图片已解析，等待上传音频…",
-        )
-        db.add(task)
 
-    try:
-        db.commit()
-        db.refresh(task)
-    except SQLAlchemyError as exc:
-        db.rollback()
-        logger.exception("图片上下文保存失败")
-        raise HTTPException(
-            status_code=500,
-            detail="图片解析结果保存失败，请稍后重试",
-        ) from exc
+        normalized_subject = _normalize_subject(payload.subject)
 
-    for path, _ in images:
-        path.unlink(missing_ok=True)
-    for upload_id in upload_ids:
-        shutil.rmtree(_session_dir(upload_id), ignore_errors=True)
+        if payload.task_id is not None:
+            task = db.get(Task, payload.task_id)
+            if task is None:
+                raise HTTPException(
+                    status_code=404,
+                    detail=f"任务 {payload.task_id} 不存在，无法关联图片上下文",
+                )
+            existing = (task.image_context or "").strip()
+            task.image_context = (
+                f"{existing}\n\n{image_context}"[:30000]
+                if existing
+                else image_context
+            )
+            if not task.subject or task.subject == "通用课程":
+                task.subject = normalized_subject
+            if task.status == "pending":
+                task.status_message = "图片已解析，等待上传音频…"
+        else:
+            task = Task(
+                filename=f"补充图片：{len(images)} 张"[:255],
+                filepath="",
+                filepaths=json.dumps([], ensure_ascii=False),
+                subject=normalized_subject,
+                image_context=image_context,
+                status="pending",
+                progress=0,
+                status_message="图片已解析，等待上传音频…",
+            )
+            db.add(task)
+
+        try:
+            db.commit()
+            db.refresh(task)
+        except SQLAlchemyError as exc:
+            db.rollback()
+            logger.exception("图片上下文保存失败")
+            raise HTTPException(
+                status_code=500,
+                detail="图片解析结果保存失败，请稍后重试",
+            ) from exc
+    finally:
+        for path, _ in images:
+            path.unlink(missing_ok=True)
+        for upload_id in upload_ids:
+            shutil.rmtree(_session_dir(upload_id), ignore_errors=True)
 
     print(
         f"[VISION] 图片解析完成：{len(images)} 张，"

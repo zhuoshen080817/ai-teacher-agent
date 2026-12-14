@@ -1,4 +1,5 @@
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? 'http://127.0.0.1:8080'
+import { API_BASE_URL } from './apiBase'
+
 const CACHE_LIMIT = 60
 const MIN_SPEED = 0.5
 const MAX_SPEED = 2.0

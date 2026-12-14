@@ -1,31 +1,60 @@
-"""数据库连接与会话管理。"""
+"""数据库连接与会话管理（兼容本地 SQLite 与云端 PostgreSQL）。"""
+
+from __future__ import annotations
 
 from collections.abc import Generator
+from typing import Any
 
 from sqlalchemy import create_engine, event, inspect
+from sqlalchemy.engine import Engine
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
-from app.config import settings
+from app.config import is_sqlite_url, normalize_database_url, settings
 
-connect_args = (
-    {"check_same_thread": False, "timeout": 15}
-    if settings.DATABASE_URL.startswith("sqlite")
-    else {}
-)
+SQLITE_CONNECT_ARGS: dict[str, Any] = {
+    "check_same_thread": False,
+    "timeout": 15,
+}
 
-engine = create_engine(settings.DATABASE_URL, connect_args=connect_args)
+POSTGRES_ENGINE_OPTIONS: dict[str, Any] = {
+    "pool_pre_ping": True,
+    "pool_recycle": 300,
+    "pool_size": 5,
+    "max_overflow": 5,
+}
 
-if settings.DATABASE_URL.startswith("sqlite"):
 
-    @event.listens_for(engine, "connect")
-    def _configure_sqlite_pragma(dbapi_connection, _connection_record) -> None:
-        cursor = dbapi_connection.cursor()
-        try:
-            cursor.execute("PRAGMA journal_mode=WAL")
-            cursor.execute("PRAGMA synchronous=NORMAL")
-            cursor.execute("PRAGMA busy_timeout=5000")
-        finally:
-            cursor.close()
+def build_engine_kwargs(
+    database_url: str | None = None,
+) -> tuple[str, dict[str, Any]]:
+    """按目标数据库方言构造安全的 SQLAlchemy create_engine 参数。"""
+    normalized_url = normalize_database_url(database_url)
+    if is_sqlite_url(normalized_url):
+        return normalized_url, {"connect_args": dict(SQLITE_CONNECT_ARGS)}
+    return normalized_url, dict(POSTGRES_ENGINE_OPTIONS)
+
+
+def _configure_sqlite_pragma(dbapi_connection, _connection_record) -> None:
+    """仅对 SQLite 连接启用 WAL 与 busy_timeout。"""
+    cursor = dbapi_connection.cursor()
+    try:
+        cursor.execute("PRAGMA journal_mode=WAL")
+        cursor.execute("PRAGMA synchronous=NORMAL")
+        cursor.execute("PRAGMA busy_timeout=5000")
+    finally:
+        cursor.close()
+
+
+def create_db_engine(database_url: str | None = None) -> Engine:
+    """创建数据库引擎：SQLite 启用专属连接参数与 PRAGMA，PostgreSQL 仅启用连接池探活。"""
+    normalized_url, engine_kwargs = build_engine_kwargs(database_url)
+    db_engine = create_engine(normalized_url, **engine_kwargs)
+    if is_sqlite_url(normalized_url):
+        event.listen(db_engine, "connect", _configure_sqlite_pragma)
+    return db_engine
+
+
+engine = create_db_engine(settings.DATABASE_URL)
 SessionLocal = sessionmaker(bind=engine, autocommit=False, autoflush=False)
 
 
@@ -42,9 +71,37 @@ def get_db() -> Generator[Session, None, None]:
         db.close()
 
 
-def ensure_task_columns() -> None:
-    """为已存在的 SQLite 数据库补齐新增列（create_all 不会修改旧表）。"""
-    inspector = inspect(engine)
+def _mistake_record_column_additions(dialect_name: str) -> dict[str, str]:
+    """按数据库方言返回 mistake_records 表幂等补列的 DDL 类型定义。"""
+    if dialect_name == "sqlite":
+        return {
+            "weight": "REAL NOT NULL DEFAULT 1.0",
+            "wrong_count": "INTEGER NOT NULL DEFAULT 0",
+            "correct_count": "INTEGER NOT NULL DEFAULT 0",
+            "difficulty": "VARCHAR(32) NOT NULL DEFAULT '普通'",
+            "is_hard": "INTEGER NOT NULL DEFAULT 0",
+            "is_error_prone": "INTEGER NOT NULL DEFAULT 0",
+            "knowledge_points_json": "TEXT NOT NULL DEFAULT '[]'",
+            "last_is_correct": "INTEGER NOT NULL DEFAULT 0",
+            "updated_at": "DATETIME",
+        }
+    return {
+        "weight": "DOUBLE PRECISION NOT NULL DEFAULT 1.0",
+        "wrong_count": "INTEGER NOT NULL DEFAULT 0",
+        "correct_count": "INTEGER NOT NULL DEFAULT 0",
+        "difficulty": "VARCHAR(32) NOT NULL DEFAULT '普通'",
+        "is_hard": "BOOLEAN NOT NULL DEFAULT FALSE",
+        "is_error_prone": "BOOLEAN NOT NULL DEFAULT FALSE",
+        "knowledge_points_json": "TEXT NOT NULL DEFAULT '[]'",
+        "last_is_correct": "BOOLEAN NOT NULL DEFAULT FALSE",
+        "updated_at": "TIMESTAMP WITH TIME ZONE",
+    }
+
+
+def ensure_task_columns(target_engine: Engine | None = None) -> None:
+    """为已存在的旧数据库幂等补齐 tasks 新增列（create_all 不会修改旧表）。"""
+    active_engine = target_engine or engine
+    inspector = inspect(active_engine)
     if "tasks" not in inspector.get_table_names():
         return
 
@@ -60,7 +117,7 @@ def ensure_task_columns() -> None:
         "asr_chunks": "TEXT",
     }
 
-    with engine.begin() as connection:
+    with active_engine.begin() as connection:
         for name, column_type in additions.items():
             if name not in existing:
                 connection.exec_driver_sql(
@@ -68,28 +125,19 @@ def ensure_task_columns() -> None:
                 )
 
 
-def ensure_mistake_record_columns() -> None:
+def ensure_mistake_record_columns(target_engine: Engine | None = None) -> None:
     """为已存在的 mistake_records 表幂等补齐多维权重与题型统计列，并初始化历史存量记录。"""
-    inspector = inspect(engine)
+    active_engine = target_engine or engine
+    inspector = inspect(active_engine)
     if "mistake_records" not in inspector.get_table_names():
         return
 
     existing = {
         column["name"] for column in inspector.get_columns("mistake_records")
     }
-    additions = {
-        "weight": "REAL NOT NULL DEFAULT 1.0",
-        "wrong_count": "INTEGER NOT NULL DEFAULT 0",
-        "correct_count": "INTEGER NOT NULL DEFAULT 0",
-        "difficulty": "VARCHAR(32) NOT NULL DEFAULT '普通'",
-        "is_hard": "INTEGER NOT NULL DEFAULT 0",
-        "is_error_prone": "INTEGER NOT NULL DEFAULT 0",
-        "knowledge_points_json": "TEXT NOT NULL DEFAULT '[]'",
-        "last_is_correct": "INTEGER NOT NULL DEFAULT 0",
-        "updated_at": "DATETIME",
-    }
+    additions = _mistake_record_column_additions(active_engine.dialect.name)
 
-    with engine.begin() as connection:
+    with active_engine.begin() as connection:
         for name, column_type in additions.items():
             if name not in existing:
                 connection.exec_driver_sql(
@@ -110,7 +158,12 @@ def ensure_mistake_record_columns() -> None:
         infer_question_attributes,
     )
 
-    with SessionLocal() as db:
+    session_factory = (
+        SessionLocal
+        if active_engine is engine
+        else sessionmaker(bind=active_engine, autocommit=False, autoflush=False)
+    )
+    with session_factory() as db:
         legacy_records = db.scalars(
             select(MistakeRecord).where(
                 MistakeRecord.wrong_count == 0,

@@ -1,7 +1,9 @@
-# Database backups
+# Database backups & runtime SQLite journals
 *.bak_*
 *.db.bak
 backend/app.db.bak*
+*.db-wal
+*.db-shm
 
 # Python
 __pycache__/
@@ -13,10 +15,13 @@ venv/
 # Node / Frontend
 node_modules/
 dist/
+frontend/dist/
 dist-ssr/
 
 # Environment
 .env
+backend/.env
+frontend/.env
 .env.local
 .env.*.local
 

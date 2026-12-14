@@ -13,7 +13,6 @@ import threading
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from contextlib import ExitStack
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -21,7 +20,7 @@ import dashscope
 import requests
 from sqlalchemy import select
 
-from app.config import settings
+from app.config import resolve_ffmpeg_path, resolve_ffprobe_path, settings
 from app.database import SessionLocal
 from app.models.task import Task
 from app.services.folder_service import (
@@ -35,11 +34,6 @@ from app.services.tts_service import clean_text_for_tts
 logger = logging.getLogger(__name__)
 
 APP_DIR = Path(__file__).resolve().parent
-# 默认使用 backend/bin/ffmpeg.exe；兼容放在 backend/app/bin 的情况
-FFMPEG_CANDIDATES = [
-    settings.BASE_DIR / "bin" / "ffmpeg.exe",
-    APP_DIR / ".." / "bin" / "ffmpeg.exe",
-]
 
 ASR_MODEL = (os.getenv("ASR_MODEL") or "paraformer-v2").strip()
 ASR_USE_BATCH = "realtime" not in ASR_MODEL.lower()
@@ -173,12 +167,6 @@ ACTIVE_CLASS_PATTERN = re.compile(
 )
 HTML_TAG_PATTERN = re.compile(r"<[^>]+>")
 
-FFMPEG_MISSING_MESSAGE = (
-    "未找到 ffmpeg.exe。请将 ffmpeg.exe 放到 "
-    f"{settings.BASE_DIR / 'bin' / 'ffmpeg.exe'}，"
-    "或安装 ffmpeg 并加入系统 PATH。"
-)
-
 
 def _update_task_progress(task_id: int, progress: int, message: str) -> None:
     """把当前进度写入数据库；失败只记日志，不影响主流程。"""
@@ -277,17 +265,25 @@ def _get_field(obj: object, key: str) -> object:
 
 
 def _resolve_ffmpeg() -> str:
-    """返回可用的 ffmpeg 可执行文件路径。"""
-    for candidate in FFMPEG_CANDIDATES:
-        resolved = candidate.resolve()
-        if resolved.is_file():
-            return str(resolved)
+    """跨平台返回可用的 ffmpeg 可执行文件路径。"""
+    return resolve_ffmpeg_path()
 
-    in_path = shutil.which("ffmpeg")
-    if in_path:
-        return in_path
 
-    raise RuntimeError(FFMPEG_MISSING_MESSAGE)
+def _resolve_ffprobe() -> str:
+    """跨平台返回可用的 ffprobe 可执行文件路径。"""
+    return resolve_ffprobe_path()
+
+
+def _cleanup_temp_dir(path: Path | str | None) -> None:
+    """物理清理转码/切片临时目录，失败仅记日志不掩盖主异常。"""
+    if not path:
+        return
+    target = Path(path)
+    try:
+        if target.exists():
+            shutil.rmtree(target, ignore_errors=True)
+    except OSError:
+        logger.warning("[AUDIO] 清理临时目录失败：%s", target, exc_info=True)
 
 
 def _run_ffmpeg(args: list[str]) -> subprocess.CompletedProcess[str]:
@@ -407,10 +403,8 @@ def _ensure_standard_mp3_in_uploads(
             updated_paths.append(target_path)
             changed = True
         except TaskCancelledError:
-            temp_target.unlink(missing_ok=True)
             raise
         except Exception as exc:  # noqa: BLE001 单文件预转码失败保留原路径交给切片阶段记录
-            temp_target.unlink(missing_ok=True)
             logger.warning(
                 "[AUDIO] 任务 %s 文件 %s 预转码 MP3 失败，将在切片阶段重试：%s",
                 task_id,
@@ -418,6 +412,8 @@ def _ensure_standard_mp3_in_uploads(
                 exc,
             )
             updated_paths.append(audio_path)
+        finally:
+            temp_target.unlink(missing_ok=True)
 
     if changed:
         try:
@@ -488,12 +484,12 @@ def _split_with_ffmpeg(audio_path: Path, work_dir: Path) -> list[Path]:
 
 
 def get_asr_pool() -> ThreadPoolExecutor:
-    """获取全局共享的 8 路 ASR 分片识别线程池。"""
+    """获取全局共享的 ASR 分片识别线程池（并发数由 ASR_MAX_WORKERS 控制）。"""
     global _ASR_POOL
     with _ASR_POOL_LOCK:
         if _ASR_POOL is None:
             _ASR_POOL = ThreadPoolExecutor(
-                max_workers=max(1, ASR_MAX_WORKERS),
+                max_workers=max(1, settings.ASR_MAX_WORKERS),
                 thread_name_prefix="asr-pool",
             )
         return _ASR_POOL
@@ -946,10 +942,8 @@ def _transcribe(
         task_id, 8, f"{prefix}正在转码并切片：{audio_path.name}"
     )
 
-    with tempfile.TemporaryDirectory(
-        prefix=f"classroom_task_{task_id}_"
-    ) as temp_dir:
-        work_dir = Path(temp_dir)
+    work_dir = Path(tempfile.mkdtemp(prefix=f"classroom_task_{task_id}_"))
+    try:
         chunks = _split_with_ffmpeg(audio_path, work_dir)
         _update_task_progress(
             task_id,
@@ -957,6 +951,8 @@ def _transcribe(
             f"{prefix}已切成 {len(chunks)} 段，开始识别音频…",
         )
         return _transcribe_chunks(chunks, api_key, on_progress)
+    finally:
+        _cleanup_temp_dir(work_dir)
 
 
 def _transcribe_files(
@@ -988,8 +984,9 @@ def _transcribe_files(
         f"（{'离线文件识别' if ASR_USE_BATCH else '实时流式识别'}）"
     )
 
-    with ExitStack() as stack:
-        # 先对所有音频完成切片，再统一投入全局 8 路分片池实现跨文件并发
+    temp_dirs: list[Path] = []
+    try:
+        # 先对所有音频完成切片，再统一投入全局分片池实现跨文件并发
         chunk_specs: list[tuple[str, int, int, str, Path]] = []
         for file_index, audio_path in enumerate(audio_paths, start=1):
             _check_task_cancelled(task_id)
@@ -1003,14 +1000,17 @@ def _transcribe_files(
                 6 + int(6 * (file_index - 1) / max(1, total_files)),
                 f"{label}正在转码并切片：{audio_path.name}",
             )
-            try:
-                temp_dir = stack.enter_context(
-                    tempfile.TemporaryDirectory(
-                        prefix=f"classroom_task_{task_id}_f{file_index}_"
-                    )
+            work_dir = Path(
+                tempfile.mkdtemp(
+                    prefix=f"classroom_task_{task_id}_f{file_index}_"
                 )
-                chunks = _split_with_ffmpeg(audio_path, Path(temp_dir))
+            )
+            temp_dirs.append(work_dir)
+            try:
+                chunks = _split_with_ffmpeg(audio_path, work_dir)
             except Exception as exc:  # noqa: BLE001 单文件转码失败不影响其余音频
+                _cleanup_temp_dir(work_dir)
+                temp_dirs.remove(work_dir)
                 errors.append(str(exc))
                 logger.exception(
                     "[BATCH] 第 %s/%s 个音频切片失败，已跳过",
@@ -1181,6 +1181,9 @@ def _transcribe_files(
                         f"正在并发识别音频（{processed_count}/{total_chunks} 段，已实时存档）…"
                     ),
                 )
+    finally:
+        for temp_dir in temp_dirs:
+            _cleanup_temp_dir(temp_dir)
 
     final_text = _compose_transcript_from_chunks(chunks_map)
     if not final_text:
