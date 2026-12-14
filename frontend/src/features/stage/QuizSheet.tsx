@@ -128,7 +128,7 @@ export default function QuizSheet({
           <motion.div
             layout
             transition={SPRINGS.ui}
-            className="mx-auto w-full rounded-t-lg bg-surface-1 px-4 py-4 shadow-e3 lg:px-6 lg:py-5"
+            className="mx-auto w-full overflow-x-hidden rounded-t-lg bg-surface-1 px-4 py-4 shadow-e3 lg:px-6 lg:py-5"
           >
             {isWrongSummaryCollapsed ? (
               <div className="flex items-center justify-between gap-4 rounded-md bg-surface-2 px-4 py-2 text-ui text-fg-2">
@@ -159,7 +159,7 @@ export default function QuizSheet({
                   </span>
                 </div>
 
-                <p className="mt-2 text-read text-fg-1">
+                <p className="mt-2 max-w-full break-words text-read text-fg-1">
                   {renderInlineText(activeQuiz.question)}
                 </p>
 
@@ -230,7 +230,7 @@ export default function QuizSheet({
                                 ? SPRINGS.ui
                                 : SPRINGS.press
                         }
-                        className={`flex min-h-[48px] cursor-pointer items-center justify-between gap-3 rounded-sm border px-4 py-3 text-left transition-colors duration-150 active:bg-surface-3 focus-visible:outline-2 focus-visible:outline-accent/60 focus-visible:outline-offset-2 disabled:cursor-default ${surfaceClass}`}
+                        className={`flex min-h-[48px] min-w-0 w-full cursor-pointer items-center justify-between gap-3 overflow-hidden rounded-sm border px-4 py-3 text-left transition-colors duration-150 active:bg-surface-3 focus-visible:outline-2 focus-visible:outline-accent/60 focus-visible:outline-offset-2 disabled:cursor-default ${surfaceClass}`}
                       >
                         <span className="flex min-w-0 items-center gap-3">
                           <span

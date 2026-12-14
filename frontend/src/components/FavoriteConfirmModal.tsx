@@ -244,14 +244,14 @@ export default function FavoriteConfirmModal({
         initial={{ opacity: 0, scale: 0.96 }}
         animate={{ opacity: 1, scale: 1 }}
         transition={SPRINGS.ui}
-        className="w-full max-w-lg overflow-hidden rounded-lg bg-surface-1 text-fg-1 shadow-e3"
+        className="flex max-h-[90dvh] w-full max-w-lg flex-col overflow-hidden rounded-lg bg-surface-1 pb-[env(safe-area-inset-bottom)] text-fg-1 shadow-e3"
       >
-        <div className="flex items-center justify-between border-b border-line-subtle bg-surface-1 px-5 py-4">
-          <div className="flex items-center gap-2">
-            <span className="inline-flex items-center rounded-xs bg-accent-soft px-2 py-0.5 text-meta text-accent">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-line-subtle bg-surface-1 px-4 py-3 lg:px-5 lg:py-4">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <span className="inline-flex shrink-0 items-center rounded-xs bg-accent-soft px-2 py-0.5 text-meta text-accent">
               {target.favoriteType === 'course' ? '整门课程收藏' : '单页板书收藏'}
             </span>
-            <h3 className="text-body font-semibold text-fg-1">
+            <h3 className="truncate text-body font-semibold text-fg-1">
               确认名称与归类文件夹
             </h3>
           </div>
@@ -259,13 +259,13 @@ export default function FavoriteConfirmModal({
             type="button"
             onClick={onClose}
             disabled={saving}
-            className="cursor-pointer rounded-sm bg-surface-2 px-3 py-1 text-meta text-fg-2 shadow-e1 transition-colors hover:bg-surface-3 hover:text-fg-1 disabled:opacity-45"
+            className="inline-flex min-h-[44px] min-w-[44px] shrink-0 cursor-pointer items-center justify-center rounded-sm bg-surface-2 px-3 py-1 text-meta text-fg-2 shadow-e1 transition-colors hover:bg-surface-3 hover:text-fg-1 active:bg-surface-3 disabled:opacity-45 lg:min-h-0 lg:min-w-0"
           >
             关闭
           </button>
         </div>
 
-        <div className="space-y-4 p-5">
+        <div className="dark-scroll min-h-0 flex-1 space-y-4 overflow-y-auto p-4 lg:p-5">
           {/* AI 推荐提示栏 */}
           <div className="rounded-md border border-line-subtle bg-surface-2 px-4 py-3 text-meta">
             {recommending ? (
@@ -338,7 +338,7 @@ export default function FavoriteConfirmModal({
                         setSelectionMode('existing')
                         setSelectedFolderId(folder.id)
                       }}
-                      className={`inline-flex cursor-pointer items-center gap-1.5 rounded-sm border px-3 py-1.5 text-meta font-medium transition-colors ${
+                      className={`inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center gap-1.5 rounded-sm border px-3 py-1.5 text-meta font-medium transition-colors lg:min-h-0 lg:min-w-0 ${
                         active
                           ? 'border-accent bg-accent text-on-accent'
                           : 'border-line-subtle bg-surface-2 text-fg-2 hover:border-line hover:text-fg-1'
@@ -411,12 +411,12 @@ export default function FavoriteConfirmModal({
           )}
         </div>
 
-        <div className="flex items-center justify-end gap-2 border-t border-line-subtle bg-surface-1 px-5 py-3">
+        <div className="flex shrink-0 items-center justify-end gap-2 border-t border-line-subtle bg-surface-1 px-4 py-3 lg:px-5">
           <button
             type="button"
             onClick={onClose}
             disabled={saving}
-            className="cursor-pointer rounded-sm bg-surface-2 px-4 py-1.5 text-ui font-medium text-fg-2 shadow-e1 transition-colors hover:bg-surface-3 hover:text-fg-1 disabled:opacity-45"
+            className="inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-sm bg-surface-2 px-4 py-1.5 text-ui font-medium text-fg-2 shadow-e1 transition-colors hover:bg-surface-3 hover:text-fg-1 active:bg-surface-3 disabled:opacity-45 lg:min-h-0 lg:min-w-0"
           >
             取消
           </button>
@@ -424,7 +424,7 @@ export default function FavoriteConfirmModal({
             type="button"
             onClick={() => void handleConfirmSave()}
             disabled={saving}
-            className="cursor-pointer rounded-sm bg-accent px-5 py-1.5 text-ui font-semibold text-on-accent transition-colors hover:bg-accent-hover disabled:opacity-45"
+            className="inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-sm bg-accent px-5 py-1.5 text-ui font-semibold text-on-accent transition-colors hover:bg-accent-hover active:bg-accent-press disabled:opacity-45 lg:min-h-0 lg:min-w-0"
           >
             {saving ? '保存中…' : '确认收藏'}
           </button>

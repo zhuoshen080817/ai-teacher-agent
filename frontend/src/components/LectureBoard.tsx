@@ -514,7 +514,7 @@ function LectureBoard({
               ) : (
                 <p className="mb-3 text-meta text-fg-3">正在渲染图表…</p>
               )}
-              <pre className="board-code rounded-md border border-line-subtle bg-surface-1 p-3">
+              <pre className="board-code dark-scroll overflow-x-auto rounded-md border border-line-subtle bg-surface-1 p-3">
                 <code
                   dangerouslySetInnerHTML={{
                     __html: highlightMermaidSource(
@@ -527,7 +527,7 @@ function LectureBoard({
           ))}
 
         {parsed.kind === 'code' && (
-          <div className="board-code">
+          <div className="board-code dark-scroll overflow-x-auto">
             {parsed.code.split('\n').map((line, index) => {
               const isHighlighted = highlightedLines.has(index + 1)
 

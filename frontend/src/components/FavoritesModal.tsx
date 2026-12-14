@@ -287,7 +287,7 @@ export default function FavoritesModal({
         initial={{ opacity: 0, scale: 0.96 }}
         animate={{ opacity: 1, scale: 1 }}
         transition={SPRINGS.ui}
-        className="flex h-[92vh] w-full max-w-7xl flex-col overflow-hidden rounded-lg bg-surface-1 text-fg-1 shadow-e3"
+        className="flex h-[92dvh] w-full max-w-7xl flex-col overflow-hidden rounded-lg bg-surface-1 pb-[env(safe-area-inset-bottom)] text-fg-1 shadow-e3"
       >
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line-subtle bg-surface-2 px-5 py-3 ">
           <div className="flex flex-wrap items-center gap-2">
@@ -327,7 +327,7 @@ export default function FavoritesModal({
             className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-line-subtle bg-surface-2 px-3 py-1 text-meta font-medium text-fg-2 transition hover:border-line-subtle hover:text-fg-1 active:bg-surface-3 lg:min-h-0"
           >
             关闭
-            <kbd className="rounded-xs border border-line-subtle bg-surface-2 px-1 py-0.5 text-meta text-fg-3">
+            <kbd className="hidden rounded-xs border border-line-subtle bg-surface-2 px-1 py-0.5 text-meta text-fg-3 lg:inline">
               Esc
             </kbd>
           </button>
@@ -347,7 +347,7 @@ export default function FavoritesModal({
                     setCreatingFolder((prev) => !prev)
                     setFolderActionError('')
                   }}
-                  className="rounded-full bg-accent px-2.5 py-1 text-meta font-medium text-on-accent transition hover:bg-accent-hover"
+                  className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full bg-accent px-3 py-1 text-meta font-medium text-on-accent transition hover:bg-accent-hover active:bg-accent-press lg:min-h-0 lg:min-w-0 lg:px-2.5"
                 >
                   {creatingFolder ? '取消' : '+ 新建文件夹'}
                 </button>
@@ -840,7 +840,7 @@ export default function FavoritesModal({
                           onClose()
                           onOpenCourseTask(replayFavorite.task_id)
                         }}
-                        className="inline-flex items-center gap-1.5 rounded-full bg-accent px-4 py-1.5 text-meta font-medium text-on-accent transition hover:bg-accent-hover"
+                        className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-full bg-accent px-4 py-1.5 text-meta font-medium text-on-accent transition hover:bg-accent-hover active:bg-accent-press lg:min-h-0 lg:min-w-0"
                       >
                         打开整门课程继续学习
                       </button>
@@ -848,7 +848,7 @@ export default function FavoritesModal({
                       <button
                         type="button"
                         onClick={onReplayAgain}
-                        className="inline-flex items-center gap-1.5 rounded-full bg-accent px-3.5 py-1.5 text-meta font-medium text-on-accent transition hover:bg-accent-hover"
+                        className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-full bg-accent px-3.5 py-1.5 text-meta font-medium text-on-accent transition hover:bg-accent-hover active:bg-accent-press lg:min-h-0 lg:min-w-0"
                       >
                         重新播放动画
                       </button>
@@ -932,7 +932,7 @@ export default function FavoritesModal({
                     setPracticeMode((prev) => !prev)
                     setPracticeChoices({})
                   }}
-                  className={`rounded-full border px-3 py-1 text-meta font-medium transition ${
+                  className={`inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border px-3 py-1 text-meta font-medium transition lg:min-h-0 lg:min-w-0 ${
                     practiceMode
                       ? 'border-accent/60 bg-accent-soft text-accent'
                       : 'border-line bg-surface-3 text-fg-1 hover:border-line-strong'
@@ -949,7 +949,7 @@ export default function FavoritesModal({
                 type="button"
                 onClick={onRefreshWrong}
                 disabled={wrongLoading}
-                className="rounded-full border border-line-subtle bg-surface-2 px-3 py-1 text-meta font-medium text-fg-2 transition hover:border-line-subtle hover:text-fg-1 disabled:opacity-50"
+                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border border-line-subtle bg-surface-2 px-3 py-1 text-meta font-medium text-fg-2 transition hover:border-line-subtle hover:text-fg-1 disabled:opacity-50 lg:min-h-0 lg:min-w-0"
               >
                 {wrongLoading ? '刷新中…' : '刷新错题'}
               </button>

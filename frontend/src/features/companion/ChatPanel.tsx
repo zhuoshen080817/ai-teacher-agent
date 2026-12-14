@@ -340,7 +340,7 @@ export default function ChatPanel({
               exit={{ opacity: 0, y: 4, transition: EXIT_TRANSITION }}
               transition={SPRINGS.ui}
               onClick={scrollToBottom}
-              className="absolute bottom-3 left-1/2 z-dock inline-flex -translate-x-1/2 cursor-pointer items-center gap-1 rounded-full bg-surface-3 px-3 py-1 text-meta text-fg-1 shadow-e3"
+              className="absolute bottom-3 left-1/2 z-dock inline-flex min-h-[44px] min-w-[44px] -translate-x-1/2 cursor-pointer items-center justify-center gap-1 rounded-full bg-surface-3 px-3.5 py-2 text-meta text-fg-1 shadow-e3 lg:min-h-0 lg:min-w-0 lg:px-3 lg:py-1"
             >
               <Icon name="arrow-down" className="h-3.5 w-3.5 text-accent" />
               新消息

@@ -41,28 +41,53 @@ export interface DynamicBoardProps {
 const BASE_STYLE = `
   html, body {
     margin: 0;
+    width: 100%;
     min-height: 100%;
     max-width: 100%;
     overflow-x: hidden;
+    word-break: break-word;
+    overflow-wrap: break-word;
     background: transparent;
     color: ${COLORS.fg1};
     font-family: ${FONTS.sans};
     -webkit-font-smoothing: antialiased;
   }
-  * { box-sizing: border-box; }
+  *, *::before, *::after { box-sizing: border-box; }
   body { padding: 32px 40px; overflow-y: auto; }
   @media (max-width: 640px) {
-    body { padding: 16px; }
+    body { padding: 14px 16px; }
   }
-  img, svg, canvas, video {
+  img, svg, canvas, video, iframe {
     max-width: 100%;
     height: auto;
   }
+  .__board_scroll_x__ {
+    display: block;
+    width: 100%;
+    max-width: 100%;
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+  }
+  pre, .katex-display, .math-display {
+    max-width: 100%;
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+  }
+  .katex {
+    max-width: 100%;
+  }
+  table {
+    border-collapse: collapse;
+  }
   #__board_fit_outer__ {
     width: 100%;
+    max-width: 100%;
     overflow-x: hidden;
   }
   #__board_fit_root__ {
+    max-width: 100%;
     transform-origin: top left;
   }
   pre, code {
@@ -78,6 +103,31 @@ const BASE_STYLE = `
   ::-webkit-scrollbar-thumb {
     background: ${COLORS.lineStrong};
     border-radius: 999px;
+  }
+`
+
+const GUARDRAIL_STYLE = `
+  html, body {
+    max-width: 100% !important;
+    min-width: 0 !important;
+    overflow-x: hidden !important;
+    word-break: break-word;
+    overflow-wrap: break-word;
+  }
+  #__board_fit_outer__ {
+    width: 100% !important;
+    max-width: 100% !important;
+    overflow-x: hidden !important;
+  }
+  img, canvas, video {
+    max-width: 100% !important;
+    height: auto !important;
+  }
+  .__board_scroll_x__, pre, .katex-display, .math-display {
+    max-width: 100% !important;
+    overflow-x: auto !important;
+    overflow-y: hidden !important;
+    -webkit-overflow-scrolling: touch;
   }
 `
 
@@ -109,13 +159,57 @@ function buildRuntime(boardId: string): string {
       return { outer: outer, root: root };
     }
 
+    function wrapScrollableBlocks(root) {
+      if (!root) return;
+      var tables = root.querySelectorAll('table');
+      for (var i = 0; i < tables.length; i += 1) {
+        var table = tables[i];
+        var parent = table.parentElement;
+        if (parent && parent.classList && parent.classList.contains('__board_scroll_x__')) {
+          continue;
+        }
+        var wrapper = document.createElement('div');
+        wrapper.className = '__board_scroll_x__';
+        if (parent) {
+          parent.insertBefore(wrapper, table);
+          wrapper.appendChild(table);
+        }
+      }
+      var mathBlocks = root.querySelectorAll('.katex-display, .math-display');
+      for (var j = 0; j < mathBlocks.length; j += 1) {
+        mathBlocks[j].style.maxWidth = '100%';
+        mathBlocks[j].style.overflowX = 'auto';
+        mathBlocks[j].style.overflowY = 'hidden';
+      }
+    }
+
+    function isInsideLocalScroller(el) {
+      var cur = el;
+      while (cur && cur.nodeType === 1) {
+        if (
+          cur.tagName === 'PRE' ||
+          (cur.classList &&
+            (cur.classList.contains('__board_scroll_x__') ||
+              cur.classList.contains('katex-display') ||
+              cur.classList.contains('math-display')))
+        ) {
+          return true;
+        }
+        cur = cur.parentElement;
+      }
+      return false;
+    }
+
     function fitToViewport() {
       var refs = ensureFitWrapper();
       if (!refs) return;
       var outer = refs.outer;
       var root = refs.root;
+      wrapScrollableBlocks(root);
+
       root.style.transform = '';
       root.style.width = '';
+      root.style.maxWidth = '100%';
       outer.style.height = '';
 
       var availW = outer.clientWidth || document.documentElement.clientWidth || 0;
@@ -123,17 +217,21 @@ function buildRuntime(boardId: string): string {
 
       var contentW = root.scrollWidth || availW;
       var rootRect = root.getBoundingClientRect();
-      var wideEls = root.querySelectorAll('svg, table, pre, canvas, [style*="width"]');
+      var wideEls = root.querySelectorAll('svg, canvas, [style*="width"], [style*="min-width"]');
       for (var i = 0; i < wideEls.length; i += 1) {
         var el = wideEls[i];
+        if (isInsideLocalScroller(el)) continue;
         var rect = el.getBoundingClientRect();
         var rightEdge = Math.ceil(rect.right - rootRect.left);
         if (rightEdge > contentW) contentW = rightEdge;
-        if (el.scrollWidth > contentW) contentW = el.scrollWidth;
+        if (el.scrollWidth > contentW && el.tagName !== 'TABLE') {
+          contentW = el.scrollWidth;
+        }
       }
 
       if (contentW > availW + 2) {
         var scale = Math.max(0.32, Math.min(1, availW / contentW));
+        root.style.maxWidth = 'none';
         root.style.width = contentW + 'px';
         root.style.transform = 'scale(' + scale.toFixed(4) + ')';
         outer.style.height = Math.ceil(root.scrollHeight * scale) + 'px';
@@ -345,6 +443,12 @@ function buildRuntime(boardId: string): string {
 
     window.addEventListener('resize', scheduleFit);
     window.addEventListener('load', scheduleFit);
+    if (typeof ResizeObserver !== 'undefined' && document.documentElement) {
+      try {
+        var ro = new ResizeObserver(scheduleFit);
+        ro.observe(document.documentElement);
+      } catch (e) {}
+    }
 
     if (document.readyState === 'complete' || document.readyState === 'interactive') {
       scheduleFit();
@@ -368,6 +472,7 @@ function buildSrcDoc(htmlCode: string, boardId: string) {
     "style-src 'unsafe-inline'; img-src data:; font-src data:; " +
     'script-src \'unsafe-inline\';">'
   const head = `<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">${csp}<style>${BASE_STYLE}</style>`
+  const guardrail = `<style>${GUARDRAIL_STYLE}</style>`
   const runtime = `<script>${buildRuntime(boardId)}</script>`
 
   if (/<html[\s>]/i.test(safeHtml)) {
@@ -377,6 +482,11 @@ function buildSrcDoc(htmlCode: string, boardId: string) {
     } else {
       doc = doc.replace(/<html([^>]*)>/i, `<html$1><head>${head}</head>`)
     }
+    if (/<\/head>/i.test(doc)) {
+      doc = doc.replace(/<\/head>/i, `${guardrail}</head>`)
+    } else {
+      doc = `${guardrail}${doc}`
+    }
     if (/<\/body>/i.test(doc)) {
       doc = doc.replace(/<\/body>/i, `${runtime}</body>`)
     } else {
@@ -385,10 +495,7 @@ function buildSrcDoc(htmlCode: string, boardId: string) {
     return doc
   }
 
-  return (
-    '<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">' +
-    `${head}</head><body>${safeHtml}${runtime}</body></html>`
-  )
+  return `<!DOCTYPE html><html><head>${head}${guardrail}</head><body>${safeHtml}${runtime}</body></html>`
 }
 
 interface BoardBoundaryProps {
@@ -629,7 +736,7 @@ export default function DynamicBoard({
                     setFallbackState(null)
                     setRetrySeed((prev) => prev + 1)
                   }}
-                  className="rounded-xs bg-surface-3 px-2.5 py-0.5 text-meta text-accent transition hover:text-fg-1"
+                  className="inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-xs bg-surface-3 px-3 py-1 text-meta text-accent transition hover:text-fg-1 lg:min-h-0 lg:min-w-0 lg:px-2.5 lg:py-0.5"
                 >
                   重试渲染
                 </button>

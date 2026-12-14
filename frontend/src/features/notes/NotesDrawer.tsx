@@ -31,7 +31,7 @@ export default function NotesDrawer({
 }: NotesDrawerProps) {
   return (
     <Sheet open={open} onClose={onClose} side="right" ariaLabel="复习笔记抽屉">
-      <header className="flex shrink-0 items-center justify-between gap-3 border-b border-line-subtle px-6 py-4">
+      <header className="flex shrink-0 items-center justify-between gap-2 border-b border-line-subtle px-4 py-3 lg:gap-3 lg:px-6 lg:py-4">
         <div className="min-w-0">
           <h2 className="truncate text-read font-semibold text-fg-1">
             {courseName.trim() || '复习笔记'}
@@ -79,7 +79,7 @@ export default function NotesDrawer({
         </div>
       </header>
 
-      <div className="dark-scroll min-h-0 flex-1 overflow-y-auto px-6 py-5">
+      <div className="dark-scroll min-h-0 flex-1 overflow-y-auto px-4 py-4 lg:px-6 lg:py-5">
         {noteSegments.length > 0 ? (
           <div className="space-y-4">
             {noteSegments.map((segment, index) => (

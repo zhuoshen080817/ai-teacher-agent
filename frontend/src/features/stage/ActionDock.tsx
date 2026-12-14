@@ -75,9 +75,10 @@ export default function ActionDock({
   const [mobileDockOpen, setMobileDockOpen] = useState(false)
   const settingsRef = useRef<HTMLDivElement>(null)
   const moreRef = useRef<HTMLDivElement>(null)
+  const mobileDockRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
-    if (!settingsOpen && !moreOpen) return
+    if (!settingsOpen && !moreOpen && !mobileDockOpen) return
     function handleOutside(e: MouseEvent) {
       const target = e.target as Node
       if (settingsRef.current && !settingsRef.current.contains(target)) {
@@ -86,11 +87,15 @@ export default function ActionDock({
       if (moreRef.current && !moreRef.current.contains(target)) {
         setMoreOpen(false)
       }
+      if (mobileDockRef.current && !mobileDockRef.current.contains(target)) {
+        setMobileDockOpen(false)
+      }
     }
     function handleEsc(e: KeyboardEvent) {
       if (e.key === 'Escape') {
         setSettingsOpen(false)
         setMoreOpen(false)
+        setMobileDockOpen(false)
       }
     }
     window.addEventListener('mousedown', handleOutside)
@@ -99,7 +104,7 @@ export default function ActionDock({
       window.removeEventListener('mousedown', handleOutside)
       window.removeEventListener('keydown', handleEsc)
     }
-  }, [settingsOpen, moreOpen])
+  }, [settingsOpen, moreOpen, mobileDockOpen])
 
   const activeFillPct =
     captionProgress !== null && captionProgress !== undefined
@@ -211,7 +216,10 @@ export default function ActionDock({
   return (
     <>
       {/* 移动端（<1024px）：可折叠底部操控坞，默认只占单行底栏以让位给板书 */}
-      <div className="relative z-dock flex flex-col border-t border-line-subtle bg-stage lg:hidden">
+      <div
+        ref={mobileDockRef}
+        className="relative z-dock flex flex-col border-t border-line-subtle bg-stage lg:hidden"
+      >
         {liveStoryboard.length > 0 && (
           <div
             className="flex h-[3px] w-full gap-0.5 bg-surface-2"
@@ -458,21 +466,32 @@ export default function ActionDock({
                     </p>
                   </div>
 
-                  <label className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-sm bg-surface-2 px-3 py-2 text-meta text-fg-2 shadow-e1 active:bg-surface-3">
-                    <input
-                      type="file"
-                      accept="audio/*,.mp3,.wav,.m4a,.aac,.ogg,.opus,.flac,.wma"
-                      className="hidden"
-                      onChange={(event) => {
-                        onReferenceAudioChange(event.target.files?.[0] ?? null)
-                        event.target.value = ''
-                      }}
-                    />
-                    <Icon name="mic" className="text-fg-3" />
-                    <span className="max-w-[140px] truncate">
-                      {referenceAudio?.name ?? '参考音频…'}
-                    </span>
-                  </label>
+                  <div className="flex items-center gap-2">
+                    <label className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-sm bg-surface-2 px-3 py-2 text-meta text-fg-2 shadow-e1 active:bg-surface-3">
+                      <input
+                        type="file"
+                        accept="audio/*,.mp3,.wav,.m4a,.aac,.ogg,.opus,.flac,.wma"
+                        className="hidden"
+                        onChange={(event) => {
+                          onReferenceAudioChange(event.target.files?.[0] ?? null)
+                          event.target.value = ''
+                        }}
+                      />
+                      <Icon name="mic" className="text-fg-3" />
+                      <span className="max-w-[140px] truncate">
+                        {referenceAudio?.name ?? '参考音频…'}
+                      </span>
+                    </label>
+                    {referenceAudio && (
+                      <button
+                        type="button"
+                        onClick={() => onReferenceAudioChange(null)}
+                        className="inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-sm px-2 text-meta text-danger active:bg-danger-soft"
+                      >
+                        移除
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
             </motion.div>

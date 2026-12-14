@@ -660,10 +660,10 @@ function MindmapModalContent({
         initial={{ opacity: 0, scale: 0.96 }}
         animate={{ opacity: 1, scale: 1 }}
         transition={SPRINGS.ui}
-        className={`flex flex-col overflow-hidden bg-surface-1 text-fg-1 shadow-e3 ${
+        className={`flex flex-col overflow-hidden bg-surface-1 pb-[env(safe-area-inset-bottom)] text-fg-1 shadow-e3 ${
           fullscreen
             ? 'h-full w-full sm:rounded-lg'
-            : 'h-[82vh] w-full max-w-6xl rounded-lg'
+            : 'h-[86dvh] w-full max-w-6xl rounded-lg'
         }`}
       >
         {/* 顶部工具栏 */}
@@ -796,7 +796,7 @@ function MindmapModalContent({
             <button
               type="button"
               onClick={() => setFullscreen((prev) => !prev)}
-              className="cursor-pointer rounded-sm border border-line-subtle bg-surface-2 px-2.5 py-1 text-meta text-fg-2 transition-colors hover:bg-surface-3 hover:text-fg-1"
+              className="inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-sm border border-line-subtle bg-surface-2 px-2.5 py-1 text-meta text-fg-2 transition-colors hover:bg-surface-3 hover:text-fg-1 active:bg-surface-3 lg:min-h-0 lg:min-w-0"
             >
               {fullscreen ? '窗口模式' : '全屏显示'}
             </button>
@@ -804,7 +804,7 @@ function MindmapModalContent({
             <button
               type="button"
               onClick={onClose}
-              className="cursor-pointer rounded-sm bg-surface-3 px-3 py-1 text-meta font-medium text-fg-1 transition-colors hover:bg-surface-2"
+              className="inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-sm bg-surface-3 px-3 py-1 text-meta font-medium text-fg-1 transition-colors hover:bg-surface-2 active:bg-surface-2 lg:min-h-0 lg:min-w-0"
             >
               关闭 Esc
             </button>

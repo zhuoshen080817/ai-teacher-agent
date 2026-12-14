@@ -4077,7 +4077,7 @@ function App() {
               <motion.div
                 animate={{ scale: dragTarget ? 1.01 : 1 }}
                 transition={SPRINGS.ui}
-                className={`rounded-lg border border-dashed bg-stage p-6 shadow-e2 transition-colors ${
+                className={`rounded-lg border border-dashed bg-stage p-4 shadow-e2 transition-colors sm:p-6 ${
                   dragTarget ? 'border-accent/50' : 'border-line'
                 }`}
                 onDragOver={(event) => event.preventDefault()}
@@ -4243,7 +4243,7 @@ function App() {
                         setSelectedPpt(null)
                         setPptTaskId(null)
                       }}
-                      className="shrink-0 cursor-pointer text-meta text-fg-3 transition-colors hover:text-danger"
+                      className="inline-flex min-h-[44px] min-w-[44px] shrink-0 cursor-pointer items-center justify-center rounded-xs px-2 text-meta text-fg-3 transition-colors hover:text-danger active:bg-surface-3 lg:min-h-0 lg:min-w-0 lg:px-0"
                     >
                       移除
                     </button>
@@ -4259,12 +4259,12 @@ function App() {
                       <button
                         type="button"
                         onClick={clearSelectedImages}
-                        className="cursor-pointer text-meta text-fg-3 transition-colors hover:text-danger"
+                        className="inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-xs px-2 text-meta text-fg-3 transition-colors hover:text-danger active:bg-surface-2 lg:min-h-0 lg:min-w-0 lg:px-0"
                       >
                         清空
                       </button>
                     </div>
-                    <div className="mt-2 grid grid-cols-4 gap-2 sm:grid-cols-6">
+                    <div className="mt-2 grid grid-cols-3 gap-2 sm:grid-cols-6">
                       {selectedImages.map((item) => (
                         <div
                           key={item.key}
@@ -4280,7 +4280,7 @@ function App() {
                             type="button"
                             onClick={() => removeImage(item.key)}
                             aria-label={`移除图片 ${item.file.name}`}
-                            className="absolute right-1 top-1 flex h-5 w-5 cursor-pointer items-center justify-center rounded-full bg-surface-1 text-meta text-fg-1 opacity-0 transition-opacity group-hover:opacity-100"
+                            className="absolute right-0.5 top-0.5 flex h-9 w-9 cursor-pointer items-center justify-center rounded-full bg-surface-1/90 text-body text-fg-1 opacity-100 transition-opacity lg:right-1 lg:top-1 lg:h-5 lg:w-5 lg:bg-surface-1 lg:text-meta lg:opacity-0 lg:group-hover:opacity-100"
                           >
                             ×
                           </button>
@@ -4327,7 +4327,7 @@ function App() {
                               type="button"
                               onClick={() => removeAudioFile(index)}
                               aria-label={`移除 ${file.name}`}
-                              className="flex h-5 w-5 cursor-pointer items-center justify-center rounded-full text-fg-3 transition-colors hover:bg-danger-soft hover:text-danger"
+                              className="flex h-11 w-11 cursor-pointer items-center justify-center rounded-full text-fg-3 transition-colors hover:bg-danger-soft hover:text-danger active:bg-danger-soft lg:h-5 lg:w-5"
                             >
                               ×
                             </button>
@@ -4478,7 +4478,7 @@ function App() {
                     type="button"
                     onClick={() => void cancelProcessingTask()}
                     disabled={cancellingTask}
-                    className="cursor-pointer text-ui text-fg-3 transition-colors hover:text-danger disabled:cursor-not-allowed disabled:opacity-45"
+                    className="inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-xs px-2 text-ui text-fg-3 transition-colors hover:text-danger active:bg-danger-soft disabled:cursor-not-allowed disabled:opacity-45 lg:min-h-0 lg:min-w-0 lg:px-0"
                   >
                     {cancellingTask ? '正在取消…' : '取消任务'}
                   </button>
@@ -4651,11 +4651,11 @@ function App() {
                     </p>
                   </div>
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
                       onClick={() => void openFavorites('favorites')}
-                      className="shrink-0 cursor-pointer rounded-sm bg-surface-2 px-3 py-1.5 text-meta font-medium text-fg-2 shadow-e1 transition-colors hover:bg-surface-3 hover:text-fg-1"
+                      className="inline-flex min-h-[44px] min-w-[44px] shrink-0 cursor-pointer items-center justify-center rounded-sm bg-surface-2 px-3 py-1.5 text-meta font-medium text-fg-2 shadow-e1 transition-colors hover:bg-surface-3 hover:text-fg-1 active:bg-surface-3 lg:min-h-0 lg:min-w-0"
                     >
                       我的收藏夹
                     </button>
@@ -4663,7 +4663,7 @@ function App() {
                       type="button"
                       onClick={() => void loadHistory()}
                       disabled={historyLoading}
-                      className="shrink-0 cursor-pointer rounded-sm bg-surface-2 px-3 py-1.5 text-meta font-medium text-fg-2 shadow-e1 transition-colors hover:bg-surface-3 hover:text-fg-1 disabled:cursor-not-allowed disabled:opacity-45"
+                      className="inline-flex min-h-[44px] min-w-[44px] shrink-0 cursor-pointer items-center justify-center rounded-sm bg-surface-2 px-3 py-1.5 text-meta font-medium text-fg-2 shadow-e1 transition-colors hover:bg-surface-3 hover:text-fg-1 active:bg-surface-3 disabled:cursor-not-allowed disabled:opacity-45 lg:min-h-0 lg:min-w-0"
                     >
                       {historyLoading ? '刷新中…' : '刷新'}
                     </button>
@@ -4693,14 +4693,14 @@ function App() {
                         return (
                           <li
                             key={item.task_id}
-                            className={`flex items-center gap-2 transition-colors ${
+                            className={`flex flex-col items-stretch gap-1 transition-colors sm:flex-row sm:items-center sm:gap-2 ${
                               isActive ? 'bg-surface-3' : 'hover:bg-surface-2'
                             }`}
                           >
                             <button
                               type="button"
                               onClick={() => void openHistoryTask(item.task_id)}
-                              className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 px-4 py-3 text-left"
+                              className="flex min-h-[44px] min-w-0 flex-1 cursor-pointer items-center gap-3 px-4 py-3 text-left"
                             >
                               <div className="min-w-0 flex-1">
                                 <div className="flex items-center gap-2">
@@ -4738,7 +4738,7 @@ function App() {
                             </button>
 
                             {item.status === 'completed' && (
-                              <div className="mr-3 flex shrink-0 items-center gap-1.5">
+                              <div className="flex shrink-0 flex-wrap items-center gap-2 px-4 pb-3 sm:mr-3 sm:gap-1.5 sm:px-0 sm:pb-0">
                                 <button
                                   type="button"
                                   onClick={() =>
@@ -4751,7 +4751,7 @@ function App() {
                                       `${item.course_name || item.subject || ''}（${item.filename}）`,
                                     )
                                   }
-                                  className={`inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-xs px-2.5 py-1 text-meta font-medium transition-colors ${
+                                  className={`inline-flex min-h-[44px] min-w-[44px] shrink-0 cursor-pointer items-center justify-center gap-1 rounded-xs px-3 py-1 text-meta font-medium transition-colors lg:min-h-0 lg:min-w-0 lg:px-2.5 ${
                                     item.is_course_favorited
                                       ? 'bg-accent-soft text-accent'
                                       : 'bg-surface-2 text-fg-2 hover:bg-surface-3 hover:text-fg-1'
@@ -4767,7 +4767,7 @@ function App() {
                                       item.course_name?.trim() || item.filename,
                                     )
                                   }
-                                  className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-xs bg-surface-2 px-2.5 py-1 text-meta font-medium text-fg-2 transition-colors hover:bg-surface-3 hover:text-fg-1"
+                                  className="inline-flex min-h-[44px] min-w-[44px] shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-xs bg-surface-2 px-3 py-1 text-meta font-medium text-fg-2 transition-colors hover:bg-surface-3 hover:text-fg-1 lg:min-h-0 lg:min-w-0 lg:px-2.5"
                                 >
                                   <span
                                     className={`h-1.5 w-1.5 rounded-full ${
@@ -4783,16 +4783,18 @@ function App() {
 
                             {(item.status === 'failed' ||
                               item.status === 'cancelled') && (
-                              <button
-                                type="button"
-                                onClick={() => void retryFailedTask(item.task_id)}
-                                disabled={retryingTaskId === item.task_id}
-                                className="mr-3 shrink-0 cursor-pointer rounded-xs bg-accent-soft px-2.5 py-1 text-meta font-medium text-accent transition-colors hover:bg-accent hover:text-on-accent disabled:opacity-45"
-                              >
-                                {retryingTaskId === item.task_id
-                                  ? '重试中…'
-                                  : '断点重试'}
-                              </button>
+                              <div className="px-4 pb-3 sm:mr-3 sm:px-0 sm:pb-0">
+                                <button
+                                  type="button"
+                                  onClick={() => void retryFailedTask(item.task_id)}
+                                  disabled={retryingTaskId === item.task_id}
+                                  className="inline-flex min-h-[44px] min-w-[44px] shrink-0 cursor-pointer items-center justify-center rounded-xs bg-accent-soft px-3 py-1 text-meta font-medium text-accent transition-colors hover:bg-accent hover:text-on-accent disabled:opacity-45 lg:min-h-0 lg:min-w-0 lg:px-2.5"
+                                >
+                                  {retryingTaskId === item.task_id
+                                    ? '重试中…'
+                                    : '断点重试'}
+                                </button>
+                              </div>
                             )}
                           </li>
                         )

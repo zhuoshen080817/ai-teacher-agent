@@ -576,7 +576,7 @@ function ExamCenterContent({
         initial={{ opacity: 0, scale: 0.96 }}
         animate={{ opacity: 1, scale: 1 }}
         transition={SPRINGS.ui}
-        className="flex h-[92vh] w-full max-w-6xl flex-col overflow-hidden rounded-lg bg-surface-1 text-fg-1 shadow-e3"
+        className="flex h-[92dvh] w-full max-w-6xl flex-col overflow-hidden rounded-lg bg-surface-1 pb-[env(safe-area-inset-bottom)] text-fg-1 shadow-e3"
       >
         {/* 顶栏导航 */}
         <header className="flex flex-wrap items-center justify-between gap-3 border-b border-line-subtle bg-surface-2 px-5 py-3 ">
@@ -1290,7 +1290,7 @@ function ExamCenterContent({
         {activeTab === 'exams' && (
           <div className="grid flex-1 grid-cols-1 overflow-hidden lg:grid-cols-12">
             {/* 左侧试卷列表 */}
-            <aside className="overflow-y-auto border-b border-line-subtle bg-surface-2 p-3 lg:col-span-4 lg:border-r lg:border-b-0">
+            <aside className="max-h-[28dvh] overflow-y-auto border-b border-line-subtle bg-surface-2 p-3 lg:col-span-4 lg:max-h-none lg:border-r lg:border-b-0">
               <div className="mb-2 flex items-center justify-between px-1">
                 <span className="text-meta font-semibold text-fg-2">
                   全部试卷 ({exams.length})
@@ -1298,7 +1298,7 @@ function ExamCenterContent({
                 <button
                   type="button"
                   onClick={() => setActiveTab('create')}
-                  className="rounded-full bg-accent px-2.5 py-1 text-meta font-medium text-on-accent hover:bg-accent-hover"
+                  className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full bg-accent px-3 py-1 text-meta font-medium text-on-accent hover:bg-accent-hover active:bg-accent-press lg:min-h-0 lg:min-w-0 lg:px-2.5"
                 >
                   + 新组卷
                 </button>
@@ -1375,7 +1375,7 @@ function ExamCenterContent({
                   <button
                     type="button"
                     onClick={() => setActiveTab('create')}
-                    className="rounded-full bg-accent px-5 py-2 text-meta font-medium text-on-accent hover:bg-accent-hover"
+                    className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full bg-accent px-5 py-2 text-meta font-medium text-on-accent hover:bg-accent-hover active:bg-accent-press lg:min-h-0 lg:min-w-0"
                   >
                     前往智能组卷
                   </button>
@@ -1407,7 +1407,7 @@ function ExamCenterContent({
                           type="button"
                           onClick={() => void handlePracticeMistakes()}
                           disabled={practicingMistakes || mistakes.length === 0}
-                          className="rounded-full bg-accent px-4 py-2 text-meta font-semibold text-on-accent transition hover:bg-accent-hover disabled:opacity-50"
+                          className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full bg-accent px-4 py-2 text-meta font-semibold text-on-accent transition hover:bg-accent-hover active:bg-accent-press disabled:opacity-50 lg:min-h-0 lg:min-w-0"
                         >
                           {practicingMistakes
                             ? '正在生成变式题…'
@@ -1418,7 +1418,7 @@ function ExamCenterContent({
                           type="button"
                           onClick={() => void handleSubmitExam()}
                           disabled={submittingExam}
-                          className="rounded-full bg-accent px-5 py-2 text-meta font-semibold text-on-accent transition hover:bg-accent-hover disabled:opacity-50"
+                          className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full bg-accent px-5 py-2 text-meta font-semibold text-on-accent transition hover:bg-accent-hover active:bg-accent-press disabled:opacity-50 lg:min-h-0 lg:min-w-0"
                         >
                           {submittingExam ? '正在批改并收录错题…' : '交卷批改'}
                         </button>

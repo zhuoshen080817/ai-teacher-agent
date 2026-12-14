@@ -58,8 +58,8 @@ export function Sheet({
             transition={SPRINGS.sheet}
             className={
               isRight
-                ? `relative z-drawer flex h-full w-[480px] max-w-[92vw] flex-col rounded-l-lg bg-surface-1 shadow-e3 ${className}`.trim()
-                : `relative z-drawer mt-auto flex max-h-[82vh] w-full flex-col rounded-t-lg bg-surface-1 shadow-e3 ${className}`.trim()
+                ? `relative z-drawer flex h-full w-[480px] max-w-[92vw] flex-col rounded-l-lg bg-surface-1 pb-[env(safe-area-inset-bottom)] shadow-e3 ${className}`.trim()
+                : `relative z-drawer mt-auto flex max-h-[82dvh] w-full flex-col rounded-t-lg bg-surface-1 pb-[env(safe-area-inset-bottom)] shadow-e3 ${className}`.trim()
             }
           >
             {children}
