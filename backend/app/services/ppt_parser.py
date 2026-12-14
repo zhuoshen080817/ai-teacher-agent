@@ -3,21 +3,11 @@
 from io import BytesIO
 from pathlib import Path
 
-from pptx import Presentation
-
-try:
-    import pdfplumber
-except ImportError:  # pragma: no cover - 运行时可选回退
-    pdfplumber = None  # type: ignore[assignment]
-
-try:
-    import PyPDF2
-except ImportError:  # pragma: no cover - 运行时可选回退
-    PyPDF2 = None  # type: ignore[assignment]
-
 
 def _extract_ppt_from_source(source: BytesIO | str) -> str:
     """从文件流或路径提取 PPT 每页文本框、表格与备注中的文字。"""
+    from pptx import Presentation
+
     presentation = Presentation(source)
     sections: list[str] = []
 
@@ -66,6 +56,11 @@ def _extract_pdf_from_source(source: BytesIO | Path) -> str:
     """从文件流或路径提取 PDF 每页正文与表格中的文字。"""
     sections: list[str] = []
 
+    try:
+        import pdfplumber
+    except ImportError:  # pragma: no cover - 运行时可选回退
+        pdfplumber = None  # type: ignore[assignment]
+
     if pdfplumber is not None:
         with pdfplumber.open(source) as pdf:
             for index, page in enumerate(pdf.pages, start=1):
@@ -88,6 +83,11 @@ def _extract_pdf_from_source(source: BytesIO | Path) -> str:
                         f"## 第 {index} 页\n" + "\n".join(lines)
                     )
         return "\n\n".join(sections).strip()
+
+    try:
+        import PyPDF2
+    except ImportError:  # pragma: no cover - 运行时可选回退
+        PyPDF2 = None  # type: ignore[assignment]
 
     if PyPDF2 is not None:
         reader = PyPDF2.PdfReader(str(source) if isinstance(source, Path) else source)

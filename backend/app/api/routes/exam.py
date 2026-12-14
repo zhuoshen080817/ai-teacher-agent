@@ -5,7 +5,7 @@ import logging
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 
 from app.database import get_db
 from app.models.exam import Exam, MistakeRecord
@@ -122,7 +122,10 @@ def list_exams(
 ) -> list[dict[str, object]]:
     """倒序返回历史模拟试卷列表。"""
     exams = db.scalars(
-        select(Exam).order_by(Exam.id.desc()).limit(limit)
+        select(Exam)
+        .options(defer(Exam.questions_json))
+        .order_by(Exam.id.desc())
+        .limit(limit)
     ).all()
     return [serialize_exam(exam, include_questions=False) for exam in exams]
 

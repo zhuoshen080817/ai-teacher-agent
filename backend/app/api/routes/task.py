@@ -2,10 +2,11 @@
 
 import json
 import logging
+import threading
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.config import settings
@@ -31,6 +32,10 @@ logger = logging.getLogger(__name__)
 router = APIRouter(tags=["task"])
 
 MOCK_DATA_PATH = settings.BASE_DIR.parent / "mock_data.json"
+
+_MOCK_TASK_CACHE_LOCK = threading.Lock()
+_MOCK_TASK_CACHE_KEY: tuple[str, int, int] | None = None
+_MOCK_TASK_CACHE_BASE: dict[str, object] | None = None
 
 
 def _format_utc_iso(dt: datetime | None) -> str:
@@ -74,29 +79,58 @@ def _has_course_favorite(raw_favorites: str | None) -> bool:
     )
 
 
-def _resolve_mindmap_status(task: Task) -> str:
-    """推断任务当前的思维导图生成状态。"""
-    if (task.mindmap_data or "").strip():
+def _resolve_mindmap_status_from_flags(
+    task_id: int,
+    status: str,
+    has_result: bool,
+    has_mindmap: bool,
+) -> str:
+    """基于轻量标记推断任务当前的思维导图生成状态。"""
+    if has_mindmap:
         return "ready"
-    if task.status in ("pending", "processing"):
+    if status in ("pending", "processing"):
         return "pending"
-    if task.status != "completed" or not (task.result or "").strip():
+    if status != "completed" or not has_result:
         return "unavailable"
-    if is_mindmap_generating(task.id):
+    if is_mindmap_generating(task_id):
         return "generating"
-    if get_mindmap_error(task.id):
+    if get_mindmap_error(task_id):
         return "failed"
     return "idle"
 
 
-@router.get("/mock_task")
-def get_mock_task() -> dict[str, object]:
-    """免上传测试数据：直接返回项目根目录的 mock_data.json。"""
+def _resolve_mindmap_status(task: Task) -> str:
+    """推断任务当前的思维导图生成状态。"""
+    return _resolve_mindmap_status_from_flags(
+        task.id,
+        task.status,
+        bool((task.result or "").strip()),
+        bool((task.mindmap_data or "").strip()),
+    )
+
+
+def _load_cached_mock_task_base() -> dict[str, object]:
+    """基于 (path, mtime_ns, size) 缓存 mock_data.json 解析与静态思维导图结果。"""
+    global _MOCK_TASK_CACHE_KEY, _MOCK_TASK_CACHE_BASE
+
+    try:
+        stat = MOCK_DATA_PATH.stat()
+    except OSError as exc:
+        raise HTTPException(
+            status_code=404,
+            detail=f"未找到测试数据文件：{MOCK_DATA_PATH}",
+        ) from exc
+
     if not MOCK_DATA_PATH.is_file():
         raise HTTPException(
             status_code=404,
             detail=f"未找到测试数据文件：{MOCK_DATA_PATH}",
         )
+
+    cache_key = (str(MOCK_DATA_PATH), stat.st_mtime_ns, stat.st_size)
+    with _MOCK_TASK_CACHE_LOCK:
+        if _MOCK_TASK_CACHE_KEY == cache_key and _MOCK_TASK_CACHE_BASE is not None:
+            return _MOCK_TASK_CACHE_BASE
 
     try:
         data = json.loads(MOCK_DATA_PATH.read_text(encoding="utf-8"))
@@ -122,7 +156,7 @@ def get_mock_task() -> dict[str, object]:
 
     notes_text = str(data.get("result", "") or "")
     subject_text = str(data.get("subject", "通用课程") or "通用课程")
-    return {
+    base_payload: dict[str, object] = {
         "task_id": data.get("task_id", 0),
         "filename": data.get("filename", "测试数据"),
         "subject": subject_text,
@@ -140,6 +174,20 @@ def get_mock_task() -> dict[str, object]:
             fallback_title=f"{subject_text} 知识导图",
         ),
         "mindmap_status": "ready",
+    }
+
+    with _MOCK_TASK_CACHE_LOCK:
+        _MOCK_TASK_CACHE_KEY = cache_key
+        _MOCK_TASK_CACHE_BASE = base_payload
+    return base_payload
+
+
+@router.get("/mock_task")
+def get_mock_task() -> dict[str, object]:
+    """免上传测试数据：直接返回项目根目录的 mock_data.json。"""
+    base_payload = _load_cached_mock_task_base()
+    return {
+        **base_payload,
         "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
 
@@ -149,41 +197,64 @@ def list_tasks(
     limit: int = Query(default=20, ge=1, le=100),
     db: Session = Depends(get_db),
 ) -> list[dict[str, object]]:
-    """按创建时间倒序返回最近的任务，用于前端历史记录。"""
-    tasks = db.scalars(
-        select(Task)
+    """按创建时间倒序返回最近的任务，用于前端历史记录（列投影避免读取大文本列）。"""
+    has_result_expr = (
+        func.length(func.trim(func.coalesce(Task.result, ""))) > 0
+    ).label("has_result")
+    has_mindmap_expr = (
+        func.length(func.trim(func.coalesce(Task.mindmap_data, ""))) > 0
+    ).label("has_mindmap")
+
+    rows = db.execute(
+        select(
+            Task.id,
+            Task.filename,
+            Task.subject,
+            Task.course_name,
+            Task.folder_id,
+            Task.status,
+            Task.favorites,
+            Task.created_at,
+            Folder.id.label("valid_folder_id"),
+            Folder.name.label("folder_name"),
+            has_result_expr,
+            has_mindmap_expr,
+        )
+        .outerjoin(Folder, Task.folder_id == Folder.id)
         .where(Task.id > 0)
         .order_by(Task.id.desc())
         .limit(limit)
     ).all()
-    folder_names = {
-        folder.id: folder.name
-        for folder in db.scalars(select(Folder)).all()
-    }
 
-    return [
-        {
-            "task_id": task.id,
-            "filename": task.filename,
-            "subject": task.subject,
-            "course_name": (task.course_name or "").strip() or None,
-            "folder_id": (
-                task.folder_id if task.folder_id in folder_names else None
-            ),
-            "folder_name": (
-                folder_names.get(task.folder_id)
-                if task.folder_id in folder_names
-                else None
-            ),
-            "is_course_favorited": _has_course_favorite(task.favorites),
-            "status": task.status,
-            "has_result": bool((task.result or "").strip()),
-            "has_mindmap": bool((task.mindmap_data or "").strip()),
-            "mindmap_status": _resolve_mindmap_status(task),
-            "created_at": _format_utc_iso(task.created_at),
-        }
-        for task in tasks
-    ]
+    items: list[dict[str, object]] = []
+    for row in rows:
+        has_result = bool(row.has_result)
+        has_mindmap = bool(row.has_mindmap)
+        valid_folder_id = row.valid_folder_id
+        items.append(
+            {
+                "task_id": row.id,
+                "filename": row.filename,
+                "subject": row.subject,
+                "course_name": (row.course_name or "").strip() or None,
+                "folder_id": valid_folder_id,
+                "folder_name": (
+                    row.folder_name if valid_folder_id is not None else None
+                ),
+                "is_course_favorited": _has_course_favorite(row.favorites),
+                "status": row.status,
+                "has_result": has_result,
+                "has_mindmap": has_mindmap,
+                "mindmap_status": _resolve_mindmap_status_from_flags(
+                    row.id,
+                    row.status,
+                    has_result,
+                    has_mindmap,
+                ),
+                "created_at": _format_utc_iso(row.created_at),
+            }
+        )
+    return items
 
 
 def _parse_asr_summary(raw: str | None) -> dict[str, object] | None:

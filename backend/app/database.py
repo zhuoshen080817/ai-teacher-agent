@@ -2,14 +2,35 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Generator
 from typing import Any
 
 from sqlalchemy import create_engine, event, inspect
 from sqlalchemy.engine import Engine
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from app.config import is_sqlite_url, normalize_database_url, settings
+
+logger = logging.getLogger(__name__)
+
+# 高频排序与筛选索引定义（与 ORM 模型 index=True 命名保持完全一致，SQLite/PostgreSQL 双向兼容）
+PERFORMANCE_INDEX_DEFINITIONS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
+    ("ix_tasks_folder_id", "tasks", ("folder_id",)),
+    ("ix_tasks_status", "tasks", ("status",)),
+    ("ix_tasks_created_at", "tasks", ("created_at",)),
+    ("ix_folders_sort_order", "folders", ("sort_order",)),
+    ("ix_mistake_records_task_id", "mistake_records", ("task_id",)),
+    ("ix_mistake_records_weight", "mistake_records", ("weight",)),
+    ("ix_mistake_records_subject", "mistake_records", ("subject",)),
+    ("ix_mistake_records_updated_at", "mistake_records", ("updated_at",)),
+    ("ix_exams_created_at", "exams", ("created_at",)),
+    ("ix_exams_subject", "exams", ("subject",)),
+    ("ix_exams_status", "exams", ("status",)),
+    ("ix_rescue_packs_subject", "rescue_packs", ("subject",)),
+    ("ix_rescue_packs_created_at", "rescue_packs", ("created_at",)),
+)
 
 SQLITE_CONNECT_ARGS: dict[str, Any] = {
     "check_same_thread": False,
@@ -193,3 +214,50 @@ def ensure_mistake_record_columns(target_engine: Engine | None = None) -> None:
                 knowledge_points_count=len(kps),
             )
         db.commit()
+
+
+def ensure_performance_indexes(target_engine: Engine | None = None) -> None:
+    """幂等补齐旧库缺失的高频查询索引（兼容 SQLite 与 PostgreSQL）。
+
+    单条建索引若遇旧库锁冲突或方言差异，仅记录警告日志而不阻塞服务启动。
+    """
+    active_engine = target_engine or engine
+    try:
+        inspector = inspect(active_engine)
+        existing_tables = set(inspector.get_table_names())
+    except SQLAlchemyError as exc:
+        logger.warning("检查数据库表结构以补齐索引时跳过：%s", exc)
+        return
+
+    table_columns: dict[str, set[str]] = {}
+    for idx_name, table_name, columns in PERFORMANCE_INDEX_DEFINITIONS:
+        if table_name not in existing_tables:
+            continue
+
+        cols_in_table = table_columns.get(table_name)
+        if cols_in_table is None:
+            try:
+                cols_in_table = {
+                    col["name"] for col in inspector.get_columns(table_name)
+                }
+            except SQLAlchemyError as exc:
+                logger.warning("读取表 %s 列信息失败，跳过索引 %s：%s", table_name, idx_name, exc)
+                continue
+            table_columns[table_name] = cols_in_table
+
+        if not all(col in cols_in_table for col in columns):
+            logger.warning(
+                "表 %s 缺少列 %s，跳过补齐索引 %s",
+                table_name,
+                columns,
+                idx_name,
+            )
+            continue
+
+        cols_sql = ", ".join(columns)
+        ddl = f"CREATE INDEX IF NOT EXISTS {idx_name} ON {table_name} ({cols_sql})"
+        try:
+            with active_engine.begin() as connection:
+                connection.exec_driver_sql(ddl)
+        except SQLAlchemyError as exc:
+            logger.warning("补齐索引 %s（%s.%s）失败，已安全跳过：%s", idx_name, table_name, cols_sql, exc)

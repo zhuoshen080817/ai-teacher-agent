@@ -16,9 +16,8 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from pathlib import Path
 
-import dashscope
-import requests
 from sqlalchemy import select
+from sqlalchemy.orm import load_only
 
 from app.config import resolve_ffmpeg_path, resolve_ffprobe_path, settings
 from app.database import SessionLocal
@@ -54,6 +53,20 @@ _CANCELLED_TASKS: set[int] = set()
 DEFAULT_SUBJECT = "通用课程"
 
 
+def _load_requests():
+    """惰性加载 requests，仅在拉取离线 ASR 转写结果 JSON 时导入。"""
+    import requests
+
+    return requests
+
+
+def _load_dashscope():
+    """惰性加载 dashscope SDK，仅在执行音频 ASR 转写时导入。"""
+    import dashscope
+
+    return dashscope
+
+
 class TaskCancelledError(RuntimeError):
     """任务已被用户主动取消。"""
 
@@ -77,8 +90,8 @@ def is_task_cancelled(task_id: int) -> bool:
             return True
     try:
         with SessionLocal() as db:
-            task = db.get(Task, task_id)
-            if task is not None and task.status == "cancelled":
+            status = db.scalar(select(Task.status).where(Task.id == task_id))
+            if status == "cancelled":
                 with _CANCELLED_LOCK:
                     _CANCELLED_TASKS.add(task_id)
                 return True
@@ -174,7 +187,18 @@ def _update_task_progress(task_id: int, progress: int, message: str) -> None:
         return
     try:
         with SessionLocal() as db:
-            task = db.get(Task, task_id)
+            task = db.scalar(
+                select(Task)
+                .options(
+                    load_only(
+                        Task.id,
+                        Task.status,
+                        Task.progress,
+                        Task.status_message,
+                    )
+                )
+                .where(Task.id == task_id)
+            )
             if task is None or task.status == "cancelled":
                 return
             task.progress = max(0, min(100, int(progress)))
@@ -646,7 +670,8 @@ def _collect_transcript_texts(payload: object) -> list[str]:
 
 def _fetch_transcription_text(url: str) -> list[str]:
     """下载离线识别结果 JSON 并提取文本。"""
-    response = requests.get(
+    requests_mod = _load_requests()
+    response = requests_mod.get(
         url,
         timeout=ASR_RESULT_FETCH_TIMEOUT,
         headers={"Accept": "application/json"},
@@ -732,7 +757,8 @@ def _recognize_batch_chunk(
         f"{chunk_path.name}"
     )
 
-    client = dashscope.Client(api_key=api_key)
+    dashscope_mod = _load_dashscope()
+    client = dashscope_mod.Client(api_key=api_key)
     job = client.audio.asr.transcribe(
         model=ASR_MODEL,
         file_urls=[data_uri],
@@ -759,7 +785,8 @@ def _recognize_realtime_chunk(
     api_key: str,
 ) -> str:
     """兼容旧配置：使用实时 WebSocket 接口识别本地切片。"""
-    client = dashscope.Client(api_key=api_key)
+    dashscope_mod = _load_dashscope()
+    client = dashscope_mod.Client(api_key=api_key)
     sentences: list[str] = []
     last_partial = ""
 
@@ -2117,8 +2144,8 @@ def _load_recent_weak_points(
     """读取历史错题，供下一次课件生成时做个性化复习引入。"""
     try:
         with SessionLocal() as db:
-            tasks = db.scalars(
-                select(Task)
+            task_rows = db.execute(
+                select(Task.id, Task.subject, Task.wrong_questions)
                 .where(Task.wrong_questions.is_not(None))
                 .order_by(Task.id.desc())
                 .limit(50)
@@ -2130,12 +2157,12 @@ def _load_recent_weak_points(
     points: list[dict[str, object]] = []
     seen: set[str] = set()
 
-    for task in tasks:
-        if exclude_task_id is not None and task.id == exclude_task_id:
+    for task_row in task_rows:
+        if exclude_task_id is not None and task_row.id == exclude_task_id:
             continue
 
         try:
-            items = json.loads(task.wrong_questions or "[]")
+            items = json.loads(task_row.wrong_questions or "[]")
         except (json.JSONDecodeError, TypeError):
             continue
         if not isinstance(items, list):
@@ -2149,7 +2176,7 @@ def _load_recent_weak_points(
                 continue
 
             item_subject = str(
-                item.get("subject") or task.subject or ""
+                item.get("subject") or task_row.subject or ""
             ).strip()
             if (
                 subject

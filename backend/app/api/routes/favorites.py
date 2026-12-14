@@ -8,7 +8,7 @@ from uuid import uuid4
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, load_only
 
 from app.config import settings
 from app.database import get_db
@@ -145,9 +145,24 @@ def _resolve_target_folder(
 def _enrich_favorite_item(
     favorite: dict[str, object],
     *,
-    task: Task,
+    task: Task | None = None,
+    task_id: int | None = None,
+    filename: str | None = None,
+    task_subject: str | None = None,
+    course_name: str | None = None,
     folder_names: dict[int, str],
 ) -> dict[str, object]:
+    resolved_task_id = task.id if task is not None else task_id
+    resolved_filename = task.filename if task is not None else (filename or "")
+    resolved_task_subject = (
+        task.subject if task is not None else (task_subject or "通用课程")
+    )
+    resolved_course_name = (
+        (task.course_name or "").strip()
+        if task is not None
+        else (course_name or "").strip()
+    )
+
     raw_fid = favorite.get("folder_id")
     valid_fid = raw_fid if isinstance(raw_fid, int) and raw_fid in folder_names else None
     fav_type = (
@@ -158,7 +173,7 @@ def _enrich_favorite_item(
     raw_title = str(favorite.get("title") or "").strip()
     custom_name = str(favorite.get("custom_name") or raw_title or "").strip()
     display_title = custom_name or raw_title or (
-        (task.course_name or "").strip() if fav_type == "course" else "课堂板书"
+        resolved_course_name if fav_type == "course" else "课堂板书"
     )
     return {
         **favorite,
@@ -168,11 +183,11 @@ def _enrich_favorite_item(
         "folder_id": valid_fid,
         "folder_name": folder_names.get(valid_fid, "未分类") if valid_fid is not None else "未分类",
         "course_name": str(
-            favorite.get("course_name") or (task.course_name or "").strip()
+            favorite.get("course_name") or resolved_course_name
         ),
-        "task_id": task.id,
-        "filename": task.filename,
-        "task_subject": task.subject,
+        "task_id": resolved_task_id,
+        "filename": resolved_filename,
+        "task_subject": resolved_task_subject,
     }
 
 
@@ -373,17 +388,26 @@ def create_favorite(
     task.favorites = json.dumps(favorites, ensure_ascii=False)
     if not task.subject or task.subject == "通用课程":
         task.subject = subject
+    task_id_val = task.id
+    task_filename_val = task.filename
+    task_subject_val = task.subject
+    task_course_name_val = task.course_name
     db.commit()
 
     folder_names = {
-        f.id: f.name for f in db.scalars(select(Folder)).all()
+        fid: name for fid, name in db.execute(select(Folder.id, Folder.name)).all()
     }
     return {
         "favorite": _enrich_favorite_item(
-            favorite, task=task, folder_names=folder_names
+            favorite,
+            task_id=task_id_val,
+            filename=task_filename_val,
+            task_subject=task_subject_val,
+            course_name=task_course_name_val,
+            folder_names=folder_names,
         ),
         "count": len(favorites),
-        "task_id": task.id,
+        "task_id": task_id_val,
         "folder_id": resolved_folder_id,
         "folder_name": resolved_folder_name,
     }
@@ -395,16 +419,21 @@ def list_favorites(
     favorite_type: str | None = Query(default=None),
     db: Session = Depends(get_db),
 ) -> list[dict[str, object]]:
-    """返回所有收藏的整门课与单页板书快照，支持按文件夹与类型筛选。"""
-    tasks = db.scalars(
-        select(Task)
+    """返回所有收藏的整门课与单页板书快照，支持按文件夹与类型筛选（列投影跳过大文本列）。"""
+    task_rows = db.execute(
+        select(
+            Task.id,
+            Task.filename,
+            Task.subject,
+            Task.course_name,
+            Task.favorites,
+        )
         .where(Task.favorites.is_not(None))
         .order_by(Task.id.desc())
         .limit(100)
     ).all()
     folder_names = {
-        folder.id: folder.name
-        for folder in db.scalars(select(Folder)).all()
+        fid: name for fid, name in db.execute(select(Folder.id, Folder.name)).all()
     }
 
     clean_type = (
@@ -414,10 +443,15 @@ def list_favorites(
     )
 
     items: list[dict[str, object]] = []
-    for task in tasks:
-        for favorite in _parse_list(task.favorites):
+    for row in task_rows:
+        for favorite in _parse_list(row.favorites):
             enriched = _enrich_favorite_item(
-                favorite, task=task, folder_names=folder_names
+                favorite,
+                task_id=row.id,
+                filename=row.filename,
+                task_subject=row.subject,
+                course_name=row.course_name,
+                folder_names=folder_names,
             )
             if clean_type and enriched["favorite_type"] != clean_type:
                 continue
@@ -444,7 +478,18 @@ def update_favorite(
 ) -> dict[str, object]:
     """重命名收藏记录或将其移动到指定/新建文件夹。"""
     tasks = db.scalars(
-        select(Task).where(Task.favorites.is_not(None))
+        select(Task)
+        .options(
+            load_only(
+                Task.id,
+                Task.filename,
+                Task.subject,
+                Task.course_name,
+                Task.folder_id,
+                Task.favorites,
+            )
+        )
+        .where(Task.favorites.is_not(None))
     ).all()
 
     for task in tasks:
@@ -489,15 +534,24 @@ def update_favorite(
                 task.folder_id = resolved_fid
 
         task.favorites = json.dumps(favorites, ensure_ascii=False)
+        task_id_val = task.id
+        task_filename_val = task.filename
+        task_subject_val = task.subject
+        task_course_name_val = task.course_name
         db.commit()
 
         folder_names = {
-            f.id: f.name for f in db.scalars(select(Folder)).all()
+            fid: name for fid, name in db.execute(select(Folder.id, Folder.name)).all()
         }
         return {
             "updated": True,
             "favorite": _enrich_favorite_item(
-                target, task=task, folder_names=folder_names
+                target,
+                task_id=task_id_val,
+                filename=task_filename_val,
+                task_subject=task_subject_val,
+                course_name=task_course_name_val,
+                folder_names=folder_names,
             ),
         }
 
@@ -511,7 +565,9 @@ def delete_favorite(
 ) -> dict[str, object]:
     """删除一条收藏。"""
     tasks = db.scalars(
-        select(Task).where(Task.favorites.is_not(None))
+        select(Task)
+        .options(load_only(Task.id, Task.favorites))
+        .where(Task.favorites.is_not(None))
     ).all()
 
     for task in tasks:
@@ -629,24 +685,24 @@ def record_wrong_question(
 def list_wrong_questions(
     db: Session = Depends(get_db),
 ) -> list[dict[str, object]]:
-    """返回所有已记录的随堂错题，按记录时间倒序，便于错题重看复习。"""
-    tasks = db.scalars(
-        select(Task)
+    """返回所有已记录的随堂错题，按记录时间倒序，便于错题重看复习（列投影跳过大文本列）。"""
+    task_rows = db.execute(
+        select(Task.id, Task.filename, Task.subject, Task.wrong_questions)
         .where(Task.wrong_questions.is_not(None))
         .order_by(Task.id.desc())
         .limit(100)
     ).all()
 
     items: list[dict[str, object]] = []
-    for task in tasks:
-        for idx, wrong in enumerate(_parse_list(task.wrong_questions)):
+    for row in task_rows:
+        for idx, wrong in enumerate(_parse_list(row.wrong_questions)):
             items.append(
                 {
                     **wrong,
-                    "task_id": task.id,
-                    "filename": task.filename,
-                    "subject": str(wrong.get("subject") or task.subject or "通用课程"),
-                    "wrong_id": f"{task.id}-{wrong.get('segment_id', 0)}-{idx}",
+                    "task_id": row.id,
+                    "filename": row.filename,
+                    "subject": str(wrong.get("subject") or row.subject or "通用课程"),
+                    "wrong_id": f"{row.id}-{wrong.get('segment_id', 0)}-{idx}",
                 }
             )
 

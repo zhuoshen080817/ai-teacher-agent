@@ -5,21 +5,42 @@ from __future__ import annotations
 import logging
 import mimetypes
 import os
+import sys
 import threading
 import time
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import TypeVar
-
-import httpx
-from dashscope import MultiModalConversation
-from google import genai
-from google.genai import errors as genai_errors
-from google.genai import types as genai_types
-from openai import APIStatusError, APITimeoutError, OpenAI
+from typing import TYPE_CHECKING, TypeVar
 
 from app.config import settings  # noqa: F401 确保 .env 已加载
+
+if TYPE_CHECKING:
+    from google import genai
+    from google.genai import types as genai_types
+    from openai import OpenAI
+
+
+def _load_genai():
+    """惰性加载 google-genai SDK，避免服务冷启动时引入重型依赖。"""
+    from google import genai
+    from google.genai import types as genai_types
+
+    return genai, genai_types
+
+
+def _load_openai():
+    """惰性加载 openai SDK，仅在实际调用 DeepSeek 通道时导入。"""
+    from openai import OpenAI
+
+    return OpenAI
+
+
+def _load_dashscope_multimodal():
+    """惰性加载 DashScope 多模态视觉接口，仅在实际走阿里云视觉通道时导入。"""
+    from dashscope import MultiModalConversation
+
+    return MultiModalConversation
 
 logger = logging.getLogger(__name__)
 
@@ -227,20 +248,43 @@ def _is_retryable_error(exc: Exception) -> bool:
             TimeoutError,
             ConnectionError,
             OSError,
-            httpx.TimeoutException,
-            httpx.TransportError,
-            APITimeoutError,
         ),
     ):
         return True
 
-    if isinstance(exc, APIStatusError):
-        return exc.status_code in RETRYABLE_STATUS_CODES or exc.status_code >= 500
+    # 仅检查当前进程已加载的 SDK 异常类，严禁为了 isinstance 判断触发惰性导入
+    httpx_mod = sys.modules.get("httpx")
+    if httpx_mod is not None:
+        httpx_types = tuple(
+            cls
+            for cls in (
+                getattr(httpx_mod, "TimeoutException", None),
+                getattr(httpx_mod, "TransportError", None),
+            )
+            if isinstance(cls, type)
+        )
+        if httpx_types and isinstance(exc, httpx_types):
+            return True
 
-    if isinstance(exc, genai_errors.ServerError):
-        return True
-    if isinstance(exc, genai_errors.ClientError):
-        return _extract_status_code(exc) in RETRYABLE_STATUS_CODES
+    openai_mod = sys.modules.get("openai")
+    if openai_mod is not None:
+        api_timeout_cls = getattr(openai_mod, "APITimeoutError", None)
+        if isinstance(api_timeout_cls, type) and isinstance(exc, api_timeout_cls):
+            return True
+        api_status_cls = getattr(openai_mod, "APIStatusError", None)
+        if isinstance(api_status_cls, type) and isinstance(exc, api_status_cls):
+            exc_status = getattr(exc, "status_code", None)
+            if isinstance(exc_status, int):
+                return exc_status in RETRYABLE_STATUS_CODES or exc_status >= 500
+
+    genai_errors_mod = sys.modules.get("google.genai.errors")
+    if genai_errors_mod is not None:
+        server_error_cls = getattr(genai_errors_mod, "ServerError", None)
+        if isinstance(server_error_cls, type) and isinstance(exc, server_error_cls):
+            return True
+        client_error_cls = getattr(genai_errors_mod, "ClientError", None)
+        if isinstance(client_error_cls, type) and isinstance(exc, client_error_cls):
+            return _extract_status_code(exc) in RETRYABLE_STATUS_CODES
 
     message = str(exc).lower()
     transient_keywords = (
@@ -389,11 +433,12 @@ class GeminiProvider(BaseLLMProvider):
             raise LLMConfigError(
                 "未配置 GEMINI_API_KEY，请在 backend/.env 中设置后重试"
             )
+        genai_mod, genai_types_mod = _load_genai()
         # google-genai HttpOptions.timeout 单位为毫秒，且 Gemini 接口要求最小 10s
         timeout_ms = int(max(10.0, timeout) * 1000)
-        return genai.Client(
+        return genai_mod.Client(
             api_key=api_key,
-            http_options=genai_types.HttpOptions(timeout=timeout_ms),
+            http_options=genai_types_mod.HttpOptions(timeout=timeout_ms),
         )
 
     @staticmethod
@@ -401,6 +446,7 @@ class GeminiProvider(BaseLLMProvider):
         messages: list[dict[str, str]],
         system_prompt: str | None,
     ) -> tuple[str | None, list[genai_types.Content]]:
+        _, genai_types_mod = _load_genai()
         system_chunks: list[str] = []
         if system_prompt and system_prompt.strip():
             system_chunks.append(system_prompt.strip())
@@ -417,9 +463,9 @@ class GeminiProvider(BaseLLMProvider):
 
             gemini_role = "model" if role in {"assistant", "model"} else "user"
             contents.append(
-                genai_types.Content(
+                genai_types_mod.Content(
                     role=gemini_role,
-                    parts=[genai_types.Part.from_text(text=text)],
+                    parts=[genai_types_mod.Part.from_text(text=text)],
                 )
             )
 
@@ -438,6 +484,7 @@ class GeminiProvider(BaseLLMProvider):
         max_tokens: int | None,
         expect_json: bool,
     ) -> genai_types.GenerateContentConfig:
+        _, genai_types_mod = _load_genai()
         kwargs: dict[str, object] = {
             "temperature": temperature,
         }
@@ -452,20 +499,20 @@ class GeminiProvider(BaseLLMProvider):
         budget_env = os.getenv("GEMINI_THINKING_BUDGET", "").strip()
         if budget_env:
             try:
-                kwargs["thinking_config"] = genai_types.ThinkingConfig(
+                kwargs["thinking_config"] = genai_types_mod.ThinkingConfig(
                     thinking_budget=int(budget_env)
                 )
             except ValueError:
                 pass
         elif "2.5-flash" in model and max_tokens is not None and max_tokens < 1024:
-            kwargs["thinking_config"] = genai_types.ThinkingConfig(
+            kwargs["thinking_config"] = genai_types_mod.ThinkingConfig(
                 thinking_budget=0
             )
         elif max_tokens is not None and max_tokens < 2048:
             # 为 gemini-4-hydrogen 等深度思考模型预留充足输出预算，避免思考耗尽 token 导致空返回
             kwargs["max_output_tokens"] = 2048
 
-        return genai_types.GenerateContentConfig(**kwargs)
+        return genai_types_mod.GenerateContentConfig(**kwargs)
 
     def complete(
         self,
@@ -554,14 +601,15 @@ class GeminiProvider(BaseLLMProvider):
 
         model = _get_gemini_model()
         client = self._create_client(timeout)
-        image_part = genai_types.Part.from_bytes(
+        _, genai_types_mod = _load_genai()
+        image_part = genai_types_mod.Part.from_bytes(
             data=image_bytes,
             mime_type=mime_type,
         )
         response = client.models.generate_content(
             model=model,
             contents=[prompt, image_part],
-            config=genai_types.GenerateContentConfig(temperature=0.2),
+            config=genai_types_mod.GenerateContentConfig(temperature=0.2),
         )
         text = _extract_gemini_text(response)
         if not text:
@@ -583,7 +631,8 @@ class DeepSeekProvider(BaseLLMProvider):
             raise LLMConfigError(
                 "未配置 DEEPSEEK_API_KEY，请在 backend/.env 中设置后重试"
             )
-        return OpenAI(
+        openai_cls = _load_openai()
+        return openai_cls(
             api_key=api_key,
             base_url=_get_deepseek_base_url(),
             timeout=timeout,
@@ -743,9 +792,10 @@ class DashScopeVisionProvider:
             }
         ]
 
+        multimodal_cls = _load_dashscope_multimodal()
         last_error = "视觉模型调用失败"
         for model in _get_vision_models():
-            response = MultiModalConversation.call(
+            response = multimodal_cls.call(
                 model=model,
                 messages=messages,
                 api_key=api_key,

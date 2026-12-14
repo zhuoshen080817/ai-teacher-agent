@@ -10,9 +10,7 @@ import threading
 import time
 from collections import OrderedDict
 
-import dashscope
 from dotenv import load_dotenv
-from dashscope.audio.tts_v2 import AudioFormat, SpeechSynthesizer
 
 from app.config import settings
 
@@ -35,7 +33,6 @@ VOICE_DISPLAY_NAMES = {
     "longyuan_v2": "龙媛",
 }
 
-TTS_FORMAT = AudioFormat.WAV_16000HZ_MONO_16BIT
 TTS_MAX_CHARS = 1000
 TTS_MIN_MEANINGFUL_CHARS = 2
 TTS_CACHE_LIMIT = 40
@@ -46,6 +43,20 @@ TTS_WS_CALL_TIMEOUT_MS = 30000
 TTS_MAX_RETRIES = 3
 TTS_WARMUP_COOLDOWN_SECONDS = 120.0
 DASHSCOPE_WS_HOST = "dashscope.aliyuncs.com"
+
+
+def _load_dashscope_tts():
+    """惰性加载 DashScope TTS SDK，避免应用冷启动时引入重型依赖。"""
+    import dashscope
+    from dashscope.audio.tts_v2 import AudioFormat, SpeechSynthesizer
+
+    return dashscope, AudioFormat, SpeechSynthesizer
+
+
+def _get_tts_format():
+    """按需获取 16kHz 单声道 WAV 音频格式枚举。"""
+    _, audio_format, _ = _load_dashscope_tts()
+    return audio_format.WAV_16000HZ_MONO_16BIT
 
 _cache: OrderedDict[str, bytes] = OrderedDict()
 _cache_lock = threading.Lock()
@@ -226,11 +237,12 @@ def _call_cosyvoice(
     speed: float = 1.0,
 ) -> bytes:
     _ensure_dashscope_no_proxy()
-    dashscope.api_key = api_key
-    synthesizer = SpeechSynthesizer(
+    dashscope_mod, _, synthesizer_cls = _load_dashscope_tts()
+    dashscope_mod.api_key = api_key
+    synthesizer = synthesizer_cls(
         model=model,
         voice=voice,
-        format=TTS_FORMAT,
+        format=_get_tts_format(),
         speech_rate=speed,
     )
     try:

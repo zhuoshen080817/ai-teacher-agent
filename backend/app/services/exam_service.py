@@ -166,13 +166,15 @@ def _parse_int_list(raw: str | None) -> list[int]:
 
 
 def backfill_legacy_mistakes(db: Session) -> int:
-    """幂等将历史 Task.wrong_questions 中的随堂错题回填到 MistakeRecord 表。"""
-    tasks = db.scalars(
-        select(Task)
+    """幂等将历史 Task.wrong_questions 中的随堂错题回填到 MistakeRecord 表（列投影跳过大文本列）。"""
+    task_rows = db.execute(
+        select(Task.id, Task.subject, Task.wrong_questions)
         .where(Task.wrong_questions.is_not(None))
         .order_by(Task.id.desc())
         .limit(100)
     ).all()
+    if not task_rows:
+        return 0
 
     existing_keys = {
         (row[0], row[1])
@@ -182,12 +184,12 @@ def backfill_legacy_mistakes(db: Session) -> int:
     }
 
     inserted = 0
-    for task in tasks:
-        for item in _parse_json_list(task.wrong_questions):
+    for task_row in task_rows:
+        for item in _parse_json_list(task_row.wrong_questions):
             question = str(item.get("question") or "").strip()
             if not question:
                 continue
-            key = (task.id, question)
+            key = (task_row.id, question)
             if key in existing_keys:
                 continue
 
@@ -199,7 +201,7 @@ def backfill_legacy_mistakes(db: Session) -> int:
             chosen = str(item.get("chosen_answer") or "").strip().upper()[:1]
             correct = str(item.get("correct_answer") or "").strip().upper()[:1]
             topic = str(item.get("topic") or "").strip()
-            subject = str(item.get("subject") or task.subject or "通用课程").strip()
+            subject = str(item.get("subject") or task_row.subject or "通用课程").strip()
 
             parts: list[str] = []
             if topic:
@@ -224,7 +226,7 @@ def backfill_legacy_mistakes(db: Session) -> int:
 
             db.add(
                 MistakeRecord(
-                    task_id=task.id,
+                    task_id=task_row.id,
                     subject=subject or "通用课程",
                     question=question,
                     options_json=json.dumps(options, ensure_ascii=False),
@@ -269,6 +271,20 @@ def collect_course_notes(
     subjects: list[str] = []
     valid_ids: list[int] = []
 
+    real_ids = [tid for tid in unique_ids if tid != 0]
+    tasks_by_id = (
+        {
+            row.id: row
+            for row in db.execute(
+                select(Task.id, Task.subject, Task.filename, Task.result).where(
+                    Task.id.in_(real_ids)
+                )
+            ).all()
+        }
+        if real_ids
+        else {}
+    )
+
     for tid in unique_ids:
         if tid == 0:
             if not MOCK_DATA_PATH.is_file():
@@ -286,19 +302,19 @@ def collect_course_notes(
                 valid_ids.append(0)
             continue
 
-        task = db.get(Task, tid)
-        if task is None:
+        task_row = tasks_by_id.get(tid)
+        if task_row is None:
             continue
-        notes_text = (task.result or "").strip()
+        notes_text = (task_row.result or "").strip()
         if not notes_text:
             continue
-        task_subj = (task.subject or "通用课程").strip()
+        task_subj = (task_row.subject or "通用课程").strip()
         note_sections.append(
-            f"【课程 #{task.id} · {task_subj} · {task.filename}】\n{notes_text}"
+            f"【课程 #{task_row.id} · {task_subj} · {task_row.filename}】\n{notes_text}"
         )
         if task_subj and task_subj != "通用课程":
             subjects.append(task_subj)
-        valid_ids.append(task.id)
+        valid_ids.append(task_row.id)
 
     if not note_sections:
         raise ValueError("所选课程尚未生成可用的课堂笔记，请先选择已完成课程")

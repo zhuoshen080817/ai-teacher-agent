@@ -20,6 +20,7 @@ class MistakeRecord(Base):
         nullable=False,
         default="通用课程",
         server_default="通用课程",
+        index=True,
     )
     question: Mapped[str] = mapped_column(Text, nullable=False)
     options_json: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -70,6 +71,7 @@ class MistakeRecord(Base):
         default=lambda: datetime.now(timezone.utc),
         server_default=func.now(),
         nullable=False,
+        index=True,
     )
 
 
@@ -86,6 +88,7 @@ class Exam(Base):
         nullable=False,
         default="通用课程",
         server_default="通用课程",
+        index=True,
     )
     task_ids: Mapped[str] = mapped_column(
         Text, nullable=False, default="[]", server_default="[]"
@@ -93,7 +96,11 @@ class Exam(Base):
     questions_json: Mapped[str] = mapped_column(Text, nullable=False)
     user_answers_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     status: Mapped[str] = mapped_column(
-        String(32), nullable=False, default="ready", server_default="ready"
+        String(32),
+        nullable=False,
+        default="ready",
+        server_default="ready",
+        index=True,
     )
     score: Mapped[int | None] = mapped_column(Integer, nullable=True)
     correct_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -105,6 +112,7 @@ class Exam(Base):
         default=lambda: datetime.now(timezone.utc),
         server_default=func.now(),
         nullable=False,
+        index=True,
     )
     submitted_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True),
@@ -123,6 +131,7 @@ class RescuePack(Base):
         nullable=False,
         default="综合复习",
         server_default="综合复习",
+        index=True,
     )
     weak_points_json: Mapped[str] = mapped_column(
         Text, nullable=False, default="[]", server_default="[]"
@@ -136,4 +145,5 @@ class RescuePack(Base):
         default=lambda: datetime.now(timezone.utc),
         server_default=func.now(),
         nullable=False,
+        index=True,
     )

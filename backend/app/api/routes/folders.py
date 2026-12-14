@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, load_only
 
 from app.config import settings
 from app.database import get_db
@@ -84,11 +84,11 @@ def list_folders(db: Session = Depends(get_db)) -> dict[str, object]:
     uncategorized_count = 0
     total_favorites = 0
 
-    tasks = db.scalars(
-        select(Task).where(Task.favorites.is_not(None))
+    raw_favorites_list = db.scalars(
+        select(Task.favorites).where(Task.favorites.is_not(None))
     ).all()
-    for task in tasks:
-        for item in _parse_favorites_raw(task.favorites):
+    for raw_favorites in raw_favorites_list:
+        for item in _parse_favorites_raw(raw_favorites):
             total_favorites += 1
             raw_fid = item.get("folder_id")
             fid = raw_fid if isinstance(raw_fid, int) and raw_fid in folder_ids else None
@@ -189,13 +189,17 @@ def delete_folder(
 
     released_items = 0
     tasks_with_folder = db.scalars(
-        select(Task).where(Task.folder_id == folder_id)
+        select(Task)
+        .options(load_only(Task.id, Task.folder_id))
+        .where(Task.folder_id == folder_id)
     ).all()
     for task in tasks_with_folder:
         task.folder_id = None
 
     tasks_with_favs = db.scalars(
-        select(Task).where(Task.favorites.is_not(None))
+        select(Task)
+        .options(load_only(Task.id, Task.favorites))
+        .where(Task.favorites.is_not(None))
     ).all()
     for task in tasks_with_favs:
         favorites = _parse_favorites_raw(task.favorites)
@@ -241,11 +245,15 @@ def recommend_favorite_folder(
         except (OSError, json.JSONDecodeError):
             pass
     elif payload.task_id is not None and payload.task_id > 0:
-        task = db.get(Task, payload.task_id)
-        if task is not None:
-            subject = subject or (task.subject or "").strip()
-            title = title or (task.course_name or "").strip()
-            summary = summary or (task.result or "").strip()[:800]
+        task_row = db.execute(
+            select(Task.subject, Task.course_name, Task.result).where(
+                Task.id == payload.task_id
+            )
+        ).first()
+        if task_row is not None:
+            subject = subject or (task_row.subject or "").strip()
+            title = title or (task_row.course_name or "").strip()
+            summary = summary or (task_row.result or "").strip()[:800]
 
     return recommend_folder_for_content(
         db,

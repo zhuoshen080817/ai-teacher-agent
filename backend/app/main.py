@@ -29,6 +29,7 @@ from app.database import (
     Base,
     engine,
     ensure_mistake_record_columns,
+    ensure_performance_indexes,
     ensure_task_columns,
 )
 from app.services.audio_processing import shutdown_asr_pool
@@ -79,6 +80,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     Base.metadata.create_all(bind=engine)
     ensure_task_columns()
     ensure_mistake_record_columns()
+    ensure_performance_indexes()
     warmup_tts_connection_async()
     dist_index = settings.FRONTEND_DIST_DIR / "index.html"
     if not dist_index.is_file():

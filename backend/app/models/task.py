@@ -33,7 +33,11 @@ class Task(Base):
     asr_chunks: Mapped[str | None] = mapped_column(Text, nullable=True)
     storyboard: Mapped[str | None] = mapped_column(Text, nullable=True)
     status: Mapped[str] = mapped_column(
-        String(32), nullable=False, default="pending", server_default="pending"
+        String(32),
+        nullable=False,
+        default="pending",
+        server_default="pending",
+        index=True,
     )
     progress: Mapped[int] = mapped_column(
         Integer, nullable=False, default=0, server_default="0"
@@ -50,4 +54,5 @@ class Task(Base):
         default=lambda: datetime.now(timezone.utc),
         server_default=func.now(),
         nullable=False,
+        index=True,
     )
