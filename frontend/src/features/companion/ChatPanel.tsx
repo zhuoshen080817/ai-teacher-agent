@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState, type RefObject } from 'react'
+import { memo, useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import MarkdownView from '../../components/MarkdownView'
 import { Icon, IconButton } from '../../components/ui'
@@ -156,6 +156,10 @@ export interface ChatPanelProps {
   onRunQuickAction: (action: 'summary' | 'explain' | 'quiz') => void
   isLiveActive?: boolean
   isFocusDimmed?: boolean
+  mobileOpen?: boolean
+  onMobileOpenChange?: (open: boolean) => void
+  hideMobileFab?: boolean
+  onUnreadChange?: (hasUnread: boolean) => void
 }
 
 function ChatPanel({
@@ -177,9 +181,25 @@ function ChatPanel({
   onRunQuickAction,
   isLiveActive = false,
   isFocusDimmed = false,
+  mobileOpen: mobileOpenProp,
+  onMobileOpenChange,
+  hideMobileFab = false,
+  onUnreadChange,
 }: ChatPanelProps) {
-  const [mobileOpen, setMobileOpen] = useState(false)
+  const [innerOpen, setInnerOpen] = useState(false)
+  const open = mobileOpenProp ?? innerOpen
+  const setOpen = useCallback(
+    (next: boolean) => {
+      if (onMobileOpenChange) {
+        onMobileOpenChange(next)
+      } else {
+        setInnerOpen(next)
+      }
+    },
+    [onMobileOpenChange],
+  )
   const [seenCount, setSeenCount] = useState(messages.length)
+  const [inputFocused, setInputFocused] = useState(false)
   const [isDesktop, setIsDesktop] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 1024 : true,
   )
@@ -189,10 +209,22 @@ function ChatPanel({
   const nearBottomRef = useRef(true)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const prevMsgCountRef = useRef(messages.length)
+  const prevOpenRef = useRef(open)
   const { keyboardOffset, viewportHeight } = useVisualViewportInset(
-    !isDesktop && mobileOpen,
+    !isDesktop && open,
   )
-  const hasUnreadMobile = !isDesktop && !mobileOpen && messages.length > seenCount
+  const hasUnreadMobile = !isDesktop && !open && messages.length > seenCount
+
+  useEffect(() => {
+    if (!prevOpenRef.current && open) {
+      setSeenCount(messages.length)
+    }
+    prevOpenRef.current = open
+  }, [open, messages.length])
+
+  useEffect(() => {
+    onUnreadChange?.(hasUnreadMobile)
+  }, [hasUnreadMobile, onUnreadChange])
 
   useEffect(() => {
     const mq = window.matchMedia('(min-width: 1024px)')
@@ -243,7 +275,7 @@ function ChatPanel({
           if (collapsed) onExpand?.()
           window.setTimeout(() => textareaRef.current?.focus(), 60)
         } else {
-          setMobileOpen(true)
+          setOpen(true)
           window.setTimeout(() => textareaRef.current?.focus(), 60)
         }
         return
@@ -255,15 +287,15 @@ function ChatPanel({
       ) {
         ;(document.activeElement as HTMLElement).blur()
       }
-      if (event.key === 'Escape' && !isDesktop && mobileOpen) {
+      if (event.key === 'Escape' && !isDesktop && open) {
         setSeenCount(messages.length)
-        setMobileOpen(false)
+        setOpen(false)
       }
     }
 
     window.addEventListener('keydown', handleShortcut)
     return () => window.removeEventListener('keydown', handleShortcut)
-  }, [collapsed, isDesktop, mobileOpen, messages.length, onExpand])
+  }, [collapsed, isDesktop, open, messages.length, onExpand, setOpen])
 
   const handleListScroll = () => {
     const el = listRef.current
@@ -293,11 +325,8 @@ function ChatPanel({
     <div className="flex min-h-0 flex-1 flex-col">
       <header className="flex shrink-0 flex-col border-b border-line-subtle">
         {!isDesktop && (
-          <div className="flex justify-center pt-2">
-            <span
-              aria-hidden="true"
-              className="h-1 w-10 rounded-full bg-line-strong"
-            />
+          <div className="pt-2">
+            <span aria-hidden="true" className="sheet-handle" />
           </div>
         )}
         <div className="flex h-12 items-center justify-between px-4">
@@ -317,7 +346,7 @@ function ChatPanel({
               label="收起伴读抽屉"
               onClick={() => {
                 setSeenCount(messages.length)
-                setMobileOpen(false)
+                setOpen(false)
               }}
             />
           )}
@@ -372,7 +401,7 @@ function ChatPanel({
               exit={{ opacity: 0, y: 4, transition: EXIT_TRANSITION }}
               transition={SPRINGS.ui}
               onClick={scrollToBottom}
-              className="absolute bottom-3 left-1/2 z-dock inline-flex min-h-[44px] min-w-[44px] -translate-x-1/2 cursor-pointer items-center justify-center gap-1 rounded-full bg-surface-3 px-3.5 py-2 text-meta text-fg-1 shadow-e3 lg:min-h-0 lg:min-w-0 lg:px-3 lg:py-1"
+              className="absolute bottom-3 left-1/2 z-dock inline-flex min-h-touch min-w-touch -translate-x-1/2 cursor-pointer items-center justify-center gap-1 rounded-full bg-surface-3 px-3.5 py-2 text-meta text-fg-1 shadow-e3 lg:min-h-0 lg:min-w-0 lg:px-3 lg:py-1"
             >
               <Icon name="arrow-down" className="h-3.5 w-3.5 text-accent" />
               新消息
@@ -383,7 +412,7 @@ function ChatPanel({
 
       <div className="shrink-0 p-3">
         <AnimatePresence>
-          {(isDesktop || mobileOpen) && !hasText && !chatLoading && (
+          {(isDesktop || open) && !hasText && !chatLoading && (isDesktop || !inputFocused) && (
             <motion.div
               initial={{ opacity: 0, y: 4 }}
               animate={{ opacity: 1, y: 0 }}
@@ -395,7 +424,7 @@ function ChatPanel({
                 type="button"
                 onClick={() => onRunQuickAction('summary')}
                 disabled={!hasResult || chatLoading || isEscalating}
-                className="min-h-[44px] cursor-pointer rounded-sm bg-surface-2 px-3 text-ui text-fg-2 transition-colors hover:text-fg-1 active:bg-surface-3 disabled:cursor-not-allowed disabled:opacity-40 lg:min-h-0 lg:bg-transparent lg:px-0 lg:text-fg-3"
+                className="min-h-touch cursor-pointer rounded-sm bg-surface-2 px-3 text-ui text-fg-2 transition-colors hover:text-fg-1 active:bg-surface-3 disabled:cursor-not-allowed disabled:opacity-40 lg:min-h-0 lg:bg-transparent lg:px-0 lg:text-fg-3"
               >
                 总结复习重点
               </button>
@@ -403,7 +432,7 @@ function ChatPanel({
                 type="button"
                 onClick={() => onRunQuickAction('explain')}
                 disabled={!hasResult || chatLoading || isEscalating}
-                className="min-h-[44px] cursor-pointer rounded-sm bg-surface-2 px-3 text-ui text-fg-2 transition-colors hover:text-fg-1 active:bg-surface-3 disabled:cursor-not-allowed disabled:opacity-40 lg:min-h-0 lg:bg-transparent lg:px-0 lg:text-fg-3"
+                className="min-h-touch cursor-pointer rounded-sm bg-surface-2 px-3 text-ui text-fg-2 transition-colors hover:text-fg-1 active:bg-surface-3 disabled:cursor-not-allowed disabled:opacity-40 lg:min-h-0 lg:bg-transparent lg:px-0 lg:text-fg-3"
               >
                 大白话讲概念
               </button>
@@ -411,7 +440,7 @@ function ChatPanel({
                 type="button"
                 onClick={() => onRunQuickAction('quiz')}
                 disabled={!hasResult || chatLoading || isEscalating}
-                className="min-h-[44px] cursor-pointer rounded-sm bg-surface-2 px-3 text-ui text-fg-2 transition-colors hover:text-fg-1 active:bg-surface-3 disabled:cursor-not-allowed disabled:opacity-40 lg:min-h-0 lg:bg-transparent lg:px-0 lg:text-fg-3"
+                className="min-h-touch cursor-pointer rounded-sm bg-surface-2 px-3 text-ui text-fg-2 transition-colors hover:text-fg-1 active:bg-surface-3 disabled:cursor-not-allowed disabled:opacity-40 lg:min-h-0 lg:bg-transparent lg:px-0 lg:text-fg-3"
               >
                 出 1 道自测题
               </button>
@@ -425,8 +454,9 @@ function ChatPanel({
             rows={1}
             value={chatInput}
             onFocus={() => {
+              setInputFocused(true)
               if (!isDesktop) {
-                setMobileOpen(true)
+                setOpen(true)
                 window.requestAnimationFrame(() => {
                   textareaRef.current?.scrollIntoView({ block: 'nearest' })
                   if (nearBottomRef.current && listRef.current) {
@@ -435,6 +465,7 @@ function ChatPanel({
                 })
               }
             }}
+            onBlur={() => setInputFocused(false)}
             onChange={(event) => onChatInputChange(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === 'Enter' && !event.shiftKey) {
@@ -446,26 +477,30 @@ function ChatPanel({
             }}
             placeholder={placeholder}
             disabled={chatLoading || isEscalating}
-            className="dark-scroll max-h-[148px] min-h-[48px] w-full resize-none bg-transparent py-3 pl-3.5 pr-14 text-body text-fg-1 placeholder:text-fg-3 focus:outline-none disabled:opacity-60 lg:min-h-[44px] lg:py-2.5 lg:pr-12"
+            className="dark-scroll max-h-37 min-h-12 w-full resize-none bg-transparent py-3 pl-3.5 pr-14 text-body text-fg-1 placeholder:text-fg-3 focus:outline-none disabled:opacity-60 lg:min-h-touch lg:py-2.5 lg:pr-12"
           />
 
-          <motion.button
+          <button
             type="button"
             aria-label="发送消息"
             disabled={chatLoading || isEscalating || !hasText}
             onClick={onSendChat}
-            animate={{
-              scale: hasText && !chatLoading && !isEscalating ? 1 : 0.94,
-            }}
-            transition={SPRINGS.ui}
-            className={`absolute bottom-1 right-1 flex h-11 w-11 cursor-pointer items-center justify-center rounded-full transition-colors duration-150 active:scale-95 disabled:cursor-not-allowed lg:bottom-1.5 lg:right-1.5 lg:h-8 lg:w-8 ${
+            className={`absolute bottom-1 right-1 flex size-touch cursor-pointer items-center justify-center rounded-full transition-colors duration-150 active:scale-95 disabled:cursor-not-allowed lg:bottom-1.5 lg:right-1.5 lg:h-8 lg:w-8 ${
               hasText && !chatLoading && !isEscalating
                 ? 'bg-accent text-on-accent hover:bg-accent-hover active:bg-accent-press'
                 : 'bg-transparent text-fg-disabled'
             }`}
           >
-            <Icon name="send" />
-          </motion.button>
+            <motion.span
+              animate={{
+                scale: hasText && !chatLoading && !isEscalating ? 1 : 0.94,
+              }}
+              transition={SPRINGS.ui}
+              className="inline-flex items-center justify-center"
+            >
+              <Icon name="send" />
+            </motion.span>
+          </button>
         </div>
       </div>
     </div>
@@ -474,7 +509,7 @@ function ChatPanel({
   if (!isDesktop) {
     return (
       <>
-        {!mobileOpen && (
+        {!open && !hideMobileFab && (
           <motion.button
             type="button"
             aria-label="打开伴读对话"
@@ -483,9 +518,9 @@ function ChatPanel({
             transition={SPRINGS.ui}
             onClick={() => {
               setSeenCount(messages.length)
-              setMobileOpen(true)
+              setOpen(true)
             }}
-            className="fixed right-4 bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-dock flex h-12 w-12 cursor-pointer items-center justify-center rounded-full bg-accent text-on-accent shadow-e3 transition-transform active:scale-95"
+            className="fixed right-4 bottom-[calc(1rem+env(safe-area-inset-bottom))] z-dock flex h-12 w-12 cursor-pointer items-center justify-center rounded-full bg-accent text-on-accent shadow-e3 transition-transform active:scale-95"
           >
             <Icon name="chat" className="h-5 w-5" />
             {hasUnreadMobile && (
@@ -498,7 +533,7 @@ function ChatPanel({
         )}
 
         <AnimatePresence>
-          {mobileOpen && (
+          {open && (
             <div
               className="fixed inset-0 z-drawer"
               role="dialog"
@@ -512,7 +547,7 @@ function ChatPanel({
                 transition={EXIT_TRANSITION}
                 onClick={() => {
                   setSeenCount(messages.length)
-                  setMobileOpen(false)
+                  setOpen(false)
                 }}
                 className="modal-scrim fixed inset-0"
                 aria-hidden="true"

@@ -37,10 +37,10 @@ export default function ColdStartOverlay({
 
   return (
     <main className="workspace-backdrop flex min-h-[100dvh] w-full flex-col pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] text-fg-1">
-      {/* 与真实 TopBar 等高（56px）的深色石墨顶栏轮廓，消除首屏布局跳动 */}
+      {/* 与真实 TopBar 等高（移动 48px / 桌面 56px）的深色石墨顶栏轮廓，消除首屏布局跳动 */}
       <header
         aria-hidden="true"
-        className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-line-subtle bg-canvas px-3 lg:px-4"
+        className="flex h-bar-compact shrink-0 items-center justify-between gap-2 border-b border-line-subtle bg-canvas px-3 lg:h-bar lg:px-4"
       >
         <div className="flex min-w-0 items-center gap-2.5">
           <div className="chalk-skeleton-bar hidden h-7 w-7 rounded-sm lg:block" />
@@ -50,7 +50,7 @@ export default function ColdStartOverlay({
         <div className="flex shrink-0 items-center gap-1.5">
           <div className="chalk-skeleton-bar h-7 w-7 rounded-sm" />
           <div className="chalk-skeleton-bar h-7 w-7 rounded-sm" />
-          <div className="chalk-skeleton-bar h-7 w-7 rounded-sm" />
+          <div className="chalk-skeleton-bar hidden h-7 w-7 rounded-sm lg:block" />
         </div>
       </header>
 
@@ -61,31 +61,35 @@ export default function ColdStartOverlay({
             aria-live="polite"
             aria-busy="true"
             aria-label="正在初始化工作台"
-            className="stage-frame w-full max-w-3xl rounded-lg border border-line-subtle bg-stage p-5 shadow-e2 sm:p-8"
+            className="stage-frame w-full max-w-5xl rounded-lg border border-line-subtle bg-stage p-6 shadow-e2 sm:p-8"
           >
             <div className="space-y-3">
               <div className="chalk-skeleton-bar h-6 w-44" />
-              <div className="chalk-skeleton-bar h-3.5 w-[78%]" />
+              <div className="chalk-skeleton-bar h-3.5 w-[72%]" />
             </div>
 
-            <div className="mt-6 grid gap-3 sm:grid-cols-2">
-              <div className="space-y-2.5 rounded-md border border-line-subtle bg-surface-1 p-4">
-                <div className="chalk-skeleton-bar h-3.5 w-24" />
-                <div className="chalk-skeleton-bar h-3 w-[88%]" />
-                <div className="chalk-skeleton-bar h-3 w-[64%]" />
+            <div className="mt-6 rounded-md border border-line-subtle bg-surface-1 p-4 sm:p-5">
+              <div className="flex items-center gap-3">
+                <div className="chalk-skeleton-bar size-touch shrink-0 rounded-md" />
+                <div className="min-w-0 flex-1 space-y-2">
+                  <div className="chalk-skeleton-bar h-4 w-32" />
+                  <div className="chalk-skeleton-bar h-3 w-[68%]" />
+                </div>
               </div>
-              <div className="space-y-2.5 rounded-md border border-line-subtle bg-surface-1 p-4">
-                <div className="chalk-skeleton-bar h-3.5 w-28" />
-                <div className="chalk-skeleton-bar h-3 w-[82%]" />
-                <div className="chalk-skeleton-bar h-3 w-[56%]" />
-              </div>
+              <div className="chalk-skeleton-bar mt-4 h-11 w-full rounded-sm" />
             </div>
 
             <div className="mt-6 space-y-2.5">
-              <div className="chalk-skeleton-bar h-3.5 w-32" />
-              <div className="rounded-md border border-line-subtle bg-surface-1 p-4 space-y-3">
-                <div className="chalk-skeleton-bar h-3.5 w-[62%]" />
-                <div className="chalk-skeleton-bar h-3.5 w-[48%]" />
+              <div className="chalk-skeleton-bar h-3.5 w-28" />
+              <div className="divide-y divide-line-subtle rounded-md border border-line-subtle bg-surface-1">
+                <div className="space-y-2 p-4">
+                  <div className="chalk-skeleton-bar h-3.5 w-[64%]" />
+                  <div className="chalk-skeleton-bar h-3 w-[42%]" />
+                </div>
+                <div className="space-y-2 p-4">
+                  <div className="chalk-skeleton-bar h-3.5 w-[54%]" />
+                  <div className="chalk-skeleton-bar h-3 w-[36%]" />
+                </div>
               </div>
             </div>
           </section>
@@ -98,7 +102,7 @@ export default function ColdStartOverlay({
             className="stage-frame stage-frame-active w-full max-w-md rounded-lg border border-line-subtle bg-stage p-6 shadow-e2 sm:p-8"
           >
             <div className="flex items-center gap-3.5">
-              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-md bg-accent-soft text-accent">
+              <div className="flex size-touch shrink-0 items-center justify-center rounded-md bg-accent-soft text-accent">
                 <Icon name="refresh" className="h-5 w-5" />
               </div>
               <div className="min-w-0 flex-1">
@@ -159,7 +163,7 @@ export default function ColdStartOverlay({
                 size="md"
                 onClick={onRetryNow}
                 data-testid="cold-start-retry-btn"
-                className="min-h-[44px] w-full sm:w-auto lg:min-h-[44px]"
+                className="min-h-touch w-full sm:w-auto"
               >
                 <Icon name="refresh" />
                 立即重试

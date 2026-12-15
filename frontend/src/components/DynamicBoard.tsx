@@ -525,7 +525,7 @@ class BoardErrorBoundary extends Component<
   render() {
     if (this.state.hasError) {
       return (
-        <div className="min-h-[440px] space-y-2.5 bg-stage p-6 text-body text-fg-2 lg:min-h-[500px]">
+        <div className="min-h-110 space-y-2.5 bg-stage p-6 text-body text-fg-2 lg:min-h-125">
           <div className="mb-3 inline-flex items-center gap-2 rounded-sm border border-accent/30 bg-accent-soft px-3 py-1.5 text-meta text-accent">
             板书组件出现渲染异常，已自动切换为纯文本展示
           </div>
@@ -711,7 +711,7 @@ function DynamicBoard({
               </span>
             )}
             {focusLabel && (
-              <span className="max-w-[220px] truncate rounded-xs bg-surface-3 px-2 py-0.5 text-meta text-fg-2">
+              <span className="max-w-55 truncate rounded-xs bg-surface-3 px-2 py-0.5 text-meta text-fg-2">
                 {focusLabel}
               </span>
             )}
@@ -724,7 +724,7 @@ function DynamicBoard({
 
       <BoardErrorBoundary plainLines={validation.plainLines}>
         {effectiveFallbackReason ? (
-          <div className={`dark-scroll overflow-y-auto bg-transparent p-8 ${heightClass}`}>
+          <div className={`dark-scroll overflow-y-auto bg-transparent p-4 lg:p-8 ${heightClass}`}>
             <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-sm bg-surface-2 px-4 py-2 text-meta text-fg-2">
               <span>
                 板书 HTML 渲染容错触发（{effectiveFallbackReason}
@@ -737,7 +737,7 @@ function DynamicBoard({
                     setFallbackState(null)
                     setRetrySeed((prev) => prev + 1)
                   }}
-                  className="inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-xs bg-surface-3 px-3 py-1 text-meta text-accent transition hover:text-fg-1 lg:min-h-0 lg:min-w-0 lg:px-2.5 lg:py-0.5"
+                  className="inline-flex min-h-touch min-w-touch cursor-pointer items-center justify-center rounded-xs bg-surface-3 px-3 py-1 text-meta text-accent transition hover:text-fg-1 lg:min-h-0 lg:min-w-0 lg:px-2.5 lg:py-0.5"
                 >
                   重试渲染
                 </button>

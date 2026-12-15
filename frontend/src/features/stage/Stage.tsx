@@ -98,6 +98,8 @@ export interface StageProps {
   dimmedByDrawer?: boolean
   authRequired?: boolean
   onLock?: () => void
+  onOpenCompanion?: () => void
+  companionUnread?: boolean
 }
 
 interface BoardSnapshot {
@@ -179,6 +181,8 @@ function Stage({
   dimmedByDrawer = false,
   authRequired = false,
   onLock,
+  onOpenCompanion,
+  companionUnread = false,
 }: StageProps) {
   const boardIsActive =
     liveState === 'playing' ||
@@ -385,7 +389,7 @@ function Stage({
         boardIsActive ? 'stage-frame-active' : ''
       } ${dimmedByDrawer ? 'opacity-70' : 'opacity-100'}`}
     >
-      <div className="relative mx-auto flex min-h-0 w-full max-w-[1440px] flex-1 flex-col">
+      <div className="relative mx-auto flex min-h-0 w-full max-w-360 flex-1 flex-col">
         <StageMeta
           subject={subject}
           liveIndex={liveIndex}
@@ -400,7 +404,7 @@ function Stage({
           onSaveBoard={onSaveBoard}
         />
 
-        <div className="relative min-h-0 flex-1 overflow-hidden lg:min-h-[360px]">
+        <div className="relative min-h-0 flex-1 overflow-hidden lg:min-h-90">
           <motion.div
             animate={{
               opacity: boardDimmed ? 0.4 : 1,
@@ -617,6 +621,14 @@ function Stage({
           onChangeTtsSpeed={onChangeTtsSpeed}
           authRequired={authRequired}
           onLock={onLock}
+          canFavorite={canFavorite}
+          favoriteSaved={favoriteSaved}
+          isEscalating={isEscalating}
+          onSaveBoard={onSaveBoard}
+          focusLabel={liveFocus}
+          pptPage={activeLiveSegment?.ppt_page}
+          onOpenCompanion={onOpenCompanion}
+          companionUnread={companionUnread}
         />
       </div>
     </div>

@@ -30,7 +30,11 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(
     ref,
   ) => {
     const sizeClass =
-      size === 'sm' ? 'h-11 w-11 lg:h-7 lg:w-7' : 'h-11 w-11 lg:h-8 lg:w-8'
+      size === 'sm' ? 'size-touch lg:h-7 lg:w-7' : 'size-touch lg:h-8 lg:w-8'
+    const positionClass = /\b(?:absolute|fixed|sticky)\b/.test(className)
+      ? ''
+      : 'relative'
+    const displayClass = /\bhidden\b/.test(className) ? '' : 'inline-flex'
     const toneClass = active
       ? 'text-accent bg-accent-soft active:scale-95'
       : 'text-fg-2 hover:bg-surface-3 hover:text-fg-1 active:bg-surface-3 active:text-fg-1 active:scale-95'
@@ -40,7 +44,7 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(
         ref={ref}
         type={type}
         aria-label={label}
-        className={`relative inline-flex shrink-0 cursor-pointer items-center justify-center rounded-full transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-accent/60 focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-40 ${sizeClass} ${toneClass} ${className}`.trim()}
+        className={`${positionClass} ${displayClass} shrink-0 cursor-pointer items-center justify-center rounded-full transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-accent/60 focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-40 ${sizeClass} ${toneClass} ${className}`.trim()}
         {...rest}
       >
         <Icon name={icon} />

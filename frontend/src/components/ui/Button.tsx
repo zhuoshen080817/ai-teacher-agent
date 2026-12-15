@@ -25,9 +25,9 @@ const VARIANT_CLASSES: Record<ButtonVariant, string> = {
 }
 
 const SIZE_CLASSES: Record<ButtonSize, string> = {
-  sm: 'min-h-[44px] min-w-[44px] lg:min-h-0 lg:min-w-0 lg:h-7 px-3 lg:px-2.5 text-meta gap-1.5',
-  md: 'min-h-[44px] min-w-[44px] lg:min-h-0 lg:min-w-0 lg:h-9 px-4 text-ui gap-2',
-  lg: 'min-h-[44px] min-w-[44px] h-11 px-5 text-body gap-2',
+  sm: 'min-h-touch min-w-touch lg:min-h-0 lg:min-w-0 lg:h-7 px-3 lg:px-2.5 text-meta gap-1.5',
+  md: 'min-h-touch min-w-touch lg:min-h-0 lg:min-w-0 lg:h-9 px-4 text-ui gap-2',
+  lg: 'min-h-touch min-w-touch h-11 px-5 text-body gap-2',
 }
 
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(

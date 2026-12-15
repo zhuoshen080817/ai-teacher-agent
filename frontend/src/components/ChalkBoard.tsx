@@ -73,11 +73,11 @@ function ChalkBoard({
       <div
         ref={boardScrollRef}
         className={`dark-scroll overflow-x-hidden overflow-y-auto bg-transparent ${
-          fill ? 'flex-1 px-4 py-4 lg:px-8 lg:py-6' : 'min-h-[240px] max-h-[420px] p-4 lg:p-6'
+          fill ? 'flex-1 px-4 py-4 lg:px-8 lg:py-6' : 'min-h-60 max-h-105 p-4 lg:p-6'
         }`}
       >
         {visibleBeats.length === 0 ? (
-          <div className="flex h-full min-h-[200px] items-center justify-center text-center">
+          <div className="flex h-full min-h-50 items-center justify-center text-center">
             <p className="text-ui text-fg-3">
               黑板已擦净，听到关键词即刻落笔
             </p>
@@ -115,7 +115,7 @@ function ChalkBoard({
                       initial={{ scaleY: 0 }}
                       animate={{ scaleY: 1 }}
                       transition={SPRINGS.chalk}
-                      className="absolute bottom-0 left-0 top-0 w-[2px] origin-top rounded-full bg-accent"
+                      className="absolute bottom-0 left-0 top-0 w-0.5 origin-top rounded-full bg-accent"
                     />
                   )}
 

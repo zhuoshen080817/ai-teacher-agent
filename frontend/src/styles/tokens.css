@@ -68,6 +68,17 @@
   --text-display--line-height: 2.125rem;
   --text-display--letter-spacing: -0.01em;
 
+  /* 尺寸与热区 */
+  --spacing-touch: 2.75rem;        /* 44px 移动端最小热区 */
+  --spacing-bar: 3.5rem;           /* 56px 桌面顶栏 / 移动底坞 */
+  --spacing-bar-compact: 3rem;     /* 48px 移动端顶栏 */
+  --spacing-rec-main: 4.5rem;      /* 72px 录音主控键 */
+  --spacing-rec-side: 3.5rem;      /* 56px 录音侧控键 */
+  /* 字阶：录音计时 */
+  --text-timer: 2.75rem;
+  --text-timer--line-height: 3.25rem;
+  --text-timer--letter-spacing: -0.02em;
+
   /* CSS 回退缓动曲线 */
   --ease-snappy: cubic-bezier(0.2, 0.9, 0.3, 1);
   --ease-press: cubic-bezier(0.34, 1.56, 0.64, 1);
@@ -253,6 +264,30 @@
   animation: dot-breathe 1.2s ease-in-out infinite;
 }
 
+.rec-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-full);
+  background: var(--color-danger);
+  will-change: opacity;
+  animation: dot-breathe 1.6s ease-in-out infinite;
+}
+
+.rec-dot-paused {
+  animation: none;
+  background: var(--color-fg-3);
+}
+
+.sheet-handle {
+  display: block;
+  width: 40px;
+  height: 4px;
+  margin: 0 auto;
+  border-radius: var(--radius-full);
+  background: var(--color-line-strong);
+}
+
 @keyframes quiz-shake {
   0%,
   100% {
@@ -304,6 +339,7 @@
   .chalk-skeleton-bar,
   .shimmer-text,
   .breathe-dot,
+  .rec-dot,
   .quiz-shake,
   .caption-fade,
   .chalk-beat-in,
@@ -330,6 +366,10 @@
 
   .breathe-dot {
     opacity: 0.72;
+  }
+
+  .rec-dot {
+    opacity: 0.85;
   }
 
   .voice-wave-bar {

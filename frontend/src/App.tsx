@@ -13,6 +13,7 @@ import { motion } from 'motion/react'
 import {
   DrawerSuspenseFallback,
   Icon,
+  IconButton,
   ModalSuspenseFallback,
   Toast,
 } from './components/ui'
@@ -854,6 +855,8 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
   const [historyLoading, setHistoryLoading] = useState(true)
   const [historyError, setHistoryError] = useState('')
   const [companionCollapsed, setCompanionCollapsed] = useState(false)
+  const [companionMobileOpen, setCompanionMobileOpen] = useState(false)
+  const [companionUnread, setCompanionUnread] = useState(false)
   const [toastMessage, setToastMessage] = useState<{
     text: string
     tone: 'ok' | 'warn'
@@ -4134,6 +4137,10 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
   const stableStartClass = useStableCallback(startClass)
   const stableStopClass = useStableCallback(stopClass)
   const stableChangeTtsSpeed = useStableCallback(changeTtsSpeed)
+  const handleOpenCompanionMobile = useCallback(
+    () => setCompanionMobileOpen(true),
+    [],
+  )
 
   return (
     <main className="workspace-backdrop flex h-[100dvh] flex-col overflow-hidden pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] text-fg-1">
@@ -4185,6 +4192,10 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
           onRunQuickAction={stableRunQuickAction}
           isLiveActive={isLiveActive}
           isFocusDimmed={isFocusDimmed}
+          mobileOpen={companionMobileOpen}
+          onMobileOpenChange={setCompanionMobileOpen}
+          hideMobileFab={phase === 'completed'}
+          onUnreadChange={setCompanionUnread}
         />
 
         <section
@@ -4198,7 +4209,7 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
             className={
               phase === 'completed'
                 ? 'flex min-h-0 flex-1 flex-col'
-                : 'mx-auto w-full max-w-5xl px-4 py-6 lg:px-6 lg:py-8'
+                : 'mx-auto w-full max-w-5xl px-4 pt-4 pb-28 lg:px-6 lg:py-8'
             }
           >
 
@@ -4206,8 +4217,10 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
               <motion.div
                 animate={{ scale: dragTarget ? 1.01 : 1 }}
                 transition={SPRINGS.ui}
-                className={`rounded-lg border border-dashed bg-stage p-4 shadow-e2 transition-colors sm:p-6 ${
-                  dragTarget ? 'border-accent/50' : 'border-line'
+                className={`rounded-lg border border-line-subtle bg-stage p-4 shadow-e2 transition-colors sm:p-6 ${
+                  dragTarget
+                    ? 'outline-2 outline-dashed outline-accent/50 outline-offset-2'
+                    : ''
                 }`}
                 onDragOver={(event) => event.preventDefault()}
                 onDrop={(event) => event.preventDefault()}
@@ -4215,14 +4228,14 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
                 <div className="flex flex-wrap items-end justify-between gap-4">
                   <div>
                     <h1 className="text-display font-semibold text-fg-1">
-                      上传课堂资料
+                      开始一节新课
                     </h1>
                     <p className="mt-1 text-body text-fg-2">
-                      上传课堂录音（可选配 PPT 与板书图片），自动提炼笔记并进入 1 对 1 动态课堂。
+                      现场直录或导入录音，可叠加 PPT/PDF 与板书照片，自动生成 1 对 1 动态课堂。
                     </p>
                   </div>
-                  <div className="flex flex-wrap items-center gap-2 text-meta text-fg-3">
-                    <span>① 拖入资料</span>
+                  <div className="hidden flex-wrap items-center gap-2 text-meta text-fg-3 lg:flex">
+                    <span>① 录制或导入</span>
                     <span aria-hidden="true">→</span>
                     <span>② 提炼笔记与节拍</span>
                     <span aria-hidden="true">→</span>
@@ -4230,44 +4243,7 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
                   </div>
                 </div>
 
-                <div className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-3">
-                  <label
-                    htmlFor="ppt-upload"
-                    onDragEnter={(event) => handleUploadDragOver(event, 'ppt')}
-                    onDragOver={(event) => handleUploadDragOver(event, 'ppt')}
-                    onDragLeave={(event) => handleUploadDragLeave(event, 'ppt')}
-                    onDrop={(event) => handleUploadDrop(event, 'ppt')}
-                    className={`flex cursor-pointer items-center gap-3 rounded-md border px-4 py-3 transition-colors ${
-                      dragTarget === 'ppt'
-                        ? 'border-accent/50 bg-surface-3'
-                        : 'border-line-subtle bg-surface-2 hover:border-line hover:bg-surface-3'
-                    } ${
-                      phase === 'uploading'
-                        ? 'pointer-events-none opacity-60'
-                        : ''
-                    }`}
-                  >
-                    <input
-                      id="ppt-upload"
-                      type="file"
-                      accept=".pptx,.pdf,application/pdf,application/vnd.openxmlformats-officedocument.presentationml.presentation"
-                      className="hidden"
-                      onChange={(event) => {
-                        handlePptFile(event.target.files?.[0])
-                        event.target.value = ''
-                      }}
-                    />
-                    <Icon name="file" className="h-5 w-5 text-fg-2" />
-                    <div className="min-w-0">
-                      <p className="text-body font-medium text-fg-1">
-                        上传 PPT / PDF 课件
-                      </p>
-                      <p className="mt-0.5 truncate text-meta text-fg-3">
-                        {selectedPpt ? selectedPpt.name : '可选 · .pptx / .pdf · 支持直接拖拽'}
-                      </p>
-                    </div>
-                  </label>
-
+                <div className="mt-6 flex flex-col lg:grid lg:grid-cols-3 lg:gap-3">
                   <label
                     htmlFor="audio-upload"
                     onDragEnter={(event) =>
@@ -4280,7 +4256,7 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
                       handleUploadDragLeave(event, 'audio')
                     }
                     onDrop={(event) => handleUploadDrop(event, 'audio')}
-                    className={`flex cursor-pointer items-center gap-3 rounded-md border px-4 py-3 transition-colors ${
+                    className={`flex min-h-touch cursor-pointer items-center gap-3 rounded-md border px-4 py-3 transition-colors active:bg-surface-3 lg:order-2 ${
                       dragTarget === 'audio'
                         ? 'border-accent/50 bg-surface-3'
                         : 'border-line-subtle bg-surface-2 hover:border-line hover:bg-surface-3'
@@ -4304,61 +4280,113 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
                     <Icon name="upload" className="h-5 w-5 text-fg-2" />
                     <div className="min-w-0">
                       <p className="text-body font-medium text-fg-1">
-                        上传课堂录音
+                        导入录音文件
                       </p>
                       <p className="mt-0.5 truncate text-meta text-fg-3">
                         {selectedFiles.length > 0
                           ? `已选择 ${selectedFiles.length} 个音频`
-                          : `常见音频格式（自动转 16kHz MP3）· ≤ ${MAX_UPLOAD_SIZE_LABEL}`}
+                          : `已有录音？常见格式 ≤ ${MAX_UPLOAD_SIZE_LABEL}`}
                       </p>
                     </div>
                   </label>
 
-                  <label
-                    htmlFor="image-upload"
-                    onDragEnter={(event) =>
-                      handleUploadDragOver(event, 'image')
-                    }
-                    onDragOver={(event) =>
-                      handleUploadDragOver(event, 'image')
-                    }
-                    onDragLeave={(event) =>
-                      handleUploadDragLeave(event, 'image')
-                    }
-                    onDrop={(event) => handleUploadDrop(event, 'image')}
-                    className={`flex cursor-pointer items-center gap-3 rounded-md border px-4 py-3 transition-colors ${
-                      dragTarget === 'image'
-                        ? 'border-accent/50 bg-surface-3'
-                        : 'border-line-subtle bg-surface-2 hover:border-line hover:bg-surface-3'
-                    } ${
-                      phase === 'uploading'
-                        ? 'pointer-events-none opacity-60'
-                        : ''
-                    }`}
-                  >
-                    <input
-                      id="image-upload"
-                      type="file"
-                      multiple
-                      accept=".jpg,.jpeg,.png,.webp,.bmp,.gif,image/*"
-                      className="hidden"
-                      onChange={(event) => {
-                        handleImageFiles(event.target.files)
-                        event.target.value = ''
-                      }}
-                    />
-                    <Icon name="image" className="h-5 w-5 text-fg-2" />
-                    <div className="min-w-0">
-                      <p className="text-body font-medium text-fg-1">
-                        上传补充图片
-                      </p>
-                      <p className="mt-0.5 truncate text-meta text-fg-3">
-                        {selectedImages.length > 0
-                          ? `已选择 ${selectedImages.length} 张图片`
-                          : '可选 · 拍黑板 / 练习题 ≤ 20MB'}
-                      </p>
-                    </div>
-                  </label>
+                  <p className="mt-4 text-meta text-fg-3 lg:hidden">可选资料</p>
+
+                  <div className="mt-2 grid grid-cols-2 gap-2 lg:contents">
+                    <label
+                      htmlFor="ppt-upload"
+                      onDragEnter={(event) => handleUploadDragOver(event, 'ppt')}
+                      onDragOver={(event) => handleUploadDragOver(event, 'ppt')}
+                      onDragLeave={(event) => handleUploadDragLeave(event, 'ppt')}
+                      onDrop={(event) => handleUploadDrop(event, 'ppt')}
+                      className={`flex min-h-touch cursor-pointer items-center gap-2.5 rounded-md border px-3 py-2.5 transition-colors active:bg-surface-3 lg:order-1 lg:gap-3 lg:px-4 lg:py-3 ${
+                        dragTarget === 'ppt'
+                          ? 'border-accent/50 bg-surface-3'
+                          : 'border-line-subtle bg-surface-2 hover:border-line hover:bg-surface-3'
+                      } ${
+                        phase === 'uploading'
+                          ? 'pointer-events-none opacity-60'
+                          : ''
+                      }`}
+                    >
+                      <input
+                        id="ppt-upload"
+                        type="file"
+                        accept=".pptx,.pdf,application/pdf,application/vnd.openxmlformats-officedocument.presentationml.presentation"
+                        className="hidden"
+                        onChange={(event) => {
+                          handlePptFile(event.target.files?.[0])
+                          event.target.value = ''
+                        }}
+                      />
+                      <Icon name="file" className="h-5 w-5 text-fg-2" />
+                      <div className="min-w-0">
+                        <p className="truncate text-ui font-medium text-fg-1 lg:text-body">
+                          <span className="lg:hidden">PPT / PDF</span>
+                          <span className="hidden lg:inline">上传 PPT / PDF 课件</span>
+                        </p>
+                        <p className="mt-0.5 truncate text-meta text-fg-3">
+                          {selectedPpt ? (
+                            selectedPpt.name
+                          ) : (
+                            <>
+                              <span className="lg:hidden">可选 · .pptx / .pdf</span>
+                              <span className="hidden lg:inline">
+                                可选 · .pptx / .pdf · 支持拖拽
+                              </span>
+                            </>
+                          )}
+                        </p>
+                      </div>
+                    </label>
+
+                    <label
+                      htmlFor="image-upload"
+                      onDragEnter={(event) =>
+                        handleUploadDragOver(event, 'image')
+                      }
+                      onDragOver={(event) =>
+                        handleUploadDragOver(event, 'image')
+                      }
+                      onDragLeave={(event) =>
+                        handleUploadDragLeave(event, 'image')
+                      }
+                      onDrop={(event) => handleUploadDrop(event, 'image')}
+                      className={`flex min-h-touch cursor-pointer items-center gap-2.5 rounded-md border px-3 py-2.5 transition-colors active:bg-surface-3 lg:order-3 lg:gap-3 lg:px-4 lg:py-3 ${
+                        dragTarget === 'image'
+                          ? 'border-accent/50 bg-surface-3'
+                          : 'border-line-subtle bg-surface-2 hover:border-line hover:bg-surface-3'
+                      } ${
+                        phase === 'uploading'
+                          ? 'pointer-events-none opacity-60'
+                          : ''
+                      }`}
+                    >
+                      <input
+                        id="image-upload"
+                        type="file"
+                        multiple
+                        accept=".jpg,.jpeg,.png,.webp,.bmp,.gif,image/*"
+                        className="hidden"
+                        onChange={(event) => {
+                          handleImageFiles(event.target.files)
+                          event.target.value = ''
+                        }}
+                      />
+                      <Icon name="image" className="h-5 w-5 text-fg-2" />
+                      <div className="min-w-0">
+                        <p className="truncate text-ui font-medium text-fg-1 lg:text-body">
+                          <span className="lg:hidden">板书图片</span>
+                          <span className="hidden lg:inline">上传补充图片</span>
+                        </p>
+                        <p className="mt-0.5 truncate text-meta text-fg-3">
+                          {selectedImages.length > 0
+                            ? `已选择 ${selectedImages.length} 张图片`
+                            : '可选 · 拍黑板 / 练习题 ≤ 20MB'}
+                        </p>
+                      </div>
+                    </label>
+                  </div>
                 </div>
 
                 {selectedPpt && (
@@ -4372,7 +4400,7 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
                         setSelectedPpt(null)
                         setPptTaskId(null)
                       }}
-                      className="inline-flex min-h-[44px] min-w-[44px] shrink-0 cursor-pointer items-center justify-center rounded-xs px-2 text-meta text-fg-3 transition-colors hover:text-danger active:bg-surface-3 lg:min-h-0 lg:min-w-0 lg:px-0"
+                      className="inline-flex min-h-touch min-w-touch shrink-0 cursor-pointer items-center justify-center rounded-xs px-2 text-meta text-fg-3 transition-colors hover:text-danger active:bg-surface-3 lg:min-h-0 lg:min-w-0 lg:px-0"
                     >
                       移除
                     </button>
@@ -4388,7 +4416,7 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
                       <button
                         type="button"
                         onClick={clearSelectedImages}
-                        className="inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-xs px-2 text-meta text-fg-3 transition-colors hover:text-danger active:bg-surface-2 lg:min-h-0 lg:min-w-0 lg:px-0"
+                        className="inline-flex min-h-touch min-w-touch cursor-pointer items-center justify-center rounded-xs px-2 text-meta text-fg-3 transition-colors hover:text-danger active:bg-surface-2 lg:min-h-0 lg:min-w-0 lg:px-0"
                       >
                         清空
                       </button>
@@ -4409,7 +4437,7 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
                             type="button"
                             onClick={() => removeImage(item.key)}
                             aria-label={`移除图片 ${item.file.name}`}
-                            className="absolute right-0.5 top-0.5 flex h-9 w-9 cursor-pointer items-center justify-center rounded-full bg-surface-1/90 text-body text-fg-1 opacity-100 transition-opacity lg:right-1 lg:top-1 lg:h-5 lg:w-5 lg:bg-surface-1 lg:text-meta lg:opacity-0 lg:group-hover:opacity-100"
+                            className="absolute right-0.5 top-0.5 flex size-touch cursor-pointer items-center justify-center rounded-full bg-surface-1/90 text-body text-fg-1 opacity-100 transition-opacity lg:right-1 lg:top-1 lg:h-5 lg:w-5 lg:bg-surface-1 lg:text-meta lg:opacity-0 lg:group-hover:opacity-100"
                           >
                             ×
                           </button>
@@ -4456,7 +4484,7 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
                               type="button"
                               onClick={() => removeAudioFile(index)}
                               aria-label={`移除 ${file.name}`}
-                              className="flex h-11 w-11 cursor-pointer items-center justify-center rounded-full text-fg-3 transition-colors hover:bg-danger-soft hover:text-danger active:bg-danger-soft lg:h-5 lg:w-5"
+                              className="flex size-touch cursor-pointer items-center justify-center rounded-full text-fg-3 transition-colors hover:bg-danger-soft hover:text-danger active:bg-danger-soft lg:h-5 lg:w-5"
                             >
                               ×
                             </button>
@@ -4471,7 +4499,7 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
                   type="button"
                   onClick={() => void uploadFiles()}
                   disabled={!canStart}
-                  className="mt-5 flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-sm bg-accent px-5 text-ui font-semibold text-on-accent transition-colors hover:bg-accent-hover active:bg-accent-press disabled:cursor-not-allowed disabled:bg-surface-2 disabled:text-fg-disabled"
+                  className="mt-5 flex h-12 w-full cursor-pointer items-center justify-center gap-2 rounded-sm bg-accent px-5 text-ui font-semibold text-on-accent transition-colors hover:bg-accent-hover active:bg-accent-press disabled:cursor-not-allowed disabled:bg-surface-2 disabled:text-fg-disabled lg:h-11"
                 >
                   {phase === 'uploading'
                     ? `正在上传${selectedPpt ? '课件、' : ''}${
@@ -4479,7 +4507,9 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
                       } ${selectedFiles.length} 个音频${
                         uploadProgress ? ` · ${uploadPercent}%` : '…'
                       }`
-                    : '开始整理'}
+                    : selectedFiles.length === 0
+                      ? '先录制或导入录音'
+                      : '生成课程'}
                 </button>
 
                 {phase === 'uploading' && (
@@ -4551,7 +4581,7 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
                                 }`
                               : '等待浏览器开始传输…'}
                       </span>
-                      <span>4 路分片并行上传</span>
+                      <span className="hidden sm:inline">4 路分片并行上传</span>
                     </div>
                   </div>
                 )}
@@ -4565,13 +4595,13 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
             )}
 
             {phase === 'processing' && (
-              <div className="rounded-lg bg-stage px-8 py-8 shadow-e2">
+              <div className="rounded-lg bg-stage px-5 py-6 shadow-e2 lg:px-8 lg:py-8">
                 <div className="flex flex-wrap items-end justify-between gap-4">
                   <div className="min-w-0">
                     <h2 className="text-subtitle font-medium text-fg-1">
                       AI 正在整理你的课堂
                     </h2>
-                    <p className="mt-1.5 min-h-[22px] text-body text-fg-2">
+                    <p className="mt-1.5 min-h-5.5 text-body text-fg-2">
                       {processingMessage || '正在准备处理…'}
                     </p>
                   </div>
@@ -4607,7 +4637,7 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
                     type="button"
                     onClick={() => void cancelProcessingTask()}
                     disabled={cancellingTask}
-                    className="inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-xs px-2 text-ui text-fg-3 transition-colors hover:text-danger active:bg-danger-soft disabled:cursor-not-allowed disabled:opacity-45 lg:min-h-0 lg:min-w-0 lg:px-0"
+                    className="inline-flex min-h-touch min-w-touch cursor-pointer items-center justify-center rounded-xs px-2 text-ui text-fg-3 transition-colors hover:text-danger active:bg-danger-soft disabled:cursor-not-allowed disabled:opacity-45 lg:min-h-0 lg:min-w-0 lg:px-0"
                   >
                     {cancellingTask ? '正在取消…' : '取消任务'}
                   </button>
@@ -4685,6 +4715,8 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
                   dimmedByDrawer={notesDrawerOpen}
                   authRequired={authRequired}
                   onLock={onLock}
+                  onOpenCompanion={handleOpenCompanionMobile}
+                  companionUnread={companionUnread}
                 />
 
                 {(notesDrawerMounted || notesDrawerOpen) && (
@@ -4718,7 +4750,7 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
 
             {phase === 'failed' && (
               <div>
-                <div className="rounded-lg border border-danger/30 bg-danger-soft p-6">
+                <div className="rounded-lg border border-danger/30 bg-danger-soft p-5 lg:p-6">
                   <div className="flex items-center gap-2 text-danger">
                     <Icon name="alert" className="h-5 w-5" />
                     <span className="text-body font-semibold">处理失败</span>
@@ -4736,13 +4768,13 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
                   )}
                 </div>
 
-                <div className="mt-4 flex flex-wrap items-center gap-3">
+                <div className="mt-4 grid grid-cols-1 gap-3 sm:flex sm:flex-wrap">
                   {taskId !== null && taskId > 0 && (
                     <button
                       type="button"
                       onClick={() => void retryFailedTask(taskId)}
                       disabled={retryingTaskId === taskId}
-                      className="min-h-[44px] cursor-pointer rounded-sm bg-accent px-5 py-2.5 text-ui font-semibold text-on-accent transition-colors hover:bg-accent-hover active:bg-accent-press disabled:opacity-45"
+                      className="min-h-touch cursor-pointer rounded-sm bg-accent px-5 py-2.5 text-ui font-semibold text-on-accent transition-colors hover:bg-accent-hover active:bg-accent-press disabled:opacity-45"
                     >
                       {retryingTaskId === taskId
                         ? '正在恢复断点…'
@@ -4752,7 +4784,7 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
                   <button
                     type="button"
                     onClick={resetFlow}
-                    className="min-h-[44px] cursor-pointer rounded-sm bg-surface-2 px-5 py-2.5 text-ui font-medium text-fg-1 shadow-e1 transition-colors hover:bg-surface-3 active:bg-surface-3"
+                    className="min-h-touch cursor-pointer rounded-sm bg-surface-2 px-5 py-2.5 text-ui font-medium text-fg-1 shadow-e1 transition-colors hover:bg-surface-3 active:bg-surface-3"
                   >
                     重新上传
                   </button>
@@ -4768,7 +4800,7 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
                       历史记录
                     </h2>
                     <p className="mt-0.5 text-meta text-fg-3">
-                      最近 20 条任务，点击可继续学习
+                      最近 20 节课，点击继续学习
                     </p>
                   </div>
 
@@ -4778,18 +4810,17 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
                       onMouseEnter={prefetchFavorites}
                       onFocus={prefetchFavorites}
                       onClick={() => void openFavorites('favorites')}
-                      className="inline-flex min-h-[44px] min-w-[44px] shrink-0 cursor-pointer items-center justify-center rounded-sm bg-surface-2 px-3 py-1.5 text-meta font-medium text-fg-2 shadow-e1 transition-colors hover:bg-surface-3 hover:text-fg-1 active:bg-surface-3 lg:min-h-0 lg:min-w-0"
+                      className="inline-flex min-h-touch min-w-touch shrink-0 cursor-pointer items-center justify-center rounded-sm bg-surface-2 px-3 py-1.5 text-meta font-medium text-fg-2 shadow-e1 transition-colors hover:bg-surface-3 hover:text-fg-1 active:bg-surface-3 lg:hidden"
                     >
                       我的收藏夹
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => void loadHistory()}
+                    <IconButton
+                      icon="refresh"
+                      label="刷新历史记录"
+                      tooltip="刷新历史记录"
                       disabled={historyLoading}
-                      className="inline-flex min-h-[44px] min-w-[44px] shrink-0 cursor-pointer items-center justify-center rounded-sm bg-surface-2 px-3 py-1.5 text-meta font-medium text-fg-2 shadow-e1 transition-colors hover:bg-surface-3 hover:text-fg-1 active:bg-surface-3 disabled:cursor-not-allowed disabled:opacity-45 lg:min-h-0 lg:min-w-0"
-                    >
-                      {historyLoading ? '刷新中…' : '刷新'}
-                    </button>
+                      onClick={() => void loadHistory()}
+                    />
                   </div>
                 </div>
 
@@ -4835,13 +4866,15 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
                   </div>
                 ) : history.length === 0 ? (
                   <div className="mt-4 rounded-lg border border-dashed border-line bg-surface-1 px-4 py-8 text-center text-ui text-fg-3">
-                    暂无历史记录，上传一段录音开始体验吧
+                    还没有课程。点『开始录制』或导入一段录音，几分钟后即可开课。
                   </div>
                 ) : (
                   <div className="mt-4 overflow-hidden rounded-lg border border-line-subtle bg-surface-1">
                     <ul className="divide-y divide-line-subtle">
                       {history.map((item) => {
                         const isActive = item.task_id === taskId
+                        const displayTitle =
+                          item.course_name?.trim() || item.filename
 
                         return (
                           <li
@@ -4853,21 +4886,22 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
                             <button
                               type="button"
                               onClick={() => void openHistoryTask(item.task_id)}
-                              className="flex min-h-[44px] min-w-0 flex-1 cursor-pointer items-center gap-3 px-4 py-3 text-left"
+                              className="flex min-h-touch min-w-0 flex-1 cursor-pointer items-center gap-3 px-4 py-3.5 text-left"
                             >
                               <div className="min-w-0 flex-1">
-                                <div className="flex items-center gap-2">
-                                  <span className="truncate text-body font-medium text-fg-1">
-                                    {item.course_name?.trim() || item.filename}
-                                  </span>
+                                <span
+                                  title={displayTitle}
+                                  className="line-clamp-2 break-words text-body font-medium text-fg-1 lg:block lg:truncate"
+                                >
+                                  {displayTitle}
+                                </span>
+                                <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-meta text-fg-3">
                                   <StatusBadge status={item.status} />
                                   {item.folder_name && (
                                     <span className="shrink-0 rounded-xs bg-accent-soft px-2 py-0.5 text-meta text-accent">
                                       {item.folder_name}
                                     </span>
                                   )}
-                                </div>
-                                <div className="mt-1 flex flex-wrap items-center gap-2.5 text-meta text-fg-3">
                                   {item.subject && (
                                     <span className="rounded-xs bg-surface-3 px-1.5 py-0.5 text-meta text-fg-2">
                                       {item.subject}
@@ -4877,7 +4911,7 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
                                     {formatDateTime(item.created_at)}
                                   </span>
                                   {item.course_name?.trim() && (
-                                    <span className="max-w-[180px] truncate text-meta">
+                                    <span className="hidden max-w-45 truncate text-meta sm:inline">
                                       {item.filename}
                                     </span>
                                   )}
@@ -4891,7 +4925,7 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
                             </button>
 
                             {item.status === 'completed' && (
-                              <div className="flex shrink-0 flex-wrap items-center gap-2 px-4 pb-3 sm:mr-3 sm:gap-1.5 sm:px-0 sm:pb-0">
+                              <div className="flex shrink-0 items-center gap-2 px-4 pb-3 sm:mr-3 sm:gap-1.5 sm:px-0 sm:pb-0">
                                 <button
                                   type="button"
                                   onMouseEnter={prefetchFavoriteConfirm}
@@ -4906,7 +4940,7 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
                                       `${item.course_name || item.subject || ''}（${item.filename}）`,
                                     )
                                   }
-                                  className={`inline-flex min-h-[44px] min-w-[44px] shrink-0 cursor-pointer items-center justify-center gap-1 rounded-xs px-3 py-1 text-meta font-medium transition-colors lg:min-h-0 lg:min-w-0 lg:px-2.5 ${
+                                  className={`inline-flex min-h-touch min-w-touch flex-1 shrink-0 cursor-pointer items-center justify-center gap-1 rounded-xs px-3 py-1 text-meta font-medium transition-colors sm:flex-none lg:min-h-0 lg:min-w-0 lg:px-2.5 ${
                                     item.is_course_favorited
                                       ? 'bg-accent-soft text-accent'
                                       : 'bg-surface-2 text-fg-2 hover:bg-surface-3 hover:text-fg-1'
@@ -4924,7 +4958,7 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
                                       item.course_name?.trim() || item.filename,
                                     )
                                   }
-                                  className="inline-flex min-h-[44px] min-w-[44px] shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-xs bg-surface-2 px-3 py-1 text-meta font-medium text-fg-2 transition-colors hover:bg-surface-3 hover:text-fg-1 lg:min-h-0 lg:min-w-0 lg:px-2.5"
+                                  className="inline-flex min-h-touch min-w-touch flex-1 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-xs bg-surface-2 px-3 py-1 text-meta font-medium text-fg-2 transition-colors hover:bg-surface-3 hover:text-fg-1 sm:flex-none lg:min-h-0 lg:min-w-0 lg:px-2.5"
                                 >
                                   <span
                                     className={`h-1.5 w-1.5 rounded-full ${
@@ -4945,7 +4979,7 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
                                   type="button"
                                   onClick={() => void retryFailedTask(item.task_id)}
                                   disabled={retryingTaskId === item.task_id}
-                                  className="inline-flex min-h-[44px] min-w-[44px] shrink-0 cursor-pointer items-center justify-center rounded-xs bg-accent-soft px-3 py-1 text-meta font-medium text-accent transition-colors hover:bg-accent hover:text-on-accent disabled:opacity-45 lg:min-h-0 lg:min-w-0 lg:px-2.5"
+                                  className="inline-flex min-h-touch min-w-touch shrink-0 cursor-pointer items-center justify-center rounded-xs bg-accent-soft px-3 py-1 text-meta font-medium text-accent transition-colors hover:bg-accent hover:text-on-accent disabled:opacity-45 lg:min-h-0 lg:min-w-0 lg:px-2.5"
                                 >
                                   {retryingTaskId === item.task_id
                                     ? '重试中…'
@@ -5145,12 +5179,19 @@ function App() {
   if (authPhase === 'error') {
     return (
       <main className="workspace-backdrop flex min-h-[100dvh] w-full flex-col items-center justify-center px-4 py-8 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] text-fg-1">
-        <section className="stage-frame w-full max-w-sm rounded-lg border border-line-subtle bg-stage p-6 shadow-e2">
-          <div className="flex items-center gap-2.5 text-danger">
-            <Icon name="alert" className="h-5 w-5" />
-            <h1 className="text-read font-semibold text-fg-1">后端服务暂不可达</h1>
+        <section className="stage-frame w-full max-w-sm rounded-lg border border-line-subtle bg-stage p-6 shadow-e2 sm:p-8">
+          <div className="flex items-center gap-3">
+            <div className="flex size-touch shrink-0 items-center justify-center rounded-md bg-accent-soft text-accent">
+              <Icon name="alert" className="h-5 w-5" />
+            </div>
+            <div className="min-w-0">
+              <h1 className="text-subtitle font-semibold text-fg-1">
+                后端服务暂不可达
+              </h1>
+              <p className="mt-0.5 text-meta text-fg-3">李老师 1v1 动态课堂</p>
+            </div>
           </div>
-          <p className="mt-3 text-body text-fg-2">
+          <p className="mt-4 text-body text-fg-2">
             {statusError || '正在等待服务就绪，云容器首次冷启动通常需要 20–50 秒。'}
           </p>
           <button
@@ -5163,7 +5204,7 @@ function App() {
               setAuthPhase('checking')
               setCheckSessionId((id) => id + 1)
             }}
-            className="mt-5 flex min-h-[44px] w-full cursor-pointer items-center justify-center rounded-sm bg-accent px-4 py-2.5 text-ui font-semibold text-on-accent transition-colors hover:bg-accent-hover active:bg-accent-press"
+            className="mt-5 flex min-h-touch w-full cursor-pointer items-center justify-center rounded-sm bg-accent px-4 py-2.5 text-ui font-semibold text-on-accent transition-colors hover:bg-accent-hover active:bg-accent-press"
           >
             重新连接
           </button>

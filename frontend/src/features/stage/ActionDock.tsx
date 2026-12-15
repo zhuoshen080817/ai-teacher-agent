@@ -1,6 +1,7 @@
 import { memo, useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { Button, Icon, IconButton } from '../../components/ui'
+import { prefetchFavoriteConfirm } from '../../lib/lazyModules'
 import type { LiveState, RemedialMode } from '../../lib/liveReducer'
 import { EXIT_TRANSITION, SPRINGS } from '../../styles/tokens'
 import type { QuickFeedbackState, StoryboardSegment, TtsInfo } from '../types'
@@ -38,6 +39,14 @@ export interface ActionDockProps {
   onChangeTtsSpeed: (speed: number) => void
   authRequired?: boolean
   onLock?: () => void
+  canFavorite?: boolean
+  favoriteSaved?: boolean
+  isEscalating?: boolean
+  onSaveBoard?: () => void
+  focusLabel?: string
+  pptPage?: number | null
+  onOpenCompanion?: () => void
+  companionUnread?: boolean
 }
 
 function ActionDock({
@@ -73,6 +82,14 @@ function ActionDock({
   onChangeTtsSpeed,
   authRequired = false,
   onLock,
+  canFavorite = false,
+  favoriteSaved = false,
+  isEscalating = false,
+  onSaveBoard,
+  focusLabel,
+  pptPage,
+  onOpenCompanion,
+  companionUnread = false,
 }: ActionDockProps) {
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [moreOpen, setMoreOpen] = useState(false)
@@ -227,7 +244,7 @@ function ActionDock({
       >
         {liveStoryboard.length > 0 && (
           <div
-            className="flex h-[3px] w-full gap-0.5 bg-surface-2"
+            className="flex h-0.75 w-full gap-0.5 bg-surface-2"
             aria-hidden="true"
           >
             {liveStoryboard.map((segment, index) => {
@@ -258,9 +275,20 @@ function ActionDock({
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: 8, transition: EXIT_TRANSITION }}
               transition={SPRINGS.sheet}
-              className="absolute inset-x-0 bottom-full z-drawer max-h-[68dvh] overflow-y-auto rounded-t-lg border-t border-line bg-surface-1 px-4 py-4 shadow-e3"
+              className="absolute inset-x-0 bottom-full z-drawer max-h-[68dvh] overflow-y-auto rounded-t-lg bg-surface-1 px-4 py-4 shadow-e3"
             >
+              <span className="sheet-handle mb-3" aria-hidden="true" />
               <div className="space-y-4">
+                {(focusLabel?.trim() || (typeof pptPage === 'number' && pptPage > 0)) && (
+                  <div className="flex items-center justify-between gap-2 text-meta text-fg-3">
+                    <span className="min-w-0 truncate">
+                      {focusLabel?.trim() ? `当前重点 · ${focusLabel.trim()}` : '当前重点'}
+                    </span>
+                    {typeof pptPage === 'number' && pptPage > 0 && (
+                      <span className="shrink-0 tabular-nums">PPT p.{pptPage}</span>
+                    )}
+                  </div>
+                )}
                 {liveStoryboard.length > 0 && (
                   <div>
                     <div className="mb-2 flex items-center justify-between text-meta text-fg-3">
@@ -296,7 +324,7 @@ function ActionDock({
                               }}
                               disabled={isLiveBusy}
                               aria-label={`跳至第 ${index + 1} 段`}
-                              className="flex min-h-[44px] flex-1 cursor-pointer items-center disabled:cursor-not-allowed"
+                              className="flex min-h-touch flex-1 cursor-pointer items-center disabled:cursor-not-allowed"
                             >
                               <span className="relative h-1 w-full overflow-hidden rounded-full bg-line">
                                 {isPast && (
@@ -465,7 +493,7 @@ function ActionDock({
                           key={`m-speed-${speedOption}`}
                           type="button"
                           onClick={() => onChangeTtsSpeed(speedOption)}
-                          className={`min-h-[44px] cursor-pointer rounded-xs text-meta tabular-nums transition-colors active:bg-surface-3 ${
+                          className={`min-h-touch cursor-pointer rounded-xs text-meta tabular-nums transition-colors active:bg-surface-3 ${
                             selected
                               ? 'bg-accent font-semibold text-on-accent'
                               : 'text-fg-2'
@@ -488,7 +516,7 @@ function ActionDock({
                   </div>
 
                   <div className="flex items-center gap-2">
-                    <label className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-sm bg-surface-2 px-3 py-2 text-meta text-fg-2 shadow-e1 active:bg-surface-3">
+                    <label className="inline-flex min-h-touch cursor-pointer items-center gap-2 rounded-sm bg-surface-2 px-3 py-2 text-meta text-fg-2 shadow-e1 active:bg-surface-3">
                       <input
                         type="file"
                         accept="audio/*,.mp3,.wav,.m4a,.aac,.ogg,.opus,.flac,.wma"
@@ -499,7 +527,7 @@ function ActionDock({
                         }}
                       />
                       <Icon name="mic" className="text-fg-3" />
-                      <span className="max-w-[140px] truncate">
+                      <span className="max-w-35 truncate">
                         {referenceAudio?.name ?? '参考音频…'}
                       </span>
                     </label>
@@ -507,7 +535,7 @@ function ActionDock({
                       <button
                         type="button"
                         onClick={() => onReferenceAudioChange(null)}
-                        className="inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-sm px-2 text-meta text-danger active:bg-danger-soft"
+                        className="inline-flex min-h-touch min-w-touch cursor-pointer items-center justify-center rounded-sm px-2 text-meta text-danger active:bg-danger-soft"
                       >
                         移除
                       </button>
@@ -519,8 +547,8 @@ function ActionDock({
           )}
         </AnimatePresence>
 
-        <div className="flex min-h-[56px] items-center justify-between gap-2 px-3 py-1.5">
-          <div className="flex min-w-0 items-center gap-1.5">
+        <div className="flex min-h-bar items-center justify-between gap-2 px-3 py-1.5">
+          <div className="flex min-w-0 items-center gap-1">
             <IconButton
               size="sm"
               icon={mobileDockOpen ? 'chevron-down' : 'sliders'}
@@ -529,11 +557,28 @@ function ActionDock({
               onClick={() => setMobileDockOpen((prev) => !prev)}
             />
             {liveStoryboard.length > 0 && (
-              <span className="text-meta tabular-nums text-fg-3">
+              <span className="shrink-0 text-meta tabular-nums text-fg-3">
                 {String(liveIndex + 1).padStart(2, '0')}/
                 {String(liveStoryboard.length).padStart(2, '0')}
               </span>
             )}
+            <IconButton
+              size="sm"
+              icon={favoriteSaved ? 'bookmark-filled' : 'bookmark'}
+              label={favoriteSaved ? '已收藏当前板书' : '收藏当前板书'}
+              active={favoriteSaved}
+              disabled={!canFavorite || isEscalating}
+              onMouseEnter={prefetchFavoriteConfirm}
+              onFocus={prefetchFavoriteConfirm}
+              onClick={() => onSaveBoard?.()}
+            />
+            <IconButton
+              size="sm"
+              icon="chat"
+              label="打开伴读对话"
+              badgeDot={companionUnread}
+              onClick={() => onOpenCompanion?.()}
+            />
             {liveState === 'quiz' && !quizVerdict && (
               <span className="truncate text-meta text-fg-3">· 点击作答</span>
             )}
@@ -673,7 +718,7 @@ function ActionDock({
                   title={`第 ${index + 1} 段`}
                   className="group relative flex h-5 flex-1 cursor-pointer items-center disabled:cursor-not-allowed"
                 >
-                  <span className="relative h-[3px] w-full overflow-hidden rounded-full bg-line">
+                  <span className="relative h-0.75 w-full overflow-hidden rounded-full bg-line">
                     {isPast && (
                       <span className="absolute inset-0 bg-fg-3 transition-colors group-hover:bg-fg-2" />
                     )}

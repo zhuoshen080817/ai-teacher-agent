@@ -33,6 +33,9 @@ export interface TopBarProps {
   onNotify?: (text: string, tone?: 'ok' | 'warn') => void
 }
 
+const MENU_ITEM_CLS =
+  'flex min-h-touch w-full cursor-pointer items-center justify-between rounded-sm px-3 py-2 text-left text-ui transition-colors hover:bg-surface-2 active:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-45 lg:min-h-0'
+
 function TopBar({
   phase,
   companionCollapsed,
@@ -117,22 +120,23 @@ function TopBar({
   const displaySubject = subject.trim() || '通用课程'
 
   return (
-    <header className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-line-subtle bg-canvas px-2 lg:gap-4 lg:px-4">
+    <header className="flex h-bar-compact shrink-0 items-center justify-between gap-2 border-b border-line-subtle bg-canvas px-3 lg:h-bar lg:gap-4 lg:px-4">
       <div className="flex min-w-0 items-center gap-2 lg:gap-3">
-        <IconButton
-          icon="sidebar"
-          label={companionCollapsed ? '展开伴读侧栏' : '收起伴读侧栏'}
-          tooltip={companionCollapsed ? '展开伴读 [' : '收起伴读 ['}
-          active={!companionCollapsed}
-          className="hidden lg:inline-flex"
-          onClick={() => {
-            if (onToggleCompanion) {
-              onToggleCompanion()
-            } else {
-              onExpandCompanion?.()
-            }
-          }}
-        />
+        <div className="hidden lg:contents">
+          <IconButton
+            icon="sidebar"
+            label={companionCollapsed ? '展开伴读侧栏' : '收起伴读侧栏'}
+            tooltip={companionCollapsed ? '展开伴读 [' : '收起伴读 ['}
+            active={!companionCollapsed}
+            onClick={() => {
+              if (onToggleCompanion) {
+                onToggleCompanion()
+              } else {
+                onExpandCompanion?.()
+              }
+            }}
+          />
+        </div>
 
         <div className="flex min-w-0 items-center gap-2 pl-1 lg:pl-0">
           <span className="truncate text-ui font-semibold text-fg-1">
@@ -152,44 +156,64 @@ function TopBar({
           isFocusDimmed ? 'opacity-50' : 'opacity-100'
         }`}
       >
-        <IconButton
-          icon="notes"
-          label="复习笔记"
-          tooltip="复习笔记"
-          active={notesDrawerOpen}
-          disabled={phase !== 'completed'}
-          onMouseEnter={prefetchNotesDrawer}
-          onFocus={prefetchNotesDrawer}
-          onClick={() => onToggleNotesDrawer?.()}
-        />
+        {phase !== 'completed' ? (
+          <div className="hidden lg:contents">
+            <IconButton
+              icon="notes"
+              label="复习笔记"
+              tooltip="复习笔记"
+              active={notesDrawerOpen}
+              disabled
+              onMouseEnter={prefetchNotesDrawer}
+              onFocus={prefetchNotesDrawer}
+              onClick={() => onToggleNotesDrawer?.()}
+            />
+          </div>
+        ) : (
+          <IconButton
+            icon="notes"
+            label="复习笔记"
+            tooltip="复习笔记"
+            active={notesDrawerOpen}
+            onMouseEnter={prefetchNotesDrawer}
+            onFocus={prefetchNotesDrawer}
+            onClick={() => onToggleNotesDrawer?.()}
+          />
+        )}
 
-        <IconButton
-          icon="mindmap"
-          label="思维导图"
-          tooltip="思维导图"
-          disabled={!canOpenMindmap}
-          onMouseEnter={prefetchMindmap}
-          onFocus={prefetchMindmap}
-          onClick={() => onOpenMindmap?.()}
-        />
+        <div className="hidden lg:contents">
+          <IconButton
+            icon="mindmap"
+            label="思维导图"
+            tooltip="思维导图"
+            disabled={!canOpenMindmap}
+            onMouseEnter={prefetchMindmap}
+            onFocus={prefetchMindmap}
+            onClick={() => onOpenMindmap?.()}
+          />
+        </div>
 
-        <IconButton
-          icon="exam"
-          label="题库与考试中心"
-          tooltip="题库 / 考试"
-          onMouseEnter={prefetchExamCenter}
-          onFocus={prefetchExamCenter}
-          onClick={onOpenExamCenter}
-        />
+        <div className="hidden lg:contents">
+          <IconButton
+            icon="exam"
+            label="题库与考试中心"
+            tooltip="题库 / 考试"
+            onMouseEnter={prefetchExamCenter}
+            onFocus={prefetchExamCenter}
+            onClick={onOpenExamCenter}
+          />
+        </div>
 
-        <IconButton
-          icon="bookmark"
-          label="我的收藏夹"
-          tooltip="收藏夹"
-          onMouseEnter={prefetchFavorites}
-          onFocus={prefetchFavorites}
-          onClick={onOpenFavorites}
-        />
+        <div className="hidden lg:contents">
+          <IconButton
+            icon="bookmark"
+            label="我的收藏夹"
+            tooltip="收藏夹"
+            onMouseEnter={prefetchFavorites}
+            onFocus={prefetchFavorites}
+            onClick={onOpenFavorites}
+          />
+        </div>
 
         {authRequired && onLock && (
           <button
@@ -198,7 +222,7 @@ function TopBar({
             aria-label="锁定并退出"
             title="锁定并退出"
             onClick={onLock}
-            className="inline-flex min-h-[44px] min-w-[44px] shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-full text-ui text-fg-2 transition-colors duration-150 hover:bg-surface-3 hover:text-fg-1 active:bg-surface-3 active:text-fg-1 focus-visible:outline-2 focus-visible:outline-accent/60 focus-visible:outline-offset-2 lg:rounded-sm lg:border lg:border-line-subtle lg:bg-surface-2 lg:px-3"
+            className="hidden min-h-touch min-w-touch shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-full text-ui text-fg-2 transition-colors duration-150 hover:bg-surface-3 hover:text-fg-1 active:bg-surface-3 active:text-fg-1 focus-visible:outline-2 focus-visible:outline-accent/60 focus-visible:outline-offset-2 lg:inline-flex lg:rounded-sm lg:border lg:border-line-subtle lg:bg-surface-2 lg:px-3"
           >
             <Icon name="lock" />
             <span className="hidden lg:inline">锁定</span>
@@ -220,6 +244,62 @@ function TopBar({
               role="menu"
               className="absolute right-0 top-full z-modal mt-2 w-56 rounded-md bg-surface-3 p-1 shadow-e3"
             >
+              <div className="lg:hidden">
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={!canOpenMindmap}
+                  onMouseEnter={prefetchMindmap}
+                  onFocus={prefetchMindmap}
+                  onClick={() => {
+                    setMoreOpen(false)
+                    onOpenMindmap?.()
+                  }}
+                  className={`${MENU_ITEM_CLS} text-fg-1`}
+                >
+                  <span className="flex items-center gap-2">
+                    <Icon name="mindmap" className="text-fg-2" />
+                    思维导图
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onMouseEnter={prefetchExamCenter}
+                  onFocus={prefetchExamCenter}
+                  onClick={() => {
+                    setMoreOpen(false)
+                    onOpenExamCenter()
+                  }}
+                  className={`${MENU_ITEM_CLS} text-fg-1`}
+                >
+                  <span className="flex items-center gap-2">
+                    <Icon name="exam" className="text-fg-2" />
+                    题库/考试
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onMouseEnter={prefetchFavorites}
+                  onFocus={prefetchFavorites}
+                  onClick={() => {
+                    setMoreOpen(false)
+                    onOpenFavorites()
+                  }}
+                  className={`${MENU_ITEM_CLS} text-fg-1`}
+                >
+                  <span className="flex items-center gap-2">
+                    <Icon name="bookmark" className="text-fg-2" />
+                    我的收藏夹
+                  </span>
+                </button>
+
+                <div className="my-1 h-px bg-line-subtle" />
+              </div>
+
               {phase === 'completed' && (
                 <button
                   type="button"
@@ -228,7 +308,7 @@ function TopBar({
                     setMoreOpen(false)
                     onResetFlow()
                   }}
-                  className="flex min-h-[44px] w-full cursor-pointer items-center justify-between rounded-sm px-3 py-2 text-left text-ui text-fg-1 transition-colors hover:bg-surface-2 active:bg-surface-2 lg:min-h-0"
+                  className={`${MENU_ITEM_CLS} text-fg-1`}
                 >
                   <span className="flex items-center gap-2">
                     <Icon name="plus" className="text-fg-2" />
@@ -245,7 +325,7 @@ function TopBar({
                   setMoreOpen(false)
                   onLoadMockTask()
                 }}
-                className="flex min-h-[44px] w-full cursor-pointer items-center justify-between rounded-sm px-3 py-2 text-left text-ui text-fg-1 transition-colors hover:bg-surface-2 active:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-45 lg:min-h-0"
+                className={`${MENU_ITEM_CLS} text-fg-1`}
               >
                 <span className="flex items-center gap-2">
                   <Icon name="file" className="text-fg-2" />
@@ -263,7 +343,7 @@ function TopBar({
                   onProbeHealth()
                 }}
                 title={errorMessage || undefined}
-                className="flex min-h-[44px] w-full cursor-pointer items-center justify-between rounded-sm px-3 py-2 text-left text-ui text-fg-2 transition-colors hover:bg-surface-2 hover:text-fg-1 active:bg-surface-2 lg:min-h-0"
+                className={`${MENU_ITEM_CLS} text-fg-2 hover:text-fg-1`}
               >
                 <span className="flex items-center gap-2">
                   <span
@@ -294,7 +374,7 @@ function TopBar({
                       setMoreOpen(false)
                       onLock()
                     }}
-                    className="flex min-h-[44px] w-full cursor-pointer items-center justify-between rounded-sm px-3 py-2 text-left text-ui text-danger transition-colors hover:bg-danger-soft active:bg-danger-soft"
+                    className="flex min-h-touch w-full cursor-pointer items-center justify-between rounded-sm px-3 py-2 text-left text-ui text-danger transition-colors hover:bg-danger-soft active:bg-danger-soft lg:min-h-0"
                   >
                     <span className="flex items-center gap-2">
                       <Icon name="lock" />

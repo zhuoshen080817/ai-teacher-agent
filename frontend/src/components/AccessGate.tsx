@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { Button, Icon } from './ui'
+import { Button, Icon, IconButton } from './ui'
 import { loginWithAccessToken } from '../lib/auth'
 
 export interface AccessGateProps {
@@ -12,6 +12,7 @@ export default function AccessGate({
   onAuthenticated,
 }: AccessGateProps) {
   const [token, setToken] = useState('')
+  const [showToken, setShowToken] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [errorMessage, setErrorMessage] = useState('')
   const [cooldownSeconds, setCooldownSeconds] = useState(0)
@@ -59,13 +60,13 @@ export default function AccessGate({
       : errorMessage
 
   return (
-    <main className="workspace-backdrop flex min-h-[100dvh] w-full flex-col items-center justify-center px-4 py-8 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] text-fg-1">
+    <main className="workspace-backdrop flex min-h-[100dvh] w-full flex-col items-center justify-start px-4 py-8 pt-[calc(env(safe-area-inset-top)+12dvh)] pb-[env(safe-area-inset-bottom)] text-fg-1 sm:justify-center sm:pt-[env(safe-area-inset-top)]">
       <section
         aria-labelledby="access-gate-title"
         className="stage-frame w-full max-w-sm rounded-lg border border-line-subtle bg-stage p-6 shadow-e2 sm:p-8"
       >
         <div className="flex items-center gap-3">
-          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-md bg-accent-soft text-accent">
+          <div className="flex size-touch shrink-0 items-center justify-center rounded-md bg-accent-soft text-accent">
             <Icon name="lock" className="h-5 w-5" />
           </div>
           <div className="min-w-0">
@@ -100,22 +101,34 @@ export default function AccessGate({
             >
               访问口令
             </label>
-            <input
-              id="access-token-input"
-              data-testid="access-token-input"
-              type="password"
-              name="access-token"
-              autoComplete="current-password"
-              autoFocus
-              value={token}
-              onChange={(event) => {
-                setToken(event.target.value)
-                if (errorMessage) setErrorMessage('')
-              }}
-              placeholder="输入 ACCESS_TOKEN 口令"
-              disabled={submitting || cooldownSeconds > 0}
-              className="mt-2 min-h-[44px] w-full rounded-sm border border-line bg-surface-2 px-3.5 py-2.5 text-body text-fg-1 placeholder:text-fg-3 transition-colors focus:border-accent focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
-            />
+            <div className="relative">
+              <input
+                id="access-token-input"
+                data-testid="access-token-input"
+                type={showToken ? 'text' : 'password'}
+                name="access-token"
+                autoComplete="current-password"
+                autoFocus={
+                  typeof window !== 'undefined' &&
+                  window.matchMedia('(pointer: fine)').matches
+                }
+                value={token}
+                onChange={(event) => {
+                  setToken(event.target.value)
+                  if (errorMessage) setErrorMessage('')
+                }}
+                placeholder="输入 ACCESS_TOKEN 口令"
+                disabled={submitting || cooldownSeconds > 0}
+                className="mt-2 min-h-touch w-full rounded-sm border border-line bg-surface-2 py-2.5 pl-3.5 pr-12 text-body text-fg-1 placeholder:text-fg-3 transition-colors focus:border-accent focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+              />
+              <IconButton
+                icon={showToken ? 'eye-off' : 'eye'}
+                label={showToken ? '隐藏口令' : '显示口令'}
+                onClick={() => setShowToken((prev) => !prev)}
+                disabled={submitting || cooldownSeconds > 0}
+                className="absolute right-0 top-2 lg:right-1.5 lg:top-3.5"
+              />
+            </div>
           </div>
 
           {displayError && (
@@ -148,6 +161,10 @@ export default function AccessGate({
           验证通过后将签发加密 HttpOnly 会话，不会在地址栏或本地明文保存口令。
         </p>
       </section>
+
+      <p className="mt-6 text-center text-meta text-fg-3">
+        李老师 1v1 动态课堂 · 私人工作台
+      </p>
     </main>
   )
 }

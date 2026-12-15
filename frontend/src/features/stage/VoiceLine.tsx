@@ -34,6 +34,9 @@ export interface VoiceLineProps {
   onDismissError: () => void
 }
 
+const ROW =
+  'relative flex min-h-15 shrink-0 items-center border-t border-line-subtle px-4 py-1.5 lg:h-19 lg:border-t-0 lg:px-8 lg:py-2'
+
 function BreathingDots() {
   return (
     <span className="inline-flex items-center gap-1.5" aria-label="老师正在准备">
@@ -102,7 +105,7 @@ function VoiceLine({
 
   if (showInterruptInput) {
     return (
-      <div className="flex min-h-[60px] shrink-0 items-center gap-2 px-4 py-1.5 lg:h-[76px] lg:gap-3 lg:px-8 lg:py-2">
+      <div className={`${ROW} gap-2 lg:gap-3`}>
         <input
           autoFocus
           type="text"
@@ -122,7 +125,7 @@ function VoiceLine({
             }
           }}
           placeholder="同学，怎么啦？说“等我一下”也可以"
-          className="min-h-[44px] min-w-0 flex-1 rounded-sm border border-line bg-surface-2 px-3 py-1.5 text-subtitle font-medium text-fg-1 placeholder:text-fg-3 focus:border-accent/60 focus:outline-none"
+          className="min-h-touch min-w-0 flex-1 rounded-sm border border-line bg-surface-2 px-3 py-1.5 text-subtitle font-medium text-fg-1 placeholder:text-fg-3 focus:border-accent/60 focus:outline-none"
         />
         <IconButton
           icon="send"
@@ -146,7 +149,7 @@ function VoiceLine({
 
   if (liveError) {
     return (
-      <div className="flex min-h-[60px] shrink-0 items-center justify-between gap-3 px-4 py-1.5 lg:h-[76px] lg:gap-4 lg:px-8 lg:py-2">
+      <div className={`${ROW} justify-between gap-3 lg:gap-4`}>
         <p className="min-w-0 flex-1 truncate text-body text-danger">
           {liveError}
         </p>
@@ -154,7 +157,7 @@ function VoiceLine({
           <button
             type="button"
             onClick={onReplaySegment}
-            className="min-h-[44px] cursor-pointer px-2 text-ui font-medium text-accent transition-colors hover:text-accent-hover active:text-accent-press lg:min-h-0"
+            className="min-h-touch cursor-pointer px-2 text-ui font-medium text-accent transition-colors hover:text-accent-hover active:text-accent-press lg:min-h-0"
           >
             重试本段
           </button>
@@ -171,7 +174,7 @@ function VoiceLine({
 
   if (quickFeedback) {
     return (
-      <div className="relative flex min-h-[60px] shrink-0 items-center px-4 py-1.5 lg:h-[76px] lg:px-8 lg:py-2">
+      <div className={ROW}>
         {speakingIndicator}
         {quickFeedback.text ? (
           <p className="line-clamp-2 text-subtitle font-medium text-fg-1">
@@ -190,7 +193,7 @@ function VoiceLine({
 
   if (isPreparing) {
     return (
-      <div className="flex min-h-[60px] shrink-0 items-center px-4 py-1.5 lg:h-[76px] lg:px-8 lg:py-2">
+      <div className={ROW}>
         <p className="line-clamp-2 text-subtitle font-medium text-fg-2">
           {prepareLine || '李老师正在准备讲稿…'}
         </p>
@@ -200,7 +203,7 @@ function VoiceLine({
 
   if (companionRaised && !remedialActive) {
     return (
-      <div className="flex min-h-[60px] shrink-0 items-center px-4 py-1.5 lg:h-[76px] lg:px-8 lg:py-2">
+      <div className={ROW}>
         <p className="line-clamp-2 text-subtitle font-medium text-fg-2">
           伴读请李老师来讲讲「{companionFocus || liveFocus || '当前难点'}」
         </p>
@@ -210,7 +213,7 @@ function VoiceLine({
 
   if (liveState === 'paused') {
     return (
-      <div className="flex min-h-[60px] shrink-0 items-center px-4 py-1.5 lg:h-[76px] lg:px-8 lg:py-2">
+      <div className={ROW}>
         <p className="line-clamp-2 text-subtitle font-medium text-fg-2">
           已暂停 · 准备好了按 Enter 继续
         </p>
@@ -220,7 +223,7 @@ function VoiceLine({
 
   if (isSpeaking && !liveCaption && showDelayedDots) {
     return (
-      <div className="relative flex min-h-[60px] shrink-0 items-center px-4 py-1.5 lg:h-[76px] lg:px-8 lg:py-2">
+      <div className={ROW}>
         {speakingIndicator}
         <BreathingDots />
       </div>
@@ -228,7 +231,7 @@ function VoiceLine({
   }
 
   return (
-    <div className="relative flex min-h-[60px] shrink-0 items-center px-4 py-1.5 lg:h-[76px] lg:px-8 lg:py-2">
+    <div className={ROW}>
       {speakingIndicator}
       <LiveCaption
         sentence={liveCaption}
