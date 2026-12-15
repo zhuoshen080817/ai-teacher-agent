@@ -143,10 +143,13 @@ export class ClassroomRecorderEngine {
   private stream: MediaStream | null = null
   private recorder: MediaRecorder | null = null
   private audioContext: AudioContext | null = null
+  private audioSource: MediaStreamAudioSourceNode | null = null
   private analyser: AnalyserNode | null = null
   private meterBuffer: Float32Array<ArrayBuffer> | null = null
   private wakeLock: WakeLockSentinelLike | null = null
+  private wakeLockWanted = false
   private lockRelease: (() => void) | null = null
+  private opToken = 0
 
   private writeQueue: Promise<void> = Promise.resolve()
   private tickTimer: number | null = null
@@ -233,7 +236,7 @@ export class ClassroomRecorderEngine {
     }
   }
 
-  private async acquireLock(): Promise<boolean> {
+  private async acquireLock(token: number): Promise<boolean> {
     if (this.lockRelease) return true
     const nav = navigator as unknown as NavigatorExtended
     if (!nav.locks || typeof nav.locks.request !== 'function') {
@@ -247,6 +250,10 @@ export class ClassroomRecorderEngine {
           { ifAvailable: true },
           (lock) => {
             if (!lock) {
+              resolve(false)
+              return
+            }
+            if (this.disposed || token !== this.opToken) {
               resolve(false)
               return
             }
@@ -289,6 +296,13 @@ export class ClassroomRecorderEngine {
   }
 
   private async requestWakeLock(): Promise<void> {
+    if (
+      this.disposed ||
+      !this.wakeLockWanted ||
+      (this.state !== 'recording' && this.state !== 'paused')
+    ) {
+      return
+    }
     const nav = navigator as unknown as NavigatorExtended
     if (!nav.wakeLock || typeof nav.wakeLock.request !== 'function') {
       this.wakeLockState = 'unavailable'
@@ -302,12 +316,29 @@ export class ClassroomRecorderEngine {
     }
     try {
       const sentinel = await nav.wakeLock.request('screen')
+      if (
+        this.disposed ||
+        !this.wakeLockWanted ||
+        (this.state !== 'recording' && this.state !== 'paused')
+      ) {
+        void sentinel.release().catch(() => {})
+        return
+      }
+      if (
+        this.wakeLock &&
+        this.wakeLock !== sentinel &&
+        !this.wakeLock.released
+      ) {
+        void this.wakeLock.release().catch(() => {})
+      }
       this.wakeLock = sentinel
       this.wakeLockState = 'active'
       sentinel.addEventListener?.('release', () => {
         if (this.wakeLock === sentinel) {
           this.wakeLock = null
           if (
+            !this.disposed &&
+            this.wakeLockWanted &&
             document.visibilityState === 'visible' &&
             (this.state === 'recording' || this.state === 'paused')
           ) {
@@ -319,8 +350,14 @@ export class ClassroomRecorderEngine {
       this.emit()
     } catch {
       this.wakeLock = null
-      this.wakeLockState = 'unavailable'
-      this.emit()
+      if (
+        !this.disposed &&
+        this.wakeLockWanted &&
+        (this.state === 'recording' || this.state === 'paused')
+      ) {
+        this.wakeLockState = 'unavailable'
+        this.emit()
+      }
     }
   }
 
@@ -329,6 +366,16 @@ export class ClassroomRecorderEngine {
       const sentinel = this.wakeLock
       this.wakeLock = null
       void sentinel.release().catch(() => {})
+    }
+    if (this.wakeLockState === 'active') {
+      this.wakeLockState = 'idle'
+    }
+  }
+
+  resumeAudioContextIfNeeded(): void {
+    if (this.disposed) return
+    if (this.audioContext?.state === 'suspended') {
+      void this.audioContext.resume().catch(() => {})
     }
   }
 
@@ -342,16 +389,17 @@ export class ClassroomRecorderEngine {
     }
     try {
       const ctx = new AudioCtx()
+      this.audioContext = ctx
       if (ctx.state === 'suspended') {
         void ctx.resume().catch(() => {})
       }
       const source = ctx.createMediaStreamSource(stream)
+      this.audioSource = source
       const analyser = ctx.createAnalyser()
       analyser.fftSize = 512
       analyser.smoothingTimeConstant = 0.6
-      source.connect(analyser)
-      this.audioContext = ctx
       this.analyser = analyser
+      source.connect(analyser)
       this.meterBuffer = new Float32Array(
         new ArrayBuffer(analyser.fftSize * Float32Array.BYTES_PER_ELEMENT),
       )
@@ -363,7 +411,24 @@ export class ClassroomRecorderEngine {
   }
 
   private closeAudioAnalyser(): void {
-    this.analyser = null
+    if (this.audioSource) {
+      const source = this.audioSource
+      this.audioSource = null
+      try {
+        source.disconnect()
+      } catch {
+        // 忽略音频源断开异常
+      }
+    }
+    if (this.analyser) {
+      const analyser = this.analyser
+      this.analyser = null
+      try {
+        analyser.disconnect()
+      } catch {
+        // 忽略分析器断开异常
+      }
+    }
     this.meterBuffer = null
     if (this.audioContext) {
       const ctx = this.audioContext
@@ -502,6 +567,7 @@ export class ClassroomRecorderEngine {
   }
 
   private readonly handleVisibilityChange = (): void => {
+    if (this.disposed) return
     if (document.visibilityState === 'hidden') {
       this.hiddenAt = Date.now()
       this.flushCurrentSlice()
@@ -518,18 +584,23 @@ export class ClassroomRecorderEngine {
       if (trackEnded || recorderInactive) {
         this.handleInterruption()
       } else {
-        void this.requestWakeLock()
+        this.resumeAudioContextIfNeeded()
+        if (this.wakeLockWanted) {
+          void this.requestWakeLock()
+        }
       }
     }
     this.hiddenAt = null
   }
 
   private readonly handlePageHide = (): void => {
+    if (this.disposed) return
     this.hiddenAt = this.hiddenAt ?? Date.now()
     this.flushCurrentSlice()
   }
 
   private flushCurrentSlice(): void {
+    if (this.disposed) return
     if (
       this.state === 'recording' &&
       this.recorder &&
@@ -598,23 +669,36 @@ export class ClassroomRecorderEngine {
     }
 
     this.freezeClock()
+    this.wakeLockWanted = false
     const interruptedMs =
       this.hiddenAt !== null ? Math.max(0, Date.now() - this.hiddenAt) : 0
     this.hiddenAt = null
 
-    if (this.recorder && this.recorder.state !== 'inactive') {
-      try {
-        this.recorder.requestData()
-      } catch {
-        // 忽略中断态 requestData 异常
-      }
-      try {
-        this.recorder.stop()
-      } catch {
-        // 忽略中断态 stop 异常
+    const oldRecorder = this.recorder
+    this.recorder = null
+    if (oldRecorder) {
+      oldRecorder.onerror = null
+      if (oldRecorder.state !== 'inactive') {
+        oldRecorder.onstop = () => {
+          oldRecorder.ondataavailable = null
+          oldRecorder.onstop = null
+        }
+        try {
+          oldRecorder.requestData()
+        } catch {
+          // 忽略中断态 requestData 异常
+        }
+        try {
+          oldRecorder.stop()
+        } catch {
+          oldRecorder.ondataavailable = null
+          oldRecorder.onstop = null
+        }
+      } else {
+        oldRecorder.ondataavailable = null
+        oldRecorder.onstop = null
       }
     }
-    this.recorder = null
     this.stopMediaStream()
     this.closeAudioAnalyser()
     this.releaseWakeLock()
@@ -680,9 +764,43 @@ export class ClassroomRecorderEngine {
     }
   }
 
+  private cleanupStaleStart(localStream: MediaStream | null): void {
+    if (localStream) {
+      for (const track of localStream.getTracks()) {
+        track.onended = null
+        if (track.readyState !== 'ended') {
+          try {
+            track.stop()
+          } catch {
+            // 忽略停止异常
+          }
+        }
+      }
+      if (this.stream === localStream) {
+        this.stream = null
+      }
+    }
+    if (
+      this.disposed ||
+      this.state === 'idle' ||
+      this.state === 'stopped' ||
+      this.state === 'error'
+    ) {
+      this.stopMediaStream()
+      this.closeAudioAnalyser()
+      this.wakeLockWanted = false
+      this.releaseWakeLock()
+      this.releaseLock()
+    }
+  }
+
   async start(options: StartRecordingOptions = {}): Promise<void> {
     if (this.disposed) return
     if (this.state === 'requesting' || this.state === 'recording') return
+
+    const token = ++this.opToken
+    const isStale = () => token !== this.opToken || this.disposed
+    let localStream: MediaStream | null = null
 
     const resumeTarget = options.resumeSession ?? this.session
     this.error = null
@@ -708,9 +826,9 @@ export class ClassroomRecorderEngine {
         )
       }
 
-      const locked = await this.acquireLock()
-      if (this.disposed) {
-        this.releaseLock()
+      const locked = await this.acquireLock(token)
+      if (isStale()) {
+        this.cleanupStaleStart(localStream)
         return
       }
       if (!locked) {
@@ -721,8 +839,8 @@ export class ClassroomRecorderEngine {
       }
 
       const isDenied = await this.checkMicrophonePermissionDenied()
-      if (this.disposed) {
-        this.releaseLock()
+      if (isStale()) {
+        this.cleanupStaleStart(localStream)
         return
       }
       if (isDenied) {
@@ -733,15 +851,9 @@ export class ClassroomRecorderEngine {
       }
 
       const stream = await requestClassroomStream()
-      if (this.disposed) {
-        for (const track of stream.getTracks()) {
-          try {
-            track.stop()
-          } catch {
-            // 忽略停止异常
-          }
-        }
-        this.releaseLock()
+      localStream = stream
+      if (isStale()) {
+        this.cleanupStaleStart(localStream)
         return
       }
       this.stream = stream
@@ -760,13 +872,19 @@ export class ClassroomRecorderEngine {
       const recorder = this.createMediaRecorderInstance(stream, format.mimeType)
       const actualMimeType =
         recorder.mimeType || format.mimeType || 'audio/webm'
-      const actualExt = format.mimeType
-        ? format.ext
-        : inferExtFromMimeType(recorder.mimeType)
+      const actualExt = recorder.mimeType
+        ? inferExtFromMimeType(recorder.mimeType)
+        : format.mimeType
+          ? format.ext
+          : inferExtFromMimeType(actualMimeType)
 
       let session: RecordingSession
       if (resumeTarget) {
         const existingChunks = await listChunks(resumeTarget.id)
+        if (isStale()) {
+          this.cleanupStaleStart(localStream)
+          return
+        }
         const maxChunkSegment = existingChunks.reduce(
           (max, item) => Math.max(max, item.segment),
           -1,
@@ -786,12 +904,23 @@ export class ClassroomRecorderEngine {
           mimeType: resumeTarget.mimeType || actualMimeType,
           ext: resumeTarget.ext || actualExt,
         })
-        session =
-          updated ??
-          (await createSession({
+        if (isStale()) {
+          this.cleanupStaleStart(localStream)
+          return
+        }
+        if (updated) {
+          session = updated
+        } else {
+          session = await createSession({
             mimeType: actualMimeType,
             ext: actualExt,
-          }))
+          })
+          if (isStale()) {
+            void purgeSession(session.id).catch(() => {})
+            this.cleanupStaleStart(localStream)
+            return
+          }
+        }
       } else {
         this.currentSegment = 0
         this.chunkIndex = 0
@@ -801,13 +930,11 @@ export class ClassroomRecorderEngine {
           mimeType: actualMimeType,
           ext: actualExt,
         })
-      }
-
-      if (this.disposed) {
-        this.stopMediaStream()
-        this.closeAudioAnalyser()
-        this.releaseLock()
-        return
+        if (isStale()) {
+          void purgeSession(session.id).catch(() => {})
+          this.cleanupStaleStart(localStream)
+          return
+        }
       }
 
       this.session = session
@@ -869,6 +996,7 @@ export class ClassroomRecorderEngine {
 
       this.activeSincePerf = performance.now()
       this.state = 'recording'
+      this.wakeLockWanted = true
       this.attachLifecycleListeners()
       this.startTimers()
       this.emit()
@@ -876,6 +1004,11 @@ export class ClassroomRecorderEngine {
       void this.requestWakeLock()
       this.checkStorageQuota()
     } catch (error) {
+      if (isStale()) {
+        this.cleanupStaleStart(localStream)
+        return
+      }
+      this.wakeLockWanted = false
       this.stopMediaStream()
       this.closeAudioAnalyser()
       this.releaseWakeLock()
@@ -951,9 +1084,7 @@ export class ClassroomRecorderEngine {
       return
     }
 
-    if (this.audioContext?.state === 'suspended') {
-      void this.audioContext.resume().catch(() => {})
-    }
+    this.resumeAudioContextIfNeeded()
 
     try {
       this.recorder.resume()
@@ -966,6 +1097,7 @@ export class ClassroomRecorderEngine {
     this.silentSinceMs = null
     this.clipSamples = []
     this.state = 'recording'
+    this.wakeLockWanted = true
 
     if (this.session) {
       const sessionId = this.session.id
@@ -999,6 +1131,7 @@ export class ClassroomRecorderEngine {
   }
 
   private async performStop(): Promise<RecordingSession | null> {
+    this.wakeLockWanted = false
     this.freezeClock()
     this.stopTimers()
     this.detachLifecycleListeners()
@@ -1041,6 +1174,12 @@ export class ClassroomRecorderEngine {
 
     await this.writeQueue
 
+    if (activeRecorder) {
+      activeRecorder.ondataavailable = null
+      activeRecorder.onerror = null
+      activeRecorder.onstop = null
+    }
+
     let finalSession = this.session
     if (finalSession) {
       const updated = await updateSession(finalSession.id, {
@@ -1069,19 +1208,24 @@ export class ClassroomRecorderEngine {
   }
 
   async cancel(): Promise<void> {
+    this.opToken += 1
+    this.wakeLockWanted = false
     this.freezeClock()
     this.stopTimers()
     this.detachLifecycleListeners()
 
     const activeRecorder = this.recorder
     this.recorder = null
-    if (activeRecorder && activeRecorder.state !== 'inactive') {
+    if (activeRecorder) {
       activeRecorder.ondataavailable = null
       activeRecorder.onerror = null
-      try {
-        activeRecorder.stop()
-      } catch {
-        // 忽略取消停录异常
+      activeRecorder.onstop = null
+      if (activeRecorder.state !== 'inactive') {
+        try {
+          activeRecorder.stop()
+        } catch {
+          // 忽略取消停录异常
+        }
       }
     }
 
@@ -1108,22 +1252,24 @@ export class ClassroomRecorderEngine {
 
   dispose(): void {
     this.disposed = true
+    this.opToken += 1
+    this.wakeLockWanted = false
     this.freezeClock()
     this.stopTimers()
     this.detachLifecycleListeners()
 
     const activeRecorder = this.recorder
     this.recorder = null
-    if (activeRecorder && activeRecorder.state !== 'inactive') {
-      try {
-        activeRecorder.requestData()
-      } catch {
-        // 忽略卸载刷片异常
-      }
-      try {
-        activeRecorder.stop()
-      } catch {
-        // 忽略卸载停录异常
+    if (activeRecorder) {
+      activeRecorder.ondataavailable = null
+      activeRecorder.onerror = null
+      activeRecorder.onstop = null
+      if (activeRecorder.state !== 'inactive') {
+        try {
+          activeRecorder.stop()
+        } catch {
+          // 忽略卸载停录异常
+        }
       }
     }
 

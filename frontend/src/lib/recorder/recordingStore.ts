@@ -207,6 +207,10 @@ export async function appendChunk(
   chunk: RecordingChunk,
   durationMs?: number,
 ): Promise<RecordingSession | null> {
+  if (!chunk.blob || chunk.blob.size <= 0) {
+    return getSession(chunk.sessionId)
+  }
+
   const db = await openDb()
   const tx = db.transaction([CHUNKS_STORE, SESSIONS_STORE], 'readwrite')
   const chunksStore = tx.objectStore(CHUNKS_STORE)

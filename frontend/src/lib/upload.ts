@@ -16,9 +16,22 @@ interface UploadOptions {
   onProgress?: (progress: UploadProgress) => void
 }
 
-interface ChunkedUploadOptions extends UploadOptions {
+export interface ChunkedUploadOptions extends UploadOptions {
   concurrency?: number
   maxRetries?: number
+  baseRetryDelayMs?: number
+  maxRetryDelayMs?: number
+}
+
+const DEFAULT_MAX_RETRIES = 3
+const DEFAULT_BASE_RETRY_DELAY_MS = 800
+const DEFAULT_MAX_RETRY_DELAY_MS = 6000
+const RETRYABLE_HTTP_STATUSES = new Set([408, 429, 500, 502, 503, 504])
+
+interface RetryPolicy {
+  maxRetries: number
+  baseRetryDelayMs: number
+  maxRetryDelayMs: number
 }
 
 interface ErrorPayload {
@@ -66,8 +79,91 @@ class HttpUploadError extends Error {
   }
 }
 
-function delay(ms: number) {
-  return new Promise((resolve) => window.setTimeout(resolve, ms))
+class TransientNetworkUploadError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'TransientNetworkUploadError'
+  }
+}
+
+class UploadAbortedError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'AbortError'
+  }
+}
+
+export function isRetryableUploadError(error: unknown): boolean {
+  if (error instanceof UploadAbortedError) return false
+  if (
+    typeof DOMException !== 'undefined' &&
+    error instanceof DOMException &&
+    error.name === 'AbortError'
+  ) {
+    return false
+  }
+  if (error instanceof Error && error.name === 'AbortError') {
+    return false
+  }
+  if (error instanceof HttpUploadError) {
+    return RETRYABLE_HTTP_STATUSES.has(error.status)
+  }
+  if (error instanceof TransientNetworkUploadError) {
+    return true
+  }
+  if (error instanceof TypeError) {
+    return true
+  }
+  return false
+}
+
+export function computeRetryDelayMs(
+  attempt: number,
+  baseRetryDelayMs = DEFAULT_BASE_RETRY_DELAY_MS,
+  maxRetryDelayMs = DEFAULT_MAX_RETRY_DELAY_MS,
+): number {
+  const safeBase = Math.max(0, baseRetryDelayMs)
+  const safeMax = Math.max(safeBase, maxRetryDelayMs)
+  return Math.min(safeMax, safeBase * 2 ** Math.max(0, attempt - 1))
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    globalThis.setTimeout(resolve, ms)
+  })
+}
+
+async function runWithRetry<T>(
+  operation: () => Promise<T>,
+  policy: RetryPolicy,
+  onBeforeRetry?: () => void,
+): Promise<T> {
+  let lastError: unknown = null
+
+  for (let attempt = 0; attempt <= policy.maxRetries; attempt += 1) {
+    try {
+      if (attempt > 0) {
+        onBeforeRetry?.()
+        await delay(
+          computeRetryDelayMs(
+            attempt,
+            policy.baseRetryDelayMs,
+            policy.maxRetryDelayMs,
+          ),
+        )
+      }
+      return await operation()
+    } catch (error) {
+      lastError = error
+      if (attempt >= policy.maxRetries || !isRetryableUploadError(error)) {
+        throw error
+      }
+    }
+  }
+
+  throw lastError instanceof Error
+    ? lastError
+    : new Error('上传请求失败，请重试')
 }
 
 function errorDetail(data: unknown, fallback: string) {
@@ -192,9 +288,11 @@ function uploadChunkOnce(
       )
     }
 
-    xhr.onerror = () => reject(new Error('网络异常，分片上传失败'))
-    xhr.ontimeout = () => reject(new Error('分片上传超时'))
-    xhr.onabort = () => reject(new Error('分片上传已取消'))
+    xhr.onerror = () =>
+      reject(new TransientNetworkUploadError('网络异常，分片上传失败'))
+    xhr.ontimeout = () =>
+      reject(new TransientNetworkUploadError('分片上传超时'))
+    xhr.onabort = () => reject(new UploadAbortedError('分片上传已取消'))
 
     xhr.send(task.blob)
   })
@@ -204,43 +302,22 @@ async function uploadChunkWithRetry(
   session: UploadSession,
   task: ChunkTask,
   onChunkProgress: (loaded: number) => void,
-  maxRetries: number,
+  retryPolicy: RetryPolicy,
 ): Promise<void> {
-  let lastError: unknown = null
-
-  for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
-    try {
-      if (attempt > 0) {
-        task.loaded = 0
-        onChunkProgress(0)
-        await delay(300 * attempt)
-      }
-      await uploadChunkOnce(session, task, onChunkProgress)
-      return
-    } catch (error) {
-      lastError = error
-      // 413 / 400 等客户端明确错误不重复重试，立即把清晰提示交给页面展示
-      if (
-        error instanceof HttpUploadError &&
-        error.status >= 400 &&
-        error.status < 500 &&
-        error.status !== 408 &&
-        error.status !== 429
-      ) {
-        throw error
-      }
-    }
-  }
-
-  throw lastError instanceof Error
-    ? lastError
-    : new Error('分片上传失败，请重试')
+  await runWithRetry(
+    () => uploadChunkOnce(session, task, onChunkProgress),
+    retryPolicy,
+    () => {
+      task.loaded = 0
+      onChunkProgress(0)
+    },
+  )
 }
 
 /**
  * 分片并行上传多个文件：
  * - 所有文件先建立上传会话，再统一排队上传分片
- * - 分片并发数默认 4，失败自动重试
+ * - 分片并发数默认 4，遇到瞬态网络/网关错误自动有界指数退避重试
  * - 进度按所有文件总字节数聚合，并附带实时平均速度
  */
 export async function uploadFilesInChunks(
@@ -249,11 +326,32 @@ export async function uploadFilesInChunks(
 ): Promise<ChunkedFileResult[]> {
   if (!files.length) return []
 
+  for (const file of files) {
+    if (!file || file.size <= 0) {
+      const name = file?.name || '未命名文件'
+      throw new Error(`文件「${name}」为空（0 字节），无法上传`)
+    }
+  }
+
   const concurrency = Math.max(1, options.concurrency ?? 4)
-  const maxRetries = Math.max(0, options.maxRetries ?? 2)
+  const retryPolicy: RetryPolicy = {
+    maxRetries: Math.max(0, options.maxRetries ?? DEFAULT_MAX_RETRIES),
+    baseRetryDelayMs: Math.max(
+      0,
+      options.baseRetryDelayMs ?? DEFAULT_BASE_RETRY_DELAY_MS,
+    ),
+    maxRetryDelayMs: Math.max(
+      0,
+      options.maxRetryDelayMs ?? DEFAULT_MAX_RETRY_DELAY_MS,
+    ),
+  }
   const report = options.onProgress
 
-  const sessions = await Promise.all(files.map(initUploadSession))
+  const sessions = await Promise.all(
+    files.map((file) =>
+      runWithRetry(() => initUploadSession(file), retryPolicy),
+    ),
+  )
   const total = sessions.reduce((sum, session) => sum + session.file.size, 0)
 
   const tasks: ChunkTask[] = []
@@ -308,7 +406,7 @@ export async function uploadFilesInChunks(
           task.loaded = Math.min(loaded, task.blob.size)
           emitProgress('uploading')
         },
-        maxRetries,
+        retryPolicy,
       )
 
       task.done = true
@@ -328,7 +426,10 @@ export async function uploadFilesInChunks(
 
   await Promise.all(
     sessions.map((session) =>
-      postJson(`/api/upload/chunk/${session.uploadId}/complete`),
+      runWithRetry(
+        () => postJson(`/api/upload/chunk/${session.uploadId}/complete`),
+        retryPolicy,
+      ),
     ),
   )
 

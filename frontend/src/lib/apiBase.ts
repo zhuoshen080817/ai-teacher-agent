@@ -4,8 +4,8 @@
  * - 如需独立跨域部署，可显式设置 `VITE_API_BASE`（兼容旧环境变量 `VITE_API_BASE_URL`）。
  */
 const rawApiBase = (
-  import.meta.env.VITE_API_BASE ||
-  import.meta.env.VITE_API_BASE_URL ||
+  import.meta.env?.VITE_API_BASE ||
+  import.meta.env?.VITE_API_BASE_URL ||
   ''
 ).trim()
 

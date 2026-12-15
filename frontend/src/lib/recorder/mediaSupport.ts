@@ -15,16 +15,18 @@ export interface RecorderErrorInfo {
 
 const DEFAULT_FORMAT_CANDIDATES: readonly RecorderFormat[] = [
   { mimeType: 'audio/webm;codecs=opus', ext: 'webm' },
+  { mimeType: 'audio/webm', ext: 'webm' },
   { mimeType: 'audio/mp4;codecs=mp4a.40.2', ext: 'm4a' },
   { mimeType: 'audio/mp4', ext: 'm4a' },
   { mimeType: 'audio/ogg;codecs=opus', ext: 'ogg' },
 ]
 
 const APPLE_FORMAT_CANDIDATES: readonly RecorderFormat[] = [
-  DEFAULT_FORMAT_CANDIDATES[1],
   DEFAULT_FORMAT_CANDIDATES[2],
-  DEFAULT_FORMAT_CANDIDATES[0],
   DEFAULT_FORMAT_CANDIDATES[3],
+  DEFAULT_FORMAT_CANDIDATES[0],
+  DEFAULT_FORMAT_CANDIDATES[1],
+  DEFAULT_FORMAT_CANDIDATES[4],
 ]
 
 /**

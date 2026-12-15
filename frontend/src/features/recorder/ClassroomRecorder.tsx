@@ -175,6 +175,7 @@ export default function ClassroomRecorder({
         if (confirmDiscardOpen) return
         const engine = engineRef.current
         if (!engine) return
+        engine.resumeAudioContextIfNeeded()
         if (snapshot.state === 'recording') {
           event.preventDefault()
           if (!event.repeat) engine.pause()
@@ -227,6 +228,7 @@ export default function ClassroomRecorder({
   const handleToggleMain = () => {
     const engine = engineRef.current
     if (!engine || isRequesting || isStopping) return
+    engine.resumeAudioContextIfNeeded()
     if (isRecording) {
       engine.pause()
     } else if (isPaused || isInterrupted) {
@@ -332,6 +334,7 @@ export default function ClassroomRecorder({
         role="dialog"
         aria-modal="true"
         aria-labelledby="recorder-title"
+        onPointerDown={() => engineRef.current?.resumeAudioContextIfNeeded()}
         className={`stage-frame workspace-backdrop relative z-10 flex h-[100dvh] w-full flex-col overflow-hidden pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] lg:h-auto lg:max-h-[90dvh] lg:max-w-md lg:rounded-lg lg:border lg:border-line-subtle lg:bg-stage lg:bg-none lg:p-8 lg:shadow-e3 ${
           isRecording ? 'stage-frame-active' : ''
         }`}
