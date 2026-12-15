@@ -1,0 +1,1136 @@
+import { API_BASE_URL } from '../apiBase'
+import {
+  createRecorderNamedError,
+  inferExtFromMimeType,
+  isRecorderSupported,
+  mapGetUserMediaError,
+  pickRecorderFormat,
+  requestClassroomStream,
+  type RecorderErrorInfo,
+} from './mediaSupport'
+import {
+  appendChunk,
+  createSession,
+  listChunks,
+  purgeSession,
+  updateSession,
+  type RecordingSession,
+} from './recordingStore'
+
+export const TIMESLICE_MS = 5000
+export const AUDIO_BITS_PER_SECOND = 48000
+export const HEARTBEAT_MS = 240000
+export const SOFT_LIMIT_MS = 90 * 60000
+export const HARD_LIMIT_MS = 180 * 60000
+export const MIN_FINISH_MS = 3000
+export const SILENCE_RMS = 0.008
+export const SILENCE_WARN_MS = 60000
+
+const LOW_STORAGE_BYTES = 300 * 1024 * 1024
+const TICK_INTERVAL_MS = 250
+const METER_SAMPLE_INTERVAL_MS = 100
+const CLIP_PEAK_THRESHOLD = 0.99
+const CLIP_WINDOW_MS = 2000
+const CLIP_RATIO_THRESHOLD = 0.05
+
+export type RecorderState =
+  | 'idle'
+  | 'requesting'
+  | 'recording'
+  | 'paused'
+  | 'interrupted'
+  | 'stopping'
+  | 'stopped'
+  | 'error'
+
+export type WakeLockState = 'idle' | 'active' | 'unavailable'
+
+export type WarningCode =
+  | 'low-storage'
+  | 'quota-exceeded'
+  | 'interrupted'
+  | 'soft-limit'
+  | 'hard-limit'
+  | 'silence'
+  | 'clipping'
+
+export interface RecorderWarning {
+  code: WarningCode
+  message: string
+}
+
+export interface RecorderSnapshot {
+  state: RecorderState
+  session: RecordingSession | null
+  durationMs: number
+  bytes: number
+  wakeLockState: WakeLockState
+  warning: RecorderWarning | null
+  error: RecorderErrorInfo | null
+  analyser: AnalyserNode | null
+  audioContextUnavailable: boolean
+}
+
+export interface StartRecordingOptions {
+  resumeSession?: RecordingSession | null
+}
+
+interface WakeLockSentinelLike {
+  released: boolean
+  release(): Promise<void>
+  addEventListener?(type: string, listener: () => void): void
+}
+
+interface NavigatorExtended {
+  locks?: {
+    request<T>(
+      name: string,
+      options: { ifAvailable?: boolean },
+      callback: (lock: unknown | null) => Promise<T> | T,
+    ): Promise<T>
+  }
+  wakeLock?: {
+    request(type: 'screen'): Promise<WakeLockSentinelLike>
+  }
+}
+
+type AudioContextCtor = typeof AudioContext
+
+const WARNING_PRIORITY: Record<WarningCode, number> = {
+  'hard-limit': 6,
+  'quota-exceeded': 5,
+  interrupted: 4,
+  'soft-limit': 3,
+  'low-storage': 2,
+  clipping: 1,
+  silence: 1,
+}
+
+function isQuotaExceededError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false
+  const name = 'name' in error ? String((error as { name?: unknown }).name) : ''
+  const code = 'code' in error ? Number((error as { code?: unknown }).code) : 0
+  return (
+    name === 'QuotaExceededError' ||
+    name === 'NS_ERROR_DOM_QUOTA_REACHED' ||
+    code === 22 ||
+    code === 1014
+  )
+}
+
+function formatInterruptDuration(ms: number): string {
+  const totalSec = Math.round(ms / 1000)
+  if (totalSec < 1) return ''
+  if (totalSec < 60) return `约 ${totalSec} 秒`
+  const minutes = Math.floor(totalSec / 60)
+  const seconds = totalSec % 60
+  return seconds > 0 ? `约 ${minutes} 分 ${seconds} 秒` : `约 ${minutes} 分钟`
+}
+
+export class ClassroomRecorderEngine {
+  private state: RecorderState = 'idle'
+  private session: RecordingSession | null = null
+  private currentSegment = 0
+  private chunkIndex = 0
+  private accumulatedMs = 0
+  private activeSincePerf: number | null = null
+  private bytes = 0
+  private wakeLockState: WakeLockState = 'idle'
+  private warning: RecorderWarning | null = null
+  private error: RecorderErrorInfo | null = null
+  private audioContextUnavailable = false
+
+  private stream: MediaStream | null = null
+  private recorder: MediaRecorder | null = null
+  private audioContext: AudioContext | null = null
+  private analyser: AnalyserNode | null = null
+  private meterBuffer: Float32Array<ArrayBuffer> | null = null
+  private wakeLock: WakeLockSentinelLike | null = null
+  private lockRelease: (() => void) | null = null
+
+  private writeQueue: Promise<void> = Promise.resolve()
+  private tickTimer: number | null = null
+  private meterTimer: number | null = null
+  private heartbeatTimer: number | null = null
+  private listenersAttached = false
+  private hiddenAt: number | null = null
+  private softLimitWarned = false
+  private hardLimitTriggered = false
+  private silentSinceMs: number | null = null
+  private clipSamples: Array<{ at: number; clipped: boolean }> = []
+  private stopPromise: Promise<RecordingSession | null> | null = null
+  private disposed = false
+
+  private readonly subscribers = new Set<(snapshot: RecorderSnapshot) => void>()
+  private readonly onHardLimitAutoStop?: (session: RecordingSession) => void
+
+  constructor(options?: {
+    onHardLimitAutoStop?: (session: RecordingSession) => void
+  }) {
+    this.onHardLimitAutoStop = options?.onHardLimitAutoStop
+  }
+
+  subscribe(listener: (snapshot: RecorderSnapshot) => void): () => void {
+    this.subscribers.add(listener)
+    listener(this.getSnapshot())
+    return () => {
+      this.subscribers.delete(listener)
+    }
+  }
+
+  getSnapshot(): RecorderSnapshot {
+    return {
+      state: this.state,
+      session: this.session,
+      durationMs: Math.round(this.getElapsedMs()),
+      bytes: this.bytes,
+      wakeLockState: this.wakeLockState,
+      warning: this.warning,
+      error: this.error,
+      analyser: this.analyser,
+      audioContextUnavailable: this.audioContextUnavailable,
+    }
+  }
+
+  private emit(): void {
+    const snap = this.getSnapshot()
+    for (const listener of this.subscribers) {
+      try {
+        listener(snap)
+      } catch {
+        // 单个监听异常不得影响录音引擎状态流转
+      }
+    }
+  }
+
+  private getElapsedMs(): number {
+    if (this.activeSincePerf === null) return this.accumulatedMs
+    return this.accumulatedMs + Math.max(0, performance.now() - this.activeSincePerf)
+  }
+
+  private freezeClock(): void {
+    if (this.activeSincePerf !== null) {
+      this.accumulatedMs += Math.max(0, performance.now() - this.activeSincePerf)
+      this.activeSincePerf = null
+    }
+  }
+
+  private setWarning(code: WarningCode, message: string): void {
+    if (
+      this.warning &&
+      WARNING_PRIORITY[this.warning.code] > WARNING_PRIORITY[code]
+    ) {
+      return
+    }
+    this.warning = { code, message }
+    this.emit()
+  }
+
+  private clearWarning(code: WarningCode): void {
+    if (this.warning?.code === code) {
+      this.warning = null
+      this.emit()
+    }
+  }
+
+  private async acquireLock(): Promise<boolean> {
+    if (this.lockRelease) return true
+    const nav = navigator as unknown as NavigatorExtended
+    if (!nav.locks || typeof nav.locks.request !== 'function') {
+      return true
+    }
+
+    return new Promise<boolean>((resolve) => {
+      void nav.locks!
+        .request(
+          'classroom-recorder',
+          { ifAvailable: true },
+          (lock) => {
+            if (!lock) {
+              resolve(false)
+              return
+            }
+            return new Promise<void>((release) => {
+              this.lockRelease = release
+              resolve(true)
+            })
+          },
+        )
+        .catch(() => {
+          resolve(true)
+        })
+    })
+  }
+
+  private releaseLock(): void {
+    if (this.lockRelease) {
+      const release = this.lockRelease
+      this.lockRelease = null
+      release()
+    }
+  }
+
+  private async checkMicrophonePermissionDenied(): Promise<boolean> {
+    if (
+      typeof navigator === 'undefined' ||
+      !navigator.permissions ||
+      typeof navigator.permissions.query !== 'function'
+    ) {
+      return false
+    }
+    try {
+      const result = await navigator.permissions.query({
+        name: 'microphone' as PermissionName,
+      })
+      return result.state === 'denied'
+    } catch {
+      return false
+    }
+  }
+
+  private async requestWakeLock(): Promise<void> {
+    const nav = navigator as unknown as NavigatorExtended
+    if (!nav.wakeLock || typeof nav.wakeLock.request !== 'function') {
+      this.wakeLockState = 'unavailable'
+      this.emit()
+      return
+    }
+    if (this.wakeLock && !this.wakeLock.released) {
+      this.wakeLockState = 'active'
+      this.emit()
+      return
+    }
+    try {
+      const sentinel = await nav.wakeLock.request('screen')
+      this.wakeLock = sentinel
+      this.wakeLockState = 'active'
+      sentinel.addEventListener?.('release', () => {
+        if (this.wakeLock === sentinel) {
+          this.wakeLock = null
+          if (
+            document.visibilityState === 'visible' &&
+            (this.state === 'recording' || this.state === 'paused')
+          ) {
+            this.wakeLockState = 'unavailable'
+            this.emit()
+          }
+        }
+      })
+      this.emit()
+    } catch {
+      this.wakeLock = null
+      this.wakeLockState = 'unavailable'
+      this.emit()
+    }
+  }
+
+  private releaseWakeLock(): void {
+    if (this.wakeLock) {
+      const sentinel = this.wakeLock
+      this.wakeLock = null
+      void sentinel.release().catch(() => {})
+    }
+  }
+
+  private initAudioAnalyser(stream: MediaStream): void {
+    this.closeAudioAnalyser()
+    const win = window as Window & { webkitAudioContext?: AudioContextCtor }
+    const AudioCtx = window.AudioContext || win.webkitAudioContext
+    if (!AudioCtx) {
+      this.audioContextUnavailable = true
+      return
+    }
+    try {
+      const ctx = new AudioCtx()
+      if (ctx.state === 'suspended') {
+        void ctx.resume().catch(() => {})
+      }
+      const source = ctx.createMediaStreamSource(stream)
+      const analyser = ctx.createAnalyser()
+      analyser.fftSize = 512
+      analyser.smoothingTimeConstant = 0.6
+      source.connect(analyser)
+      this.audioContext = ctx
+      this.analyser = analyser
+      this.meterBuffer = new Float32Array(
+        new ArrayBuffer(analyser.fftSize * Float32Array.BYTES_PER_ELEMENT),
+      )
+      this.audioContextUnavailable = false
+    } catch {
+      this.audioContextUnavailable = true
+      this.closeAudioAnalyser()
+    }
+  }
+
+  private closeAudioAnalyser(): void {
+    this.analyser = null
+    this.meterBuffer = null
+    if (this.audioContext) {
+      const ctx = this.audioContext
+      this.audioContext = null
+      void ctx.close().catch(() => {})
+    }
+  }
+
+  private createMediaRecorderInstance(
+    stream: MediaStream,
+    preferredMimeType: string,
+  ): MediaRecorder {
+    const options: MediaRecorderOptions = {
+      audioBitsPerSecond: AUDIO_BITS_PER_SECOND,
+    }
+    if (preferredMimeType) {
+      options.mimeType = preferredMimeType
+    }
+
+    try {
+      return new MediaRecorder(stream, options)
+    } catch {
+      return new MediaRecorder(stream)
+    }
+  }
+
+  private startTimers(): void {
+    this.stopTimers()
+
+    this.tickTimer = window.setInterval(() => {
+      if (this.state !== 'recording') return
+      const elapsed = this.getElapsedMs()
+
+      if (!this.hardLimitTriggered && elapsed >= HARD_LIMIT_MS) {
+        this.hardLimitTriggered = true
+        this.setWarning('hard-limit', '已达 3 小时上限，已自动结束并保存')
+        void this.stop().then((finishedSession) => {
+          if (finishedSession) {
+            this.onHardLimitAutoStop?.(finishedSession)
+          }
+        })
+        return
+      }
+
+      if (!this.softLimitWarned && elapsed >= SOFT_LIMIT_MS) {
+        this.softLimitWarned = true
+        this.setWarning(
+          'soft-limit',
+          '已录制 90 分钟，建议在合适时点完成，避免单次过长',
+        )
+      }
+
+      this.emit()
+    }, TICK_INTERVAL_MS)
+
+    this.meterTimer = window.setInterval(() => {
+      if (
+        this.state !== 'recording' ||
+        !this.analyser ||
+        !this.meterBuffer ||
+        document.hidden
+      ) {
+        return
+      }
+
+      this.analyser.getFloatTimeDomainData(this.meterBuffer)
+      let sumSq = 0
+      let peak = 0
+      for (let i = 0; i < this.meterBuffer.length; i += 1) {
+        const sample = this.meterBuffer[i]
+        sumSq += sample * sample
+        const abs = Math.abs(sample)
+        if (abs > peak) peak = abs
+      }
+      const rms = Math.sqrt(sumSq / this.meterBuffer.length)
+      const now = Date.now()
+
+      if (rms < SILENCE_RMS) {
+        if (this.silentSinceMs === null) {
+          this.silentSinceMs = now
+        } else if (now - this.silentSinceMs >= SILENCE_WARN_MS) {
+          this.setWarning(
+            'silence',
+            '已连续 60 秒几乎没有声音，请检查麦克风是否被遮挡，或手机离讲台太远',
+          )
+        }
+      } else {
+        this.silentSinceMs = null
+        this.clearWarning('silence')
+      }
+
+      this.clipSamples.push({ at: now, clipped: peak >= CLIP_PEAK_THRESHOLD })
+      const cutoff = now - CLIP_WINDOW_MS
+      while (this.clipSamples.length > 0 && this.clipSamples[0].at < cutoff) {
+        this.clipSamples.shift()
+      }
+
+      if (this.clipSamples.length >= 10) {
+        let clippedCount = 0
+        for (const item of this.clipSamples) {
+          if (item.clipped) clippedCount += 1
+        }
+        if (clippedCount / this.clipSamples.length > CLIP_RATIO_THRESHOLD) {
+          this.setWarning('clipping', '声音过载，请把手机放远一些')
+        } else {
+          this.clearWarning('clipping')
+        }
+      }
+    }, METER_SAMPLE_INTERVAL_MS)
+
+    this.heartbeatTimer = window.setInterval(() => {
+      if (
+        (this.state === 'recording' || this.state === 'paused') &&
+        document.visibilityState === 'visible'
+      ) {
+        void fetch(`${API_BASE_URL}/api/health`, { cache: 'no-store' }).catch(
+          () => {},
+        )
+      }
+    }, HEARTBEAT_MS)
+  }
+
+  private stopTimers(): void {
+    if (this.tickTimer !== null) {
+      window.clearInterval(this.tickTimer)
+      this.tickTimer = null
+    }
+    if (this.meterTimer !== null) {
+      window.clearInterval(this.meterTimer)
+      this.meterTimer = null
+    }
+    if (this.heartbeatTimer !== null) {
+      window.clearInterval(this.heartbeatTimer)
+      this.heartbeatTimer = null
+    }
+  }
+
+  private readonly handleVisibilityChange = (): void => {
+    if (document.visibilityState === 'hidden') {
+      this.hiddenAt = Date.now()
+      this.flushCurrentSlice()
+      return
+    }
+
+    if (this.state === 'recording' || this.state === 'paused') {
+      const tracks = this.stream?.getAudioTracks() ?? []
+      const trackEnded =
+        tracks.length === 0 || tracks.every((t) => t.readyState === 'ended')
+      const recorderInactive =
+        !this.recorder || this.recorder.state === 'inactive'
+
+      if (trackEnded || recorderInactive) {
+        this.handleInterruption()
+      } else {
+        void this.requestWakeLock()
+      }
+    }
+    this.hiddenAt = null
+  }
+
+  private readonly handlePageHide = (): void => {
+    this.hiddenAt = this.hiddenAt ?? Date.now()
+    this.flushCurrentSlice()
+  }
+
+  private flushCurrentSlice(): void {
+    if (
+      this.state === 'recording' &&
+      this.recorder &&
+      this.recorder.state === 'recording'
+    ) {
+      try {
+        this.recorder.requestData()
+      } catch {
+        // 某些浏览器在刚启动瞬间 requestData 可能抛错，忽略
+      }
+    }
+    if (this.session) {
+      const sessionId = this.session.id
+      const elapsed = Math.round(this.getElapsedMs())
+      this.writeQueue = this.writeQueue.then(async () => {
+        try {
+          const updated = await updateSession(sessionId, {
+            durationMs: elapsed,
+          })
+          if (updated && this.session?.id === sessionId) {
+            this.session = updated
+          }
+        } catch {
+          // 页面即将切后台时忽略持久化异常
+        }
+      })
+    }
+  }
+
+  private attachLifecycleListeners(): void {
+    if (this.listenersAttached) return
+    this.listenersAttached = true
+    document.addEventListener('visibilitychange', this.handleVisibilityChange)
+    window.addEventListener('pagehide', this.handlePageHide)
+  }
+
+  private detachLifecycleListeners(): void {
+    if (!this.listenersAttached) return
+    this.listenersAttached = false
+    document.removeEventListener('visibilitychange', this.handleVisibilityChange)
+    window.removeEventListener('pagehide', this.handlePageHide)
+  }
+
+  private stopMediaStream(): void {
+    if (this.stream) {
+      for (const track of this.stream.getTracks()) {
+        track.onended = null
+        try {
+          track.stop()
+        } catch {
+          // 忽略已停止轨道的异常
+        }
+      }
+      this.stream = null
+    }
+  }
+
+  private handleInterruption(): void {
+    if (
+      this.state === 'interrupted' ||
+      this.state === 'stopping' ||
+      this.state === 'stopped' ||
+      this.state === 'idle'
+    ) {
+      return
+    }
+
+    this.freezeClock()
+    const interruptedMs =
+      this.hiddenAt !== null ? Math.max(0, Date.now() - this.hiddenAt) : 0
+    this.hiddenAt = null
+
+    if (this.recorder && this.recorder.state !== 'inactive') {
+      try {
+        this.recorder.requestData()
+      } catch {
+        // 忽略中断态 requestData 异常
+      }
+      try {
+        this.recorder.stop()
+      } catch {
+        // 忽略中断态 stop 异常
+      }
+    }
+    this.recorder = null
+    this.stopMediaStream()
+    this.closeAudioAnalyser()
+    this.releaseWakeLock()
+    this.stopTimers()
+
+    const durLabel = formatInterruptDuration(interruptedMs)
+    const message = durLabel
+      ? `录音在后台被系统中断${durLabel}，点「继续录制」接着录`
+      : '录音在后台被系统中断，点「继续录制」接着录'
+
+    this.state = 'interrupted'
+    this.warning = { code: 'interrupted', message }
+
+    if (this.session) {
+      const sessionId = this.session.id
+      const nextSegmentCount = Math.max(
+        this.session.segmentCount,
+        this.currentSegment + 1,
+      )
+      const elapsed = Math.round(this.accumulatedMs)
+      this.writeQueue = this.writeQueue.then(async () => {
+        try {
+          const updated = await updateSession(sessionId, {
+            status: 'paused',
+            durationMs: elapsed,
+            segmentCount: nextSegmentCount,
+          })
+          if (updated && this.session?.id === sessionId) {
+            this.session = updated
+            this.emit()
+          }
+        } catch {
+          // 忽略中断回写异常
+        }
+      })
+    }
+
+    this.emit()
+  }
+
+  private checkStorageQuota(): void {
+    if (typeof navigator === 'undefined' || !navigator.storage) return
+    if (typeof navigator.storage.persist === 'function') {
+      void navigator.storage.persist().catch(() => {})
+    }
+    if (typeof navigator.storage.estimate === 'function') {
+      void navigator.storage
+        .estimate()
+        .then((estimate) => {
+          if (
+            typeof estimate.quota === 'number' &&
+            typeof estimate.usage === 'number' &&
+            estimate.quota > 0 &&
+            estimate.quota - estimate.usage < LOW_STORAGE_BYTES
+          ) {
+            this.setWarning(
+              'low-storage',
+              '本机剩余空间较少，建议录完尽快生成课程',
+            )
+          }
+        })
+        .catch(() => {})
+    }
+  }
+
+  async start(options: StartRecordingOptions = {}): Promise<void> {
+    if (this.disposed) return
+    if (this.state === 'requesting' || this.state === 'recording') return
+
+    const resumeTarget = options.resumeSession ?? this.session
+    this.error = null
+    this.warning =
+      this.warning?.code === 'interrupted' ? null : this.warning
+    this.state = 'requesting'
+    this.emit()
+
+    try {
+      if (!isRecorderSupported()) {
+        if (
+          typeof navigator === 'undefined' ||
+          !navigator.mediaDevices?.getUserMedia
+        ) {
+          throw createRecorderNamedError(
+            'InsecureContextError',
+            '需要在 HTTPS 安全连接下才能录音',
+          )
+        }
+        throw createRecorderNamedError(
+          'UnsupportedRecorderError',
+          '当前浏览器不支持直录',
+        )
+      }
+
+      const locked = await this.acquireLock()
+      if (this.disposed) {
+        this.releaseLock()
+        return
+      }
+      if (!locked) {
+        throw createRecorderNamedError(
+          'RecorderLockError',
+          '另一个页面正在录音，请先结束那边的录音',
+        )
+      }
+
+      const isDenied = await this.checkMicrophonePermissionDenied()
+      if (this.disposed) {
+        this.releaseLock()
+        return
+      }
+      if (isDenied) {
+        throw createRecorderNamedError(
+          'NotAllowedError',
+          'Microphone permission denied',
+        )
+      }
+
+      const stream = await requestClassroomStream()
+      if (this.disposed) {
+        for (const track of stream.getTracks()) {
+          try {
+            track.stop()
+          } catch {
+            // 忽略停止异常
+          }
+        }
+        this.releaseLock()
+        return
+      }
+      this.stream = stream
+
+      for (const track of stream.getAudioTracks()) {
+        track.onended = () => {
+          if (this.state === 'recording' || this.state === 'paused') {
+            this.handleInterruption()
+          }
+        }
+      }
+
+      this.initAudioAnalyser(stream)
+
+      const format = pickRecorderFormat()
+      const recorder = this.createMediaRecorderInstance(stream, format.mimeType)
+      const actualMimeType =
+        recorder.mimeType || format.mimeType || 'audio/webm'
+      const actualExt = format.mimeType
+        ? format.ext
+        : inferExtFromMimeType(recorder.mimeType)
+
+      let session: RecordingSession
+      if (resumeTarget) {
+        const existingChunks = await listChunks(resumeTarget.id)
+        const maxChunkSegment = existingChunks.reduce(
+          (max, item) => Math.max(max, item.segment),
+          -1,
+        )
+        const nextSegment = Math.max(
+          resumeTarget.segmentCount,
+          maxChunkSegment + 1,
+        )
+        this.currentSegment = nextSegment
+        this.chunkIndex = 0
+        this.accumulatedMs = resumeTarget.durationMs
+        this.bytes = resumeTarget.bytes
+
+        const updated = await updateSession(resumeTarget.id, {
+          status: 'recording',
+          segmentCount: nextSegment + 1,
+          mimeType: resumeTarget.mimeType || actualMimeType,
+          ext: resumeTarget.ext || actualExt,
+        })
+        session =
+          updated ??
+          (await createSession({
+            mimeType: actualMimeType,
+            ext: actualExt,
+          }))
+      } else {
+        this.currentSegment = 0
+        this.chunkIndex = 0
+        this.accumulatedMs = 0
+        this.bytes = 0
+        session = await createSession({
+          mimeType: actualMimeType,
+          ext: actualExt,
+        })
+      }
+
+      if (this.disposed) {
+        this.stopMediaStream()
+        this.closeAudioAnalyser()
+        this.releaseLock()
+        return
+      }
+
+      this.session = session
+      this.recorder = recorder
+      this.softLimitWarned = this.accumulatedMs >= SOFT_LIMIT_MS
+      this.hardLimitTriggered = false
+      this.silentSinceMs = null
+      this.clipSamples = []
+
+      const segmentForRecorder = this.currentSegment
+      const sessionIdForRecorder = session.id
+
+      recorder.ondataavailable = (event: BlobEvent) => {
+        if (!event.data || event.data.size <= 0) return
+        const index = this.chunkIndex
+        this.chunkIndex += 1
+        const blob = event.data
+        const at = Date.now()
+        const elapsed = Math.round(this.getElapsedMs())
+
+        this.writeQueue = this.writeQueue.then(async () => {
+          try {
+            const updated = await appendChunk(
+              {
+                sessionId: sessionIdForRecorder,
+                segment: segmentForRecorder,
+                index,
+                blob,
+                at,
+              },
+              elapsed,
+            )
+            if (updated && this.session?.id === sessionIdForRecorder) {
+              this.session = updated
+              this.bytes = updated.bytes
+              this.emit()
+            }
+          } catch (err) {
+            if (isQuotaExceededError(err)) {
+              this.setWarning(
+                'quota-exceeded',
+                '本机存储空间不足，已自动暂停，请先完成并上传',
+              )
+              if (this.state === 'recording') {
+                this.pause()
+              }
+            }
+          }
+        })
+      }
+
+      recorder.onerror = () => {
+        if (this.state === 'recording' || this.state === 'paused') {
+          this.handleInterruption()
+        }
+      }
+
+      recorder.start(TIMESLICE_MS)
+
+      this.activeSincePerf = performance.now()
+      this.state = 'recording'
+      this.attachLifecycleListeners()
+      this.startTimers()
+      this.emit()
+
+      void this.requestWakeLock()
+      this.checkStorageQuota()
+    } catch (error) {
+      this.stopMediaStream()
+      this.closeAudioAnalyser()
+      this.releaseWakeLock()
+      this.stopTimers()
+      this.detachLifecycleListeners()
+      this.releaseLock()
+
+      this.error = mapGetUserMediaError(error)
+      this.state = 'error'
+      this.emit()
+    }
+  }
+
+  pause(): void {
+    if (this.state !== 'recording' || !this.recorder) return
+    if (this.recorder.state !== 'recording') return
+
+    this.freezeClock()
+    try {
+      this.recorder.requestData()
+    } catch {
+      // 忽略暂存末片异常
+    }
+    try {
+      this.recorder.pause()
+    } catch {
+      this.handleInterruption()
+      return
+    }
+
+    this.state = 'paused'
+    this.silentSinceMs = null
+    this.clipSamples = []
+
+    if (this.session) {
+      const sessionId = this.session.id
+      const elapsed = Math.round(this.accumulatedMs)
+      this.writeQueue = this.writeQueue.then(async () => {
+        try {
+          const updated = await updateSession(sessionId, {
+            status: 'paused',
+            durationMs: elapsed,
+          })
+          if (updated && this.session?.id === sessionId) {
+            this.session = updated
+          }
+        } catch {
+          // 忽略暂停状态落盘异常
+        }
+      })
+    }
+
+    this.emit()
+  }
+
+  async resume(): Promise<void> {
+    if (this.state === 'interrupted') {
+      if (this.session) {
+        await this.start({ resumeSession: this.session })
+      }
+      return
+    }
+
+    if (this.state !== 'paused' || !this.recorder) return
+
+    const tracks = this.stream?.getAudioTracks() ?? []
+    if (
+      tracks.length === 0 ||
+      tracks.every((t) => t.readyState === 'ended') ||
+      this.recorder.state === 'inactive'
+    ) {
+      this.handleInterruption()
+      return
+    }
+
+    if (this.audioContext?.state === 'suspended') {
+      void this.audioContext.resume().catch(() => {})
+    }
+
+    try {
+      this.recorder.resume()
+    } catch {
+      this.handleInterruption()
+      return
+    }
+
+    this.activeSincePerf = performance.now()
+    this.silentSinceMs = null
+    this.clipSamples = []
+    this.state = 'recording'
+
+    if (this.session) {
+      const sessionId = this.session.id
+      this.writeQueue = this.writeQueue.then(async () => {
+        try {
+          const updated = await updateSession(sessionId, {
+            status: 'recording',
+          })
+          if (updated && this.session?.id === sessionId) {
+            this.session = updated
+          }
+        } catch {
+          // 忽略恢复状态落盘异常
+        }
+      })
+    }
+
+    void this.requestWakeLock()
+    this.emit()
+  }
+
+  async stop(): Promise<RecordingSession | null> {
+    if (this.stopPromise) return this.stopPromise
+
+    this.stopPromise = this.performStop()
+    try {
+      return await this.stopPromise
+    } finally {
+      this.stopPromise = null
+    }
+  }
+
+  private async performStop(): Promise<RecordingSession | null> {
+    this.freezeClock()
+    this.stopTimers()
+    this.detachLifecycleListeners()
+    this.state = 'stopping'
+    this.emit()
+
+    const activeRecorder = this.recorder
+    this.recorder = null
+
+    if (activeRecorder && activeRecorder.state !== 'inactive') {
+      await new Promise<void>((resolve) => {
+        let settled = false
+        const finish = () => {
+          if (settled) return
+          settled = true
+          window.clearTimeout(fallbackTimer)
+          resolve()
+        }
+        const fallbackTimer = window.setTimeout(finish, 4000)
+        const prevOnStop = activeRecorder.onstop
+        activeRecorder.onstop = (ev) => {
+          prevOnStop?.call(activeRecorder, ev)
+          finish()
+        }
+
+        try {
+          if (activeRecorder.state === 'recording') {
+            activeRecorder.requestData()
+          }
+        } catch {
+          // 忽略末片请求异常
+        }
+        try {
+          activeRecorder.stop()
+        } catch {
+          finish()
+        }
+      })
+    }
+
+    await this.writeQueue
+
+    let finalSession = this.session
+    if (finalSession) {
+      const updated = await updateSession(finalSession.id, {
+        status: 'stopped',
+        durationMs: Math.round(this.accumulatedMs),
+        segmentCount: Math.max(
+          finalSession.segmentCount,
+          this.currentSegment + 1,
+        ),
+      })
+      if (updated) {
+        finalSession = updated
+        this.session = updated
+        this.bytes = updated.bytes
+      }
+    }
+
+    this.stopMediaStream()
+    this.closeAudioAnalyser()
+    this.releaseWakeLock()
+    this.releaseLock()
+
+    this.state = 'stopped'
+    this.emit()
+    return finalSession
+  }
+
+  async cancel(): Promise<void> {
+    this.freezeClock()
+    this.stopTimers()
+    this.detachLifecycleListeners()
+
+    const activeRecorder = this.recorder
+    this.recorder = null
+    if (activeRecorder && activeRecorder.state !== 'inactive') {
+      activeRecorder.ondataavailable = null
+      activeRecorder.onerror = null
+      try {
+        activeRecorder.stop()
+      } catch {
+        // 忽略取消停录异常
+      }
+    }
+
+    this.stopMediaStream()
+    this.closeAudioAnalyser()
+    this.releaseWakeLock()
+    this.releaseLock()
+
+    await this.writeQueue
+
+    if (this.session) {
+      const idToPurge = this.session.id
+      this.session = null
+      await purgeSession(idToPurge).catch(() => {})
+    }
+
+    this.accumulatedMs = 0
+    this.bytes = 0
+    this.warning = null
+    this.error = null
+    this.state = 'idle'
+    this.emit()
+  }
+
+  dispose(): void {
+    this.disposed = true
+    this.freezeClock()
+    this.stopTimers()
+    this.detachLifecycleListeners()
+
+    const activeRecorder = this.recorder
+    this.recorder = null
+    if (activeRecorder && activeRecorder.state !== 'inactive') {
+      try {
+        activeRecorder.requestData()
+      } catch {
+        // 忽略卸载刷片异常
+      }
+      try {
+        activeRecorder.stop()
+      } catch {
+        // 忽略卸载停录异常
+      }
+    }
+
+    this.stopMediaStream()
+    this.closeAudioAnalyser()
+    this.releaseWakeLock()
+    this.releaseLock()
+    this.subscribers.clear()
+  }
+}

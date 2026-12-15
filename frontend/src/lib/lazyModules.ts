@@ -38,6 +38,18 @@ const notesDrawerLoader = createCachedLoader(
 const lectureBoardLoader = createCachedLoader(
   () => import('../components/LectureBoard'),
 )
+const stageLoader = createCachedLoader(
+  () => import('../features/stage/Stage'),
+)
+const classroomRecorderLoader = createCachedLoader(
+  () => import('../features/recorder/ClassroomRecorder'),
+)
+const recoveryBannerLoader = createCachedLoader(
+  () => import('../features/recorder/RecoveryBanner'),
+)
+const recordingStoreLoader = createCachedLoader(
+  () => import('./recorder/recordingStore'),
+)
 
 export const loadExamCenter = examCenterLoader.load
 export const prefetchExamCenter = examCenterLoader.prefetch
@@ -56,3 +68,15 @@ export const prefetchNotesDrawer = notesDrawerLoader.prefetch
 
 export const loadLectureBoard = lectureBoardLoader.load
 export const prefetchLectureBoard = lectureBoardLoader.prefetch
+
+export const loadStage = stageLoader.load
+export const prefetchStage = stageLoader.prefetch
+
+export const loadClassroomRecorder = classroomRecorderLoader.load
+export const prefetchClassroomRecorder = classroomRecorderLoader.prefetch
+
+export const loadRecoveryBanner = recoveryBannerLoader.load
+export const prefetchRecoveryBanner = recoveryBannerLoader.prefetch
+
+export const loadRecordingStore = recordingStoreLoader.load
+export const prefetchRecordingStore = recordingStoreLoader.prefetch

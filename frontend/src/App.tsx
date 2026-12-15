@@ -11,6 +11,8 @@ import {
 } from 'react'
 import { motion } from 'motion/react'
 import {
+  BoardSuspenseFallback,
+  Button,
   DrawerSuspenseFallback,
   Icon,
   IconButton,
@@ -20,7 +22,6 @@ import {
 import { SPRINGS } from './styles/tokens'
 import ChatPanel from './features/companion/ChatPanel'
 import TopBar from './features/shell/TopBar'
-import Stage from './features/stage/Stage'
 import type { FavoriteTargetPayload } from './components/FavoriteConfirmModal'
 import type {
   FavoriteRecord,
@@ -29,22 +30,32 @@ import type {
 } from './components/FavoritesModal'
 import MarkdownView from './components/MarkdownView'
 import {
+  loadClassroomRecorder,
   loadExamCenter,
   loadFavoriteConfirm,
   loadFavorites,
   loadMindmap,
   loadNotesDrawer,
+  loadRecordingStore,
+  loadRecoveryBanner,
+  loadStage,
+  prefetchClassroomRecorder,
   prefetchFavoriteConfirm,
   prefetchFavorites,
   prefetchMindmap,
+  prefetchStage,
 } from './lib/lazyModules'
+import type { RecordingSession } from './lib/recorder/recordingStore'
 import { useStableCallback } from './lib/useStableCallback'
 
+const Stage = lazy(loadStage)
 const NotesDrawer = lazy(loadNotesDrawer)
 const FavoriteConfirmModal = lazy(loadFavoriteConfirm)
 const FavoritesModal = lazy(loadFavorites)
 const MindmapModal = lazy(loadMindmap)
 const ExamCenterModal = lazy(loadExamCenter)
+const ClassroomRecorder = lazy(loadClassroomRecorder)
+const RecoveryBanner = lazy(loadRecoveryBanner)
 import { audioBus } from './lib/audioBus'
 import { beatsToStaticHtml } from './lib/boardUtils'
 import { formatDateTime } from './lib/dateTime'
@@ -834,8 +845,20 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
   const [uploadMessage, setUploadMessage] = useState('')
   const [copyState, setCopyState] = useState<CopyState>('idle')
   const [uploadStage, setUploadStage] = useState<
-    'ppt' | 'image' | 'audio' | null
+    'warmup' | 'ppt' | 'image' | 'audio' | null
   >(null)
+  const [recorderOpen, setRecorderOpen] = useState(false)
+  const [recorderResumeSession, setRecorderResumeSession] =
+    useState<RecordingSession | null>(null)
+  const [recoverableSession, setRecoverableSession] =
+    useState<RecordingSession | null>(null)
+  const [failedBackupSession, setFailedBackupSession] =
+    useState<RecordingSession | null>(null)
+  const [uploadingRecordingId, setUploadingRecordingId] = useState<
+    string | null
+  >(null)
+  const recordingTaskIdRef = useRef<number | null>(null)
+  const recordingSessionIdRef = useRef<string | null>(null)
   const [uploadProgress, setUploadProgress] = useState<UploadProgress | null>(
     null,
   )
@@ -1312,6 +1335,7 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
   const favoriteConfirmOpenRef = useRef(favoriteConfirmTarget !== null)
   const mindmapOpenRef = useRef(mindmapModal.open)
   const examCenterOpenRef = useRef(examCenterOpen)
+  const recorderOpenRef = useRef(recorderOpen)
 
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
@@ -1321,7 +1345,8 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
         favoritesOpenRef.current ||
         favoriteConfirmOpenRef.current ||
         mindmapOpenRef.current ||
-        examCenterOpenRef.current
+        examCenterOpenRef.current ||
+        recorderOpenRef.current
       ) {
         return
       }
@@ -1508,6 +1533,18 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
           setPhase('completed')
           resetLiveSession(0)
           appendMessage('assistant', pickLine(READY_LINES), 'system')
+          if (
+            taskId === recordingTaskIdRef.current &&
+            recordingSessionIdRef.current
+          ) {
+            const purgeId = recordingSessionIdRef.current
+            recordingTaskIdRef.current = null
+            recordingSessionIdRef.current = null
+            setFailedBackupSession(null)
+            void loadRecordingStore()
+              .then((s) => s.purgeSession(purgeId))
+              .catch(() => {})
+          }
           void loadHistory()
         } else if (data.status === 'failed') {
           clearInterval(timer)
@@ -1515,6 +1552,18 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
           setPhase('failed')
           resetLiveSession(0)
           appendMessage('assistant', pickLine(FAILED_LINES), 'system')
+          if (
+            taskId === recordingTaskIdRef.current &&
+            recordingSessionIdRef.current
+          ) {
+            const backupId = recordingSessionIdRef.current
+            void loadRecordingStore()
+              .then((s) => s.getSession(backupId))
+              .then((s) => {
+                if (s && s.bytes > 0) setFailedBackupSession(s)
+              })
+              .catch(() => {})
+          }
           void loadHistory()
         } else if (data.status === 'cancelled') {
           clearInterval(timer)
@@ -3246,7 +3295,63 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
     favoriteConfirmOpenRef.current = favoriteConfirmTarget !== null
     mindmapOpenRef.current = mindmapModal.open
     examCenterOpenRef.current = examCenterOpen
+    recorderOpenRef.current = recorderOpen
   })
+
+  async function hasRecorderDb(): Promise<boolean> {
+    if (typeof indexedDB === 'undefined') return false
+    if (typeof indexedDB.databases !== 'function') return true
+    const dbs = await indexedDB.databases()
+    return dbs.some((db) => db.name === 'ai-tutor-recorder')
+  }
+
+  // 空闲时检测本机是否有未上传录音（无录音库时零 chunk 请求）
+  useEffect(() => {
+    let cancelled = false
+    const check = () => {
+      void hasRecorderDb()
+        .then((exists) =>
+          exists && !cancelled
+            ? loadRecordingStore().then((s) => s.purgeAndFindRecoverable())
+            : null,
+        )
+        .then((found) => {
+          if (!cancelled && found) setRecoverableSession(found)
+        })
+        .catch(() => {})
+    }
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number
+      cancelIdleCallback?: (id: number) => void
+    }
+    if (win.requestIdleCallback) {
+      const id = win.requestIdleCallback(check, { timeout: 1500 })
+      return () => {
+        cancelled = true
+        win.cancelIdleCallback?.(id)
+      }
+    }
+    const id = window.setTimeout(check, 1500)
+    return () => {
+      cancelled = true
+      window.clearTimeout(id)
+    }
+  }, [])
+
+  // 录音接管层打开或存在未上传本机录音时拦截离开
+  const hasPendingRecording =
+    recorderOpen ||
+    (recoverableSession !== null && recoverableSession.status !== 'uploaded')
+
+  useEffect(() => {
+    if (!hasPendingRecording) return
+    const onUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault()
+      e.returnValue = ''
+    }
+    window.addEventListener('beforeunload', onUnload)
+    return () => window.removeEventListener('beforeunload', onUnload)
+  }, [hasPendingRecording])
 
   function goToLiveSegment(index: number) {
     if (isLiveBusyState(liveRef.current.liveState)) return
@@ -3303,23 +3408,37 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
     return data.task_id
   }
 
-  async function uploadFiles() {
-    if (!selectedFiles.length || phase === 'uploading') return
+  async function uploadFiles(
+    extraAudio?: File[],
+    recordingSessionId?: string,
+  ) {
+    const audioFiles = extraAudio
+      ? [...selectedFiles, ...extraAudio]
+      : selectedFiles
+    if (!audioFiles.length || phase === 'uploading') return
 
     const normalizedSubject = subject.trim()
+    const isRecordingUpload = Boolean(recordingSessionId)
 
-    setBatchCount(selectedFiles.length)
+    setBatchCount(audioFiles.length)
     setTaskId(null)
     setResult('')
     setUploadMessage('')
     setCopyState('idle')
-    setUploadStage(null)
+    setUploadStage(isRecordingUpload ? 'warmup' : null)
     setUploadProgress(null)
+    setUploadingRecordingId(recordingSessionId ?? null)
+    setFailedBackupSession(null)
     setStoryboard([])
     resetLiveSession(0)
     setPhase('uploading')
 
     try {
+      if (recordingSessionId) {
+        const store = await loadRecordingStore()
+        await store.prepareSessionForUpload(recordingSessionId)
+      }
+
       let currentTaskId = pptTaskId
 
       if (selectedPpt && currentTaskId === null) {
@@ -3370,7 +3489,7 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
       setUploadStage('audio')
       setUploadProgress(null)
 
-      const uploaded = await uploadFilesInChunks(selectedFiles, {
+      const uploaded = await uploadFilesInChunks(audioFiles, {
         onProgress: setUploadProgress,
         concurrency: 4,
       })
@@ -3396,21 +3515,94 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
         throw new Error('上传接口返回数据异常')
       }
 
+      if (recordingSessionId) {
+        const store = await loadRecordingStore()
+        await store.markUploaded(recordingSessionId, data.task_id)
+        recordingTaskIdRef.current = data.task_id
+        recordingSessionIdRef.current = recordingSessionId
+        setRecoverableSession(null)
+      }
+
       setUploadStage(null)
       setUploadProgress(null)
+      setUploadingRecordingId(null)
       setProcessingProgress(0)
       setProcessingMessage('文件已合并，后台预处理已启动，正在排队处理…')
       setTaskId(data.task_id)
       setPhase('processing')
+      prefetchStage()
       void loadHistory()
     } catch (error) {
       setUploadStage(null)
       setUploadProgress(null)
+      setUploadingRecordingId(null)
       setPhase('error')
-      setUploadMessage(
-        error instanceof Error ? error.message : '上传失败，请稍后重试',
-      )
+      const baseMessage =
+        error instanceof Error ? error.message : '上传失败，请稍后重试'
+      if (recordingSessionId) {
+        const store = await loadRecordingStore()
+        const failed = await store.failSessionUpload(
+          recordingSessionId,
+          baseMessage,
+        )
+        setRecoverableSession(failed.recoverable)
+        setUploadMessage(failed.message)
+      } else {
+        setUploadMessage(baseMessage)
+      }
     }
+  }
+
+  function handleOpenRecorder(resume: RecordingSession | null = null) {
+    if (phase === 'uploading') return
+    audioBus.stopAll()
+    setRecorderResumeSession(resume)
+    setRecorderOpen(true)
+  }
+
+  function handleCloseRecorder() {
+    setRecorderOpen(false)
+    setRecorderResumeSession(null)
+    void loadRecordingStore()
+      .then((s) => s.findRecoverableSession())
+      .then(setRecoverableSession)
+      .catch(() => {})
+  }
+
+  function handleFinishRecording(files: File[], sessionId: string) {
+    setRecorderOpen(false)
+    setRecorderResumeSession(null)
+    void uploadFiles(files, sessionId)
+  }
+
+  async function uploadSavedRecording(
+    session: RecordingSession | null,
+    isBackup: boolean,
+  ) {
+    if (!session || phase === 'uploading') return
+    try {
+      const store = await loadRecordingStore()
+      const files = await store.buildUploadFilesOrPurge(session)
+      if (!files) {
+        showToast('本机录音为空或已过期', 'warn')
+        if (isBackup) setFailedBackupSession(null)
+        else setRecoverableSession(null)
+        return
+      }
+      await uploadFiles(files, session.id)
+    } catch {
+      showToast('读取本机录音失败，请重试', 'warn')
+    }
+  }
+
+  function handleDiscardRecoverable() {
+    if (!recoverableSession || phase === 'uploading') return
+    const targetId = recoverableSession.id
+    setRecoverableSession(null)
+    void loadRecordingStore()
+      .then((s) => s.purgeSession(targetId))
+      .catch(() => {})
+    showToast('已放弃本机录音')
   }
 
   function handleAudioFiles(
@@ -3685,6 +3877,8 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
     setCopyState('idle')
     setUploadStage(null)
     setUploadProgress(null)
+    setUploadingRecordingId(null)
+    setFailedBackupSession(null)
     setProcessingProgress(0)
     setProcessingMessage('')
     setStoryboard([])
@@ -3754,6 +3948,7 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
   }
 
   async function openHistoryTask(id: number) {
+    prefetchStage()
     resetLiveSession(0)
     setHistoryError('')
     setUploadMessage('')
@@ -3796,6 +3991,17 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
       } else if (data.status === 'failed') {
         setUploadMessage(data.result ?? '该任务处理失败')
         setPhase('failed')
+        setFailedBackupSession(null)
+        void hasRecorderDb()
+          .then((exists) =>
+            exists
+              ? loadRecordingStore().then((s) => s.findSessionByTaskId(id))
+              : null,
+          )
+          .then((backup) => {
+            if (backup) setFailedBackupSession(backup)
+          })
+          .catch(() => {})
       } else if (data.status === 'cancelled') {
         setPhase('idle')
         showToast('该任务已取消，可点击「断点重试」恢复或重新上传')
@@ -3818,6 +4024,7 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
 
   async function loadMockTask() {
     if (mockLoading) return
+    prefetchStage()
 
     setMockLoading(true)
 
@@ -4024,6 +4231,18 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
 
   const canStart = selectedFiles.length > 0 && phase !== 'uploading'
 
+  const hasSecureMedia =
+    typeof navigator !== 'undefined' &&
+    Boolean(
+      navigator.mediaDevices &&
+        typeof navigator.mediaDevices.getUserMedia === 'function',
+    )
+  const hasMediaRecorder =
+    typeof window !== 'undefined' && typeof window.MediaRecorder === 'function'
+  const isWeChatBrowser =
+    typeof navigator !== 'undefined' &&
+    /MicroMessenger/i.test(navigator.userAgent || '')
+
   const uploadPercent =
     uploadProgress && uploadProgress.total > 0
       ? Math.min(
@@ -4194,7 +4413,7 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
           isFocusDimmed={isFocusDimmed}
           mobileOpen={companionMobileOpen}
           onMobileOpenChange={setCompanionMobileOpen}
-          hideMobileFab={phase === 'completed'}
+          hideMobileFab={phase === 'completed' || recorderOpen}
           onUnreadChange={setCompanionUnread}
         />
 
@@ -4225,6 +4444,20 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
                 onDragOver={(event) => event.preventDefault()}
                 onDrop={(event) => event.preventDefault()}
               >
+                {recoverableSession && (
+                  <Suspense fallback={null}>
+                    <RecoveryBanner
+                      session={recoverableSession}
+                      busy={phase === 'uploading'}
+                      onUpload={() =>
+                        void uploadSavedRecording(recoverableSession, false)
+                      }
+                      onResume={() => handleOpenRecorder(recoverableSession)}
+                      onDiscard={handleDiscardRecoverable}
+                    />
+                  </Suspense>
+                )}
+
                 <div className="flex flex-wrap items-end justify-between gap-4">
                   <div>
                     <h1 className="text-display font-semibold text-fg-1">
@@ -4243,117 +4476,71 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
                   </div>
                 </div>
 
-                <div className="mt-6 flex flex-col lg:grid lg:grid-cols-3 lg:gap-3">
-                  <label
-                    htmlFor="audio-upload"
-                    onDragEnter={(event) =>
-                      handleUploadDragOver(event, 'audio')
-                    }
-                    onDragOver={(event) =>
-                      handleUploadDragOver(event, 'audio')
-                    }
-                    onDragLeave={(event) =>
-                      handleUploadDragLeave(event, 'audio')
-                    }
-                    onDrop={(event) => handleUploadDrop(event, 'audio')}
-                    className={`flex min-h-touch cursor-pointer items-center gap-3 rounded-md border px-4 py-3 transition-colors active:bg-surface-3 lg:order-2 ${
-                      dragTarget === 'audio'
-                        ? 'border-accent/50 bg-surface-3'
-                        : 'border-line-subtle bg-surface-2 hover:border-line hover:bg-surface-3'
-                    } ${
-                      phase === 'uploading'
-                        ? 'pointer-events-none opacity-60'
-                        : ''
-                    }`}
-                  >
-                    <input
-                      id="audio-upload"
-                      type="file"
-                      multiple
-                      accept="audio/*,.mp3,.wav,.m4a,.aac,.ogg,.oga,.opus,.flac,.wma,.amr,.aiff,.aif,.mka,.webm,.3gp,.mp4,.caf,.ac3,.ape,.m4b"
-                      className="hidden"
-                      onChange={(event) => {
-                        handleAudioFiles(event.target.files)
-                        event.target.value = ''
-                      }}
-                    />
-                    <Icon name="upload" className="h-5 w-5 text-fg-2" />
-                    <div className="min-w-0">
-                      <p className="text-body font-medium text-fg-1">
-                        导入录音文件
-                      </p>
-                      <p className="mt-0.5 truncate text-meta text-fg-3">
-                        {selectedFiles.length > 0
-                          ? `已选择 ${selectedFiles.length} 个音频`
-                          : `已有录音？常见格式 ≤ ${MAX_UPLOAD_SIZE_LABEL}`}
-                      </p>
-                    </div>
-                  </label>
-
-                  <p className="mt-4 text-meta text-fg-3 lg:hidden">可选资料</p>
-
-                  <div className="mt-2 grid grid-cols-2 gap-2 lg:contents">
-                    <label
-                      htmlFor="ppt-upload"
-                      onDragEnter={(event) => handleUploadDragOver(event, 'ppt')}
-                      onDragOver={(event) => handleUploadDragOver(event, 'ppt')}
-                      onDragLeave={(event) => handleUploadDragLeave(event, 'ppt')}
-                      onDrop={(event) => handleUploadDrop(event, 'ppt')}
-                      className={`flex min-h-touch cursor-pointer items-center gap-2.5 rounded-md border px-3 py-2.5 transition-colors active:bg-surface-3 lg:order-1 lg:gap-3 lg:px-4 lg:py-3 ${
-                        dragTarget === 'ppt'
-                          ? 'border-accent/50 bg-surface-3'
-                          : 'border-line-subtle bg-surface-2 hover:border-line hover:bg-surface-3'
-                      } ${
-                        phase === 'uploading'
-                          ? 'pointer-events-none opacity-60'
-                          : ''
-                      }`}
-                    >
-                      <input
-                        id="ppt-upload"
-                        type="file"
-                        accept=".pptx,.pdf,application/pdf,application/vnd.openxmlformats-officedocument.presentationml.presentation"
-                        className="hidden"
-                        onChange={(event) => {
-                          handlePptFile(event.target.files?.[0])
-                          event.target.value = ''
-                        }}
-                      />
-                      <Icon name="file" className="h-5 w-5 text-fg-2" />
+                <div className="mt-6 flex flex-col gap-4 lg:grid lg:grid-cols-5 lg:gap-4">
+                  <section className="flex flex-col justify-between rounded-md border border-line-subtle bg-surface-1 p-4 lg:col-span-3 lg:p-5">
+                    <div className="flex items-start gap-3">
+                      <div className="flex size-touch shrink-0 items-center justify-center rounded-md bg-accent-soft text-accent">
+                        <Icon name="record" className="h-5 w-5" />
+                      </div>
                       <div className="min-w-0">
-                        <p className="truncate text-ui font-medium text-fg-1 lg:text-body">
-                          <span className="lg:hidden">PPT / PDF</span>
-                          <span className="hidden lg:inline">上传 PPT / PDF 课件</span>
-                        </p>
-                        <p className="mt-0.5 truncate text-meta text-fg-3">
-                          {selectedPpt ? (
-                            selectedPpt.name
-                          ) : (
-                            <>
-                              <span className="lg:hidden">可选 · .pptx / .pdf</span>
-                              <span className="hidden lg:inline">
-                                可选 · .pptx / .pdf · 支持拖拽
-                              </span>
-                            </>
-                          )}
+                        <h2 className="text-read font-semibold text-fg-1">
+                          直接录制课堂
+                        </h2>
+                        <p className="mt-0.5 text-meta text-fg-3">
+                          上课时打开，下课点完成即生成课程 · 切后台/断网不丢
                         </p>
                       </div>
-                    </label>
+                    </div>
 
+                    <div className="mt-4">
+                      {!hasSecureMedia ? (
+                        <p className="rounded-sm bg-accent-soft px-3 py-2 text-meta text-accent">
+                          需要在 HTTPS 安全连接下才能录音
+                        </p>
+                      ) : (
+                        <>
+                          <Button
+                            variant="primary"
+                            size="lg"
+                            className="w-full"
+                            disabled={!hasMediaRecorder || phase === 'uploading'}
+                            onPointerEnter={prefetchClassroomRecorder}
+                            onFocus={prefetchClassroomRecorder}
+                            onClick={() => handleOpenRecorder(null)}
+                          >
+                            <Icon name="record" className="h-4 w-4" />
+                            开始录制
+                          </Button>
+                          {!hasMediaRecorder && (
+                            <p className="mt-2 text-meta text-fg-3">
+                              当前浏览器不支持直录，请用系统浏览器打开或改用下方「导入录音文件」
+                            </p>
+                          )}
+                          {hasMediaRecorder && isWeChatBrowser && (
+                            <p className="mt-2 text-meta text-accent">
+                              微信内录音可能被系统中断，建议点右上角「在浏览器打开」
+                            </p>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  </section>
+
+                  <div className="flex flex-col lg:col-span-2">
                     <label
-                      htmlFor="image-upload"
+                      htmlFor="audio-upload"
                       onDragEnter={(event) =>
-                        handleUploadDragOver(event, 'image')
+                        handleUploadDragOver(event, 'audio')
                       }
                       onDragOver={(event) =>
-                        handleUploadDragOver(event, 'image')
+                        handleUploadDragOver(event, 'audio')
                       }
                       onDragLeave={(event) =>
-                        handleUploadDragLeave(event, 'image')
+                        handleUploadDragLeave(event, 'audio')
                       }
-                      onDrop={(event) => handleUploadDrop(event, 'image')}
-                      className={`flex min-h-touch cursor-pointer items-center gap-2.5 rounded-md border px-3 py-2.5 transition-colors active:bg-surface-3 lg:order-3 lg:gap-3 lg:px-4 lg:py-3 ${
-                        dragTarget === 'image'
+                      onDrop={(event) => handleUploadDrop(event, 'audio')}
+                      className={`flex min-h-touch cursor-pointer items-center gap-3 rounded-md border px-4 py-3 transition-colors active:bg-surface-3 ${
+                        dragTarget === 'audio'
                           ? 'border-accent/50 bg-surface-3'
                           : 'border-line-subtle bg-surface-2 hover:border-line hover:bg-surface-3'
                       } ${
@@ -4363,29 +4550,130 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
                       }`}
                     >
                       <input
-                        id="image-upload"
+                        id="audio-upload"
                         type="file"
                         multiple
-                        accept=".jpg,.jpeg,.png,.webp,.bmp,.gif,image/*"
+                        accept="audio/*,.mp3,.wav,.m4a,.aac,.ogg,.oga,.opus,.flac,.wma,.amr,.aiff,.aif,.mka,.webm,.3gp,.mp4,.caf,.ac3,.ape,.m4b"
                         className="hidden"
                         onChange={(event) => {
-                          handleImageFiles(event.target.files)
+                          handleAudioFiles(event.target.files)
                           event.target.value = ''
                         }}
                       />
-                      <Icon name="image" className="h-5 w-5 text-fg-2" />
+                      <Icon name="upload" className="h-5 w-5 text-fg-2" />
                       <div className="min-w-0">
-                        <p className="truncate text-ui font-medium text-fg-1 lg:text-body">
-                          <span className="lg:hidden">板书图片</span>
-                          <span className="hidden lg:inline">上传补充图片</span>
+                        <p className="text-body font-medium text-fg-1">
+                          导入录音文件
                         </p>
                         <p className="mt-0.5 truncate text-meta text-fg-3">
-                          {selectedImages.length > 0
-                            ? `已选择 ${selectedImages.length} 张图片`
-                            : '可选 · 拍黑板 / 练习题 ≤ 20MB'}
+                          {selectedFiles.length > 0
+                            ? `已选择 ${selectedFiles.length} 个音频`
+                            : `已有录音？常见格式 ≤ ${MAX_UPLOAD_SIZE_LABEL}`}
                         </p>
                       </div>
                     </label>
+
+                    <p className="mt-4 text-meta text-fg-3 lg:mt-3">可选资料</p>
+
+                    <div className="mt-2 grid grid-cols-2 gap-2">
+                      <label
+                        htmlFor="ppt-upload"
+                        onDragEnter={(event) =>
+                          handleUploadDragOver(event, 'ppt')
+                        }
+                        onDragOver={(event) =>
+                          handleUploadDragOver(event, 'ppt')
+                        }
+                        onDragLeave={(event) =>
+                          handleUploadDragLeave(event, 'ppt')
+                        }
+                        onDrop={(event) => handleUploadDrop(event, 'ppt')}
+                        className={`flex min-h-touch cursor-pointer items-center gap-2.5 rounded-md border px-3 py-2.5 transition-colors active:bg-surface-3 ${
+                          dragTarget === 'ppt'
+                            ? 'border-accent/50 bg-surface-3'
+                            : 'border-line-subtle bg-surface-2 hover:border-line hover:bg-surface-3'
+                        } ${
+                          phase === 'uploading'
+                            ? 'pointer-events-none opacity-60'
+                            : ''
+                        }`}
+                      >
+                        <input
+                          id="ppt-upload"
+                          type="file"
+                          accept=".pptx,.pdf,application/pdf,application/vnd.openxmlformats-officedocument.presentationml.presentation"
+                          className="hidden"
+                          onChange={(event) => {
+                            handlePptFile(event.target.files?.[0])
+                            event.target.value = ''
+                          }}
+                        />
+                        <Icon name="file" className="h-5 w-5 text-fg-2" />
+                        <div className="min-w-0">
+                          <p className="truncate text-ui font-medium text-fg-1">
+                            PPT / PDF
+                          </p>
+                          <p className="mt-0.5 truncate text-meta text-fg-3">
+                            {selectedPpt ? (
+                              selectedPpt.name
+                            ) : (
+                              <>
+                                <span className="lg:hidden">可选 · .pptx / .pdf</span>
+                                <span className="hidden lg:inline">
+                                  可选 · .pptx / .pdf · 支持拖拽
+                                </span>
+                              </>
+                            )}
+                          </p>
+                        </div>
+                      </label>
+
+                      <label
+                        htmlFor="image-upload"
+                        onDragEnter={(event) =>
+                          handleUploadDragOver(event, 'image')
+                        }
+                        onDragOver={(event) =>
+                          handleUploadDragOver(event, 'image')
+                        }
+                        onDragLeave={(event) =>
+                          handleUploadDragLeave(event, 'image')
+                        }
+                        onDrop={(event) => handleUploadDrop(event, 'image')}
+                        className={`flex min-h-touch cursor-pointer items-center gap-2.5 rounded-md border px-3 py-2.5 transition-colors active:bg-surface-3 ${
+                          dragTarget === 'image'
+                            ? 'border-accent/50 bg-surface-3'
+                            : 'border-line-subtle bg-surface-2 hover:border-line hover:bg-surface-3'
+                        } ${
+                          phase === 'uploading'
+                            ? 'pointer-events-none opacity-60'
+                            : ''
+                        }`}
+                      >
+                        <input
+                          id="image-upload"
+                          type="file"
+                          multiple
+                          accept=".jpg,.jpeg,.png,.webp,.bmp,.gif,image/*"
+                          className="hidden"
+                          onChange={(event) => {
+                            handleImageFiles(event.target.files)
+                            event.target.value = ''
+                          }}
+                        />
+                        <Icon name="image" className="h-5 w-5 text-fg-2" />
+                        <div className="min-w-0">
+                          <p className="truncate text-ui font-medium text-fg-1">
+                            板书图片
+                          </p>
+                          <p className="mt-0.5 truncate text-meta text-fg-3">
+                            {selectedImages.length > 0
+                              ? `已选择 ${selectedImages.length} 张`
+                              : '可选 · 黑板 / 习题'}
+                          </p>
+                        </div>
+                      </label>
+                    </div>
                   </div>
                 </div>
 
@@ -4502,11 +4790,17 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
                   className="mt-5 flex h-12 w-full cursor-pointer items-center justify-center gap-2 rounded-sm bg-accent px-5 text-ui font-semibold text-on-accent transition-colors hover:bg-accent-hover active:bg-accent-press disabled:cursor-not-allowed disabled:bg-surface-2 disabled:text-fg-disabled lg:h-11"
                 >
                   {phase === 'uploading'
-                    ? `正在上传${selectedPpt ? '课件、' : ''}${
-                        selectedImages.length ? '图片与' : ''
-                      } ${selectedFiles.length} 个音频${
-                        uploadProgress ? ` · ${uploadPercent}%` : '…'
-                      }`
+                    ? uploadStage === 'warmup'
+                      ? '正在唤醒云端服务…'
+                      : uploadingRecordingId
+                        ? `正在上传${selectedPpt ? '课件、' : ''}${
+                            selectedImages.length ? '图片与' : ''
+                          }课堂直录${uploadProgress ? ` · ${uploadPercent}%` : '…'}`
+                        : `正在上传${selectedPpt ? '课件、' : ''}${
+                            selectedImages.length ? '图片与' : ''
+                          } ${batchCount || selectedFiles.length} 个音频${
+                            uploadProgress ? ` · ${uploadPercent}%` : '…'
+                          }`
                     : selectedFiles.length === 0
                       ? '先录制或导入录音'
                       : '生成课程'}
@@ -4516,27 +4810,31 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
                   <div className="mt-4 rounded-md bg-surface-1 p-4">
                     <div className="flex items-center justify-between gap-3 text-meta">
                       <span className="text-fg-2">
-                        {uploadStage === 'ppt'
-                          ? uploadProgress?.phase === 'merging'
-                            ? 'PPT 分片已上传，服务器正在合并文件…'
-                            : uploadProgress?.phase === 'finalizing'
-                              ? 'PPT 已合并，正在解析课件内容…'
-                              : 'PPT 正在分片并行上传…'
-                          : uploadStage === 'image'
+                        {uploadStage === 'warmup'
+                          ? '正在唤醒云端服务…（录音已安全保存在本机）'
+                          : uploadStage === 'ppt'
                             ? uploadProgress?.phase === 'merging'
-                              ? '图片分片已上传，服务器正在合并文件…'
+                              ? 'PPT 分片已上传，服务器正在合并文件…'
                               : uploadProgress?.phase === 'finalizing'
-                                ? '图片已合并，AI 正在识别黑板与题目…'
-                                : `正在分片并行上传 ${selectedImages.length} 张图片…`
-                            : uploadStage === 'audio'
+                                ? 'PPT 已合并，正在解析课件内容…'
+                                : 'PPT 正在分片并行上传…'
+                            : uploadStage === 'image'
                               ? uploadProgress?.phase === 'merging'
-                                ? '音频分片已上传，服务器正在合并文件…'
+                                ? '图片分片已上传，服务器正在合并文件…'
                                 : uploadProgress?.phase === 'finalizing'
-                                  ? '音频已合并，正在创建任务并启动后台预处理…'
-                                  : uploadProgress && uploadPercent >= 100
-                                    ? '分片上传完成，正在合并文件…'
-                                    : `正在分片并行上传 ${selectedFiles.length} 个音频…`
-                              : '正在准备上传…'}
+                                  ? '图片已合并，AI 正在识别黑板与题目…'
+                                  : `正在分片并行上传 ${selectedImages.length} 张图片…`
+                              : uploadStage === 'audio'
+                                ? uploadProgress?.phase === 'merging'
+                                  ? '音频分片已上传，服务器正在合并文件…'
+                                  : uploadProgress?.phase === 'finalizing'
+                                    ? '音频已合并，正在创建任务并启动后台预处理…'
+                                    : uploadProgress && uploadPercent >= 100
+                                      ? '分片上传完成，正在合并文件…'
+                                      : uploadingRecordingId
+                                        ? '正在上传课堂直录（本机已备份，可随时重试）…'
+                                        : `正在分片并行上传 ${batchCount || selectedFiles.length} 个音频…`
+                                : '正在准备上传…'}
                       </span>
                       <span className="font-semibold tabular-nums text-fg-1">
                         {uploadProgress ? `${uploadPercent}%` : '—'}
@@ -4647,77 +4945,79 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
 
             {phase === 'completed' && (
               <div className="flex min-h-0 flex-1 flex-col">
-                <Stage
-                  subject={subject}
-                  liveState={liveState}
-                  liveIndex={liveIndex}
-                  liveStepIndex={liveStepIndex}
-                  totalSteps={totalSteps}
-                  liveStoryboard={liveStoryboard}
-                  activeLiveSegment={activeLiveSegment}
-                  activeStep={activeStep}
-                  activeQuiz={activeQuiz}
-                  liveCaption={liveCaption}
-                  captionProgress={captionProgress}
-                  triggeredBeatIds={triggeredBeatIds}
-                  triggeredKeywordMap={triggeredKeywordMap}
-                  activeBeatId={activeBeatId}
-                  activeSentenceKeywords={activeSentenceKeywords}
-                  liveError={liveError}
-                  liveFocus={liveFocus}
-                  liveHighlightLines={liveHighlightLines}
-                  boardTrigger={boardTrigger}
-                  isPreparing={isPreparing}
-                  prepareLine={prepareLine}
-                  showInterruptInput={showInterruptInput}
-                  interruptInput={interruptInput}
-                  quizChoice={quizChoice}
-                  quizVerdict={quizVerdict}
-                  isEscalating={isEscalating}
-                  companionRaised={companionRaised}
-                  companionFocus={companionFocus}
-                  remedialBoard={remedialBoard}
-                  remedialActive={remedialActive}
-                  remedialKey={remedialKey}
-                  remedialMode={remedialMode}
-                  quickFeedback={quickFeedback}
-                  canFavorite={canFavorite}
-                  favoriteSaved={favoriteSaved}
-                  isLiveBusy={isLiveBusy}
-                  isLiveActive={isLiveActive}
-                  referenceAudio={referenceAudio}
-                  ttsInfo={ttsInfo}
-                  ttsSpeed={ttsSpeed}
-                  splitFirstSentence={splitFirstSentence}
-                  renderQuizInlineText={renderQuizInlineText}
-                  onBoardAnimationComplete={stableBoardAnimationComplete}
-                  onSaveBoard={stableSaveCurrentBoard}
-                  onGoToSegment={stableGoToLiveSegment}
-                  onCloseQuickFeedback={handleCloseQuickFeedback}
-                  onAdvanceAfterQuiz={stableAdvanceAfterQuiz}
-                  onQuizStillNotUnderstood={stableQuizStillNotUnderstood}
-                  onOpenWrongBook={stableOpenWrongBook}
-                  onInterruptInputChange={setInterruptInput}
-                  onSubmitInterruptQuestion={stableSubmitInterruptQuestion}
-                  onDismissInterrupt={handleDismissInterrupt}
-                  onResumeAfterInterrupt={stableResumeAfterInterrupt}
-                  onInterruptClass={stableInterruptClass}
-                  onReplaySegment={stableReplayCurrentSegment}
-                  onDismissError={handleDismissLiveError}
-                  onQuizSelect={stableQuizSelect}
-                  onPlayQuizFeedback={stablePlayQuizFeedback}
-                  onUnderstood={stableUnderstood}
-                  onNotUnderstood={stableNotUnderstood}
-                  onStartClass={stableStartClass}
-                  onStopClass={stableStopClass}
-                  onReferenceAudioChange={setReferenceAudio}
-                  onChangeTtsSpeed={stableChangeTtsSpeed}
-                  dimmedByDrawer={notesDrawerOpen}
-                  authRequired={authRequired}
-                  onLock={onLock}
-                  onOpenCompanion={handleOpenCompanionMobile}
-                  companionUnread={companionUnread}
-                />
+                <Suspense fallback={<BoardSuspenseFallback />}>
+                  <Stage
+                    subject={subject}
+                    liveState={liveState}
+                    liveIndex={liveIndex}
+                    liveStepIndex={liveStepIndex}
+                    totalSteps={totalSteps}
+                    liveStoryboard={liveStoryboard}
+                    activeLiveSegment={activeLiveSegment}
+                    activeStep={activeStep}
+                    activeQuiz={activeQuiz}
+                    liveCaption={liveCaption}
+                    captionProgress={captionProgress}
+                    triggeredBeatIds={triggeredBeatIds}
+                    triggeredKeywordMap={triggeredKeywordMap}
+                    activeBeatId={activeBeatId}
+                    activeSentenceKeywords={activeSentenceKeywords}
+                    liveError={liveError}
+                    liveFocus={liveFocus}
+                    liveHighlightLines={liveHighlightLines}
+                    boardTrigger={boardTrigger}
+                    isPreparing={isPreparing}
+                    prepareLine={prepareLine}
+                    showInterruptInput={showInterruptInput}
+                    interruptInput={interruptInput}
+                    quizChoice={quizChoice}
+                    quizVerdict={quizVerdict}
+                    isEscalating={isEscalating}
+                    companionRaised={companionRaised}
+                    companionFocus={companionFocus}
+                    remedialBoard={remedialBoard}
+                    remedialActive={remedialActive}
+                    remedialKey={remedialKey}
+                    remedialMode={remedialMode}
+                    quickFeedback={quickFeedback}
+                    canFavorite={canFavorite}
+                    favoriteSaved={favoriteSaved}
+                    isLiveBusy={isLiveBusy}
+                    isLiveActive={isLiveActive}
+                    referenceAudio={referenceAudio}
+                    ttsInfo={ttsInfo}
+                    ttsSpeed={ttsSpeed}
+                    splitFirstSentence={splitFirstSentence}
+                    renderQuizInlineText={renderQuizInlineText}
+                    onBoardAnimationComplete={stableBoardAnimationComplete}
+                    onSaveBoard={stableSaveCurrentBoard}
+                    onGoToSegment={stableGoToLiveSegment}
+                    onCloseQuickFeedback={handleCloseQuickFeedback}
+                    onAdvanceAfterQuiz={stableAdvanceAfterQuiz}
+                    onQuizStillNotUnderstood={stableQuizStillNotUnderstood}
+                    onOpenWrongBook={stableOpenWrongBook}
+                    onInterruptInputChange={setInterruptInput}
+                    onSubmitInterruptQuestion={stableSubmitInterruptQuestion}
+                    onDismissInterrupt={handleDismissInterrupt}
+                    onResumeAfterInterrupt={stableResumeAfterInterrupt}
+                    onInterruptClass={stableInterruptClass}
+                    onReplaySegment={stableReplayCurrentSegment}
+                    onDismissError={handleDismissLiveError}
+                    onQuizSelect={stableQuizSelect}
+                    onPlayQuizFeedback={stablePlayQuizFeedback}
+                    onUnderstood={stableUnderstood}
+                    onNotUnderstood={stableNotUnderstood}
+                    onStartClass={stableStartClass}
+                    onStopClass={stableStopClass}
+                    onReferenceAudioChange={setReferenceAudio}
+                    onChangeTtsSpeed={stableChangeTtsSpeed}
+                    dimmedByDrawer={notesDrawerOpen}
+                    authRequired={authRequired}
+                    onLock={onLock}
+                    onOpenCompanion={handleOpenCompanionMobile}
+                    companionUnread={companionUnread}
+                  />
+                </Suspense>
 
                 {(notesDrawerMounted || notesDrawerOpen) && (
                   <Suspense
@@ -4779,6 +5079,17 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
                       {retryingTaskId === taskId
                         ? '正在恢复断点…'
                         : '从断点继续重试'}
+                    </button>
+                  )}
+                  {failedBackupSession && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void uploadSavedRecording(failedBackupSession, true)
+                      }
+                      className="min-h-touch cursor-pointer rounded-sm border border-line bg-surface-3 px-5 py-2.5 text-ui font-medium text-fg-1 shadow-e1 transition-colors hover:border-line-strong active:bg-surface-2"
+                    >
+                      用本机录音副本重新上传
                     </button>
                   )}
                   <button
@@ -5089,6 +5400,18 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
             currentTaskId={taskId}
             onClose={() => setExamCenterOpen(false)}
             onNotify={showToast}
+          />
+        </Suspense>
+      )}
+
+      {recorderOpen && (
+        <Suspense fallback={null}>
+          <ClassroomRecorder
+            resumeSession={recorderResumeSession}
+            pptName={selectedPpt?.name ?? null}
+            imageCount={selectedImages.length}
+            onClose={handleCloseRecorder}
+            onFinish={handleFinishRecording}
           />
         </Suspense>
       )}
