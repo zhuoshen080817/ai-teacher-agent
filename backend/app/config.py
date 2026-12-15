@@ -229,6 +229,8 @@ class Settings:
     # 媒体处理二进制显式路径（留空则跨平台自动探测）
     FFMPEG_PATH: str = os.getenv("FFMPEG_PATH", "").strip()
     FFPROBE_PATH: str = os.getenv("FFPROBE_PATH", "").strip()
+    # 课堂录音 ffmpeg 轻量人声增强模式（off | light | denoise，非法值按 light 处理）
+    AUDIO_ENHANCE_MODE: str = os.getenv("AUDIO_ENHANCE_MODE", "light").strip().lower()
 
     # 大模型路由与容错配置
     LLM_PROVIDER: str = os.getenv("LLM_PROVIDER", "gemini").strip().lower() or "gemini"

@@ -40,6 +40,10 @@ ASR_BATCH_TIMEOUT = 600.0
 ASR_RESULT_FETCH_TIMEOUT = 60.0
 TARGET_SAMPLE_RATE = 16000
 TARGET_MP3_BITRATE = "64k"
+AUDIO_ENHANCE_FILTERS = {
+    "light": "aresample=16000,aformat=channel_layouts=mono,highpass=f=80,dynaudnorm=f=250:g=15:p=0.9:m=8",
+    "denoise": "aresample=16000,aformat=channel_layouts=mono,highpass=f=80,afftdn=nr=12:nf=-35,dynaudnorm=f=250:g=15:p=0.9:m=8",
+}
 CHUNK_SECONDS = 5 * 60  # 每段 5 分钟
 FFMPEG_TIMEOUT = 30 * 60  # 单个文件转码切片最长 30 分钟
 # 全局 ASR 并发分片池：默认 8 路并发，可通过 ASR_MAX_WORKERS 调整
@@ -348,40 +352,80 @@ def _run_ffmpeg(args: list[str]) -> subprocess.CompletedProcess[str]:
     return result
 
 
-def _transcode_to_standard_mp3(audio_path: Path, output_path: Path) -> Path:
-    """强制使用 ffmpeg 将任意格式音频统一转码为 16kHz 单声道标准 MP3。"""
+def _resolve_enhance_filter() -> tuple[str, str | None]:
+    """运行时读取 AUDIO_ENHANCE_MODE，返回规范化模式名与对应 ffmpeg 滤镜串。"""
+    raw_mode = str(getattr(settings, "AUDIO_ENHANCE_MODE", "light") or "").strip().lower()
+    if raw_mode == "off":
+        return "off", None
+    if raw_mode == "denoise":
+        return "denoise", AUDIO_ENHANCE_FILTERS["denoise"]
+    return "light", AUDIO_ENHANCE_FILTERS["light"]
+
+
+def _transcode_to_standard_mp3(
+    audio_path: Path,
+    output_path: Path,
+    enhance: bool = True,
+) -> Path:
+    """强制使用 ffmpeg 将任意格式音频统一转码为 16kHz 单声道标准 MP3（含轻量人声增强与失败自动回退）。"""
+    audio_path = Path(audio_path)
+    output_path = Path(output_path)
     if not audio_path.exists():
         raise RuntimeError(f"音频文件不存在：{audio_path}")
 
     ffmpeg_path = _resolve_ffmpeg()
+    enhance_mode, filt = _resolve_enhance_filter() if enhance else ("off", None)
+    prefix_args = [
+        ffmpeg_path,
+        "-i",
+        str(audio_path),
+        "-vn",
+    ]
+    encode_args = [
+        "-ar",
+        str(TARGET_SAMPLE_RATE),
+        "-ac",
+        "1",
+        "-c:a",
+        "libmp3lame",
+        "-b:a",
+        TARGET_MP3_BITRATE,
+        "-f",
+        "mp3",
+        str(output_path),
+    ]
+    base_cmd = [*prefix_args, *encode_args]
+
     print(
-        f"[AUDIO] 强制转码标准 MP3（{TARGET_SAMPLE_RATE}Hz / 单声道 / {TARGET_MP3_BITRATE}）："
-        f"{audio_path.name} -> {output_path.name}"
+        f"[AUDIO] 强制转码标准 MP3（{TARGET_SAMPLE_RATE}Hz / 单声道 / {TARGET_MP3_BITRATE} / "
+        f"人声增强={enhance_mode}）：{audio_path.name} -> {output_path.name}"
     )
 
-    _run_ffmpeg(
-        [
-            ffmpeg_path,
-            "-i",
-            str(audio_path),
-            "-vn",
-            "-ar",
-            str(TARGET_SAMPLE_RATE),
-            "-ac",
-            "1",
-            "-c:a",
-            "libmp3lame",
-            "-b:a",
-            TARGET_MP3_BITRATE,
-            "-f",
-            "mp3",
-            str(output_path),
-        ]
-    )
+    effective_enhance = enhance_mode
+    if enhance and filt:
+        enhanced_cmd = [*prefix_args, "-af", filt, *encode_args]
+        try:
+            _run_ffmpeg(enhanced_cmd)
+            if not output_path.exists() or output_path.stat().st_size <= 0:
+                raise RuntimeError(f"ffmpeg 人声增强输出文件为空：{output_path}")
+        except RuntimeError as exc:
+            logger.warning("[AUDIO] 人声增强失败，回退原始转码：%s", exc)
+            output_path.unlink(missing_ok=True)
+            effective_enhance = "已回退"
+            _run_ffmpeg(base_cmd)
+    else:
+        effective_enhance = "off"
+        _run_ffmpeg(base_cmd)
 
     if not output_path.exists() or output_path.stat().st_size <= 0:
         raise RuntimeError(f"ffmpeg 转码标准 MP3 失败，输出文件为空：{output_path}")
 
+    done_msg = (
+        f"[AUDIO] 标准 MP3 转码完成（{TARGET_SAMPLE_RATE}Hz / 单声道 / {TARGET_MP3_BITRATE}，"
+        f"人声增强={effective_enhance}）：{audio_path.name} -> {output_path.name}"
+    )
+    print(done_msg)
+    logger.info("%s", done_msg)
     return output_path
 
 
