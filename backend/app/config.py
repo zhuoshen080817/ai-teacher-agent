@@ -229,6 +229,10 @@ class Settings:
     # 媒体处理二进制显式路径（留空则跨平台自动探测）
     FFMPEG_PATH: str = os.getenv("FFMPEG_PATH", "").strip()
     FFPROBE_PATH: str = os.getenv("FFPROBE_PATH", "").strip()
+    # ffmpeg 单次子进程超时上限（秒），默认 600 秒（10 分钟），最小 10 秒
+    FFMPEG_TIMEOUT_SECONDS: int = _parse_int_env("FFMPEG_TIMEOUT_SECONDS", 600, minimum=10)
+    # ffmpeg 编码线程数上限（0 表示沿用 ffmpeg 默认；512 MB / 0.1 CPU 容器可设为 1）
+    FFMPEG_THREADS: int = _parse_int_env("FFMPEG_THREADS", 0, minimum=0)
     # 课堂录音 ffmpeg 轻量人声增强模式（off | light | denoise，非法值按 light 处理）
     AUDIO_ENHANCE_MODE: str = os.getenv("AUDIO_ENHANCE_MODE", "light").strip().lower()
 

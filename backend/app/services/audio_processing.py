@@ -11,6 +11,7 @@ import subprocess
 import tempfile
 import threading
 import time
+from collections import deque
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
@@ -45,7 +46,9 @@ AUDIO_ENHANCE_FILTERS = {
     "denoise": "aresample=16000,aformat=channel_layouts=mono,highpass=f=80,afftdn=nr=12:nf=-35,dynaudnorm=f=250:g=15:p=0.9:m=8",
 }
 CHUNK_SECONDS = 5 * 60  # 每段 5 分钟
-FFMPEG_TIMEOUT = 30 * 60  # 单个文件转码切片最长 30 分钟
+FFMPEG_TIMEOUT: float = float(settings.FFMPEG_TIMEOUT_SECONDS)  # 单次 ffmpeg 子进程超时（默认 600 秒）
+FFMPEG_STDERR_MAX_BYTES = 64 * 1024  # 仅保留最后 64 KB stderr，防止异常音频刷屏撑爆内存
+FFMPEG_STDERR_MAX_LINES = 200
 # 全局 ASR 并发分片池：默认 8 路并发，可通过 ASR_MAX_WORKERS 调整
 ASR_MAX_WORKERS = settings.ASR_MAX_WORKERS
 ASR_CHUNK_MAX_RETRIES = settings.ASR_CHUNK_MAX_RETRIES
@@ -314,27 +317,130 @@ def _cleanup_temp_dir(path: Path | str | None) -> None:
         logger.warning("[AUDIO] 清理临时目录失败：%s", target, exc_info=True)
 
 
-def _run_ffmpeg(args: list[str]) -> subprocess.CompletedProcess[str]:
-    """执行 ffmpeg 子进程，返回完整结果并打印关键日志。"""
-    command = [args[0], "-y", "-hide_banner", *args[1:]]
+def _drain_stderr(
+    stream: object,
+    chunks: deque[bytes],
+    max_bytes: int,
+) -> None:
+    """后台线程有界读取子进程 stderr，只保留尾部不超过 max_bytes 字节。"""
+    buffered = 0
+    read_fn = getattr(stream, "read", None)
+    if read_fn is None:
+        return
+    try:
+        while True:
+            raw = read_fn(4096)
+            if not raw:
+                break
+            data = (
+                raw
+                if isinstance(raw, bytes)
+                else str(raw).encode("utf-8", errors="replace")
+            )
+            if len(data) > max_bytes:
+                data = data[-max_bytes:]
+            chunks.append(data)
+            buffered += len(data)
+            while buffered > max_bytes and chunks:
+                if len(chunks) == 1:
+                    chunks[0] = chunks[0][-max_bytes:]
+                    buffered = len(chunks[0])
+                    break
+                oldest = chunks.popleft()
+                buffered -= len(oldest)
+    except (OSError, ValueError):
+        # 超时强杀或主线程关闭管道时静默结束读线程
+        return
+
+
+def _format_bounded_stderr(chunks: deque[bytes]) -> str:
+    """将有界字节缓冲解码为 UTF-8 文本，并限制最多保留尾部 FFMPEG_STDERR_MAX_LINES 行。"""
+    if not chunks:
+        return ""
+    decoded = b"".join(chunks).decode("utf-8", errors="replace")
+    lines = decoded.splitlines()
+    if len(lines) > FFMPEG_STDERR_MAX_LINES:
+        return "\n".join(lines[-FFMPEG_STDERR_MAX_LINES:])
+    return decoded
+
+
+def _terminate_ffmpeg_process(proc: subprocess.Popen[bytes]) -> None:
+    """超时或异常时强制终止并回收子进程，彻底避免僵尸进程。"""
+    if proc.poll() is not None:
+        return
+    try:
+        proc.terminate()
+    except OSError:
+        pass
+    try:
+        proc.wait(timeout=1.0)
+    except subprocess.TimeoutExpired:
+        try:
+            proc.kill()
+        except OSError:
+            pass
+        proc.wait()
+
+
+def _run_ffmpeg(
+    args: list[str],
+    *,
+    timeout: float | None = None,
+) -> subprocess.CompletedProcess[str]:
+    """执行 ffmpeg 子进程，支持超时强杀、防僵尸回收与有界 stderr 内存缓冲。"""
+    effective_timeout = float(FFMPEG_TIMEOUT if timeout is None else timeout)
+    command = [args[0], "-nostdin", "-y", "-hide_banner", *args[1:]]
     print(f"[FFMPEG] 执行命令：{' '.join(command)}")
 
+    stderr_chunks: deque[bytes] = deque()
+    reader_thread: threading.Thread | None = None
+
     try:
-        result = subprocess.run(
+        proc = subprocess.Popen(
             command,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=FFMPEG_TIMEOUT,
-            check=False,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
         )
-    except subprocess.TimeoutExpired as exc:
-        raise RuntimeError(
-            f"ffmpeg 处理超时（超过 {FFMPEG_TIMEOUT} 秒）"
-        ) from exc
     except OSError as exc:
         raise RuntimeError(f"ffmpeg 启动失败：{exc}") from exc
+
+    try:
+        if proc.stderr is not None:
+            reader_thread = threading.Thread(
+                target=_drain_stderr,
+                args=(proc.stderr, stderr_chunks, FFMPEG_STDERR_MAX_BYTES),
+                name="ffmpeg-stderr-reader",
+                daemon=True,
+            )
+            reader_thread.start()
+
+        try:
+            returncode = proc.wait(timeout=effective_timeout)
+        except subprocess.TimeoutExpired as exc:
+            _terminate_ffmpeg_process(proc)
+            raise RuntimeError(
+                f"ffmpeg 处理超时（超过 {effective_timeout:g} 秒）"
+            ) from exc
+    finally:
+        _terminate_ffmpeg_process(proc)
+        if reader_thread is not None:
+            reader_thread.join(timeout=2.0)
+        if proc.stderr is not None and (
+            reader_thread is None or not reader_thread.is_alive()
+        ):
+            try:
+                proc.stderr.close()
+            except OSError:
+                pass
+
+    stderr_text = _format_bounded_stderr(stderr_chunks)
+    result = subprocess.CompletedProcess(
+        args=command,
+        returncode=returncode,
+        stdout="",
+        stderr=stderr_text,
+    )
 
     if result.returncode != 0:
         stderr_tail = (result.stderr or "").strip().splitlines()[-5:]
@@ -352,6 +458,20 @@ def _run_ffmpeg(args: list[str]) -> subprocess.CompletedProcess[str]:
     return result
 
 
+def _resolve_ffmpeg_threads() -> int:
+    """读取可选的 FFMPEG_THREADS 线程数上限（0 表示沿用 ffmpeg 默认）。"""
+    raw = os.getenv("FFMPEG_THREADS")
+    if raw is not None and raw.strip():
+        try:
+            return max(0, int(raw.strip()))
+        except ValueError:
+            pass
+    try:
+        return max(0, int(getattr(settings, "FFMPEG_THREADS", 0) or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
 def _resolve_enhance_filter() -> tuple[str, str | None]:
     """运行时读取 AUDIO_ENHANCE_MODE，返回规范化模式名与对应 ffmpeg 滤镜串。"""
     raw_mode = str(getattr(settings, "AUDIO_ENHANCE_MODE", "light") or "").strip().lower()
@@ -367,7 +487,7 @@ def _transcode_to_standard_mp3(
     output_path: Path,
     enhance: bool = True,
 ) -> Path:
-    """强制使用 ffmpeg 将任意格式音频统一转码为 16kHz 单声道标准 MP3（含轻量人声增强与失败自动回退）。"""
+    """强制使用 ffmpeg 将任意格式音频统一转码为 16kHz 单声道标准 MP3（含轻量人声增强、自动回退与零残留清理）。"""
     audio_path = Path(audio_path)
     output_path = Path(output_path)
     if not audio_path.exists():
@@ -390,10 +510,15 @@ def _transcode_to_standard_mp3(
         "libmp3lame",
         "-b:a",
         TARGET_MP3_BITRATE,
+    ]
+    ffmpeg_threads = _resolve_ffmpeg_threads()
+    if ffmpeg_threads > 0:
+        encode_args.extend(["-threads", str(ffmpeg_threads)])
+    encode_args.extend([
         "-f",
         "mp3",
         str(output_path),
-    ]
+    ])
     base_cmd = [*prefix_args, *encode_args]
 
     print(
@@ -402,23 +527,27 @@ def _transcode_to_standard_mp3(
     )
 
     effective_enhance = enhance_mode
-    if enhance and filt:
-        enhanced_cmd = [*prefix_args, "-af", filt, *encode_args]
-        try:
-            _run_ffmpeg(enhanced_cmd)
-            if not output_path.exists() or output_path.stat().st_size <= 0:
-                raise RuntimeError(f"ffmpeg 人声增强输出文件为空：{output_path}")
-        except RuntimeError as exc:
-            logger.warning("[AUDIO] 人声增强失败，回退原始转码：%s", exc)
-            output_path.unlink(missing_ok=True)
-            effective_enhance = "已回退"
+    try:
+        if enhance and filt:
+            enhanced_cmd = [*prefix_args, "-af", filt, *encode_args]
+            try:
+                _run_ffmpeg(enhanced_cmd)
+                if not output_path.exists() or output_path.stat().st_size <= 0:
+                    raise RuntimeError(f"ffmpeg 人声增强输出文件为空：{output_path}")
+            except RuntimeError as exc:
+                logger.warning("[AUDIO] 人声增强失败，回退原始转码：%s", exc)
+                output_path.unlink(missing_ok=True)
+                effective_enhance = "已回退"
+                _run_ffmpeg(base_cmd)
+        else:
+            effective_enhance = "off"
             _run_ffmpeg(base_cmd)
-    else:
-        effective_enhance = "off"
-        _run_ffmpeg(base_cmd)
 
-    if not output_path.exists() or output_path.stat().st_size <= 0:
-        raise RuntimeError(f"ffmpeg 转码标准 MP3 失败，输出文件为空：{output_path}")
+        if not output_path.exists() or output_path.stat().st_size <= 0:
+            raise RuntimeError(f"ffmpeg 转码标准 MP3 失败，输出文件为空：{output_path}")
+    except BaseException:
+        output_path.unlink(missing_ok=True)
+        raise
 
     done_msg = (
         f"[AUDIO] 标准 MP3 转码完成（{TARGET_SAMPLE_RATE}Hz / 单声道 / {TARGET_MP3_BITRATE}，"

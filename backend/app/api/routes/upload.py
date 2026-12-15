@@ -137,6 +137,26 @@ def _cleanup_files(paths: list[Path]) -> None:
         path.unlink(missing_ok=True)
 
 
+def _safe_rollback(db: Session) -> None:
+    """安全回滚事务，避免回滚自身异常阻断后续磁盘清理。"""
+    try:
+        db.rollback()
+    except Exception:  # noqa: BLE001 回滚异常不应掩盖清理逻辑
+        logger.warning("数据库事务回滚失败", exc_info=True)
+
+
+def _cleanup_session_parts(session_dir: Path) -> None:
+    """分片合并并写回 meta.json 后立即清理 *.part / *.tmp，降低磁盘峰值。"""
+    if not session_dir.is_dir():
+        return
+    for pattern in ("*.part", "*.tmp"):
+        for part_file in session_dir.glob(pattern):
+            try:
+                part_file.unlink(missing_ok=True)
+            except OSError:
+                logger.warning("清理分片文件失败：%s", part_file, exc_info=True)
+
+
 def _normalize_subject(subject: str | None) -> str:
     normalized = (subject or "").strip()
     if not normalized:
@@ -338,6 +358,11 @@ async def upload_audio(
                                 detail=_direct_upload_limit_detail("音频"),
                             )
                         await run_in_threadpool(buffer.write, chunk)
+                if total_size == 0:
+                    raise HTTPException(
+                        status_code=400,
+                        detail="音频文件不能为空",
+                    )
             except HTTPException:
                 raise
             except OSError as exc:
@@ -797,6 +822,7 @@ async def complete_chunk_upload(upload_id: str) -> dict[str, object]:
         timespec="seconds"
     )
     _write_meta(upload_id, meta)
+    await run_in_threadpool(_cleanup_session_parts, session_dir)
 
     print(
         f"[CHUNK] 合并完成：{meta['filename']}，"
@@ -840,7 +866,18 @@ def finalize_chunked_audio(
                 status_code=400,
                 detail="上传会话不是音频文件",
             )
-        relative_paths.append(str(meta["stored_path"]))
+        stored_path = str(meta["stored_path"])
+        merged_file = settings.BASE_DIR / stored_path
+        try:
+            is_valid_file = merged_file.is_file() and merged_file.stat().st_size > 0
+        except OSError:
+            is_valid_file = False
+        if not is_valid_file:
+            raise HTTPException(
+                status_code=400,
+                detail="上传音频文件已失效或为空，请重新上传",
+            )
+        relative_paths.append(stored_path)
         original_names.append(str(meta["filename"]))
 
     try:
@@ -852,17 +889,27 @@ def finalize_chunked_audio(
             task_id=payload.task_id,
         )
     except HTTPException:
-        db.rollback()
+        _safe_rollback(db)
         _cleanup_files(
             [settings.BASE_DIR / path for path in relative_paths]
         )
         raise
     except SQLAlchemyError as exc:
-        db.rollback()
+        _safe_rollback(db)
         _cleanup_files(
             [settings.BASE_DIR / path for path in relative_paths]
         )
         logger.exception("分片上传任务保存失败")
+        raise HTTPException(
+            status_code=500,
+            detail="任务记录保存失败，请稍后重试",
+        ) from exc
+    except Exception as exc:  # noqa: BLE001 兜底清理已合并音频，避免孤儿文件滞留磁盘
+        _safe_rollback(db)
+        _cleanup_files(
+            [settings.BASE_DIR / path for path in relative_paths]
+        )
+        logger.exception("分片上传任务创建发生未预期异常")
         raise HTTPException(
             status_code=500,
             detail="任务记录保存失败，请稍后重试",
