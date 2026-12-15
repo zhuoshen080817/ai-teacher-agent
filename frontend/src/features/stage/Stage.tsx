@@ -115,6 +115,24 @@ interface BoardSnapshot {
   highlightLines: number[]
 }
 
+const MODAL_DIALOG_SELECTOR =
+  '[role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"]'
+
+function hasVisibleModalDialog(): boolean {
+  if (typeof document === 'undefined') return false
+  const dialogs = document.querySelectorAll<HTMLElement>(MODAL_DIALOG_SELECTOR)
+  for (const dialog of dialogs) {
+    if (dialog.hidden || dialog.closest('[hidden], [aria-hidden="true"]')) {
+      continue
+    }
+    const style = window.getComputedStyle(dialog)
+    if (style.display === 'none' || style.visibility === 'hidden') continue
+    const rect = dialog.getBoundingClientRect()
+    if (rect.width > 0 && rect.height > 0) return true
+  }
+  return false
+}
+
 function Stage({
   subject,
   liveState,
@@ -284,6 +302,7 @@ function Stage({
   // 左右键盘翻段（不干扰 waiting 状态下 App 的 ArrowRight 语义）
   useEffect(() => {
     function handleArrowNav(e: KeyboardEvent) {
+      if (hasVisibleModalDialog()) return
       const target = e.target as HTMLElement | null
       if (
         target &&

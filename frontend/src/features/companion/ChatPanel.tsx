@@ -162,6 +162,25 @@ export interface ChatPanelProps {
   onUnreadChange?: (hasUnread: boolean) => void
 }
 
+const MODAL_DIALOG_SELECTOR =
+  '[role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"]'
+
+function hasVisibleModalDialog(ignore?: HTMLElement | null): boolean {
+  if (typeof document === 'undefined') return false
+  const dialogs = document.querySelectorAll<HTMLElement>(MODAL_DIALOG_SELECTOR)
+  for (const dialog of dialogs) {
+    if (ignore && dialog === ignore) continue
+    if (dialog.hidden || dialog.closest('[hidden], [aria-hidden="true"]')) {
+      continue
+    }
+    const style = window.getComputedStyle(dialog)
+    if (style.display === 'none' || style.visibility === 'hidden') continue
+    const rect = dialog.getBoundingClientRect()
+    if (rect.width > 0 && rect.height > 0) return true
+  }
+  return false
+}
+
 function ChatPanel({
   collapsed,
   onCollapse,
@@ -208,6 +227,7 @@ function ChatPanel({
   const listRef = useRef<HTMLDivElement>(null)
   const nearBottomRef = useRef(true)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const mobileDrawerRef = useRef<HTMLDivElement>(null)
   const prevMsgCountRef = useRef(messages.length)
   const prevOpenRef = useRef(open)
   const { keyboardOffset, viewportHeight } = useVisualViewportInset(
@@ -261,6 +281,8 @@ function ChatPanel({
   // 全局 / 聚焦输入框，Esc 失焦
   useEffect(() => {
     function handleShortcut(event: KeyboardEvent) {
+      if (hasVisibleModalDialog(mobileDrawerRef.current)) return
+
       const target = event.target as HTMLElement | null
       const inEditable = Boolean(
         target &&
@@ -535,6 +557,7 @@ function ChatPanel({
         <AnimatePresence>
           {open && (
             <div
+              ref={mobileDrawerRef}
               className="fixed inset-0 z-drawer"
               role="dialog"
               aria-modal="true"

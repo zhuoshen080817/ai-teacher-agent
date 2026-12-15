@@ -131,27 +131,29 @@ export default function ClassroomRecorder({
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.repeat || event.isComposing) return
+      if (event.isComposing) return
       if (event.ctrlKey || event.metaKey || event.altKey) return
 
-      if (event.key === 'Tab' && dialogRef.current) {
-        const focusables = getFocusableElements(dialogRef.current)
-        if (focusables.length > 0) {
-          const first = focusables[0]
-          const last = focusables[focusables.length - 1]
-          const active = document.activeElement as HTMLElement | null
-          if (event.shiftKey) {
-            if (!active || active === first || !dialogRef.current.contains(active)) {
+      if (event.key === 'Tab') {
+        if (dialogRef.current) {
+          const focusables = getFocusableElements(dialogRef.current)
+          if (focusables.length > 0) {
+            const first = focusables[0]
+            const last = focusables[focusables.length - 1]
+            const active = document.activeElement as HTMLElement | null
+            if (event.shiftKey) {
+              if (!active || active === first || !dialogRef.current.contains(active)) {
+                event.preventDefault()
+                last.focus()
+              }
+            } else if (
+              !active ||
+              active === last ||
+              !dialogRef.current.contains(active)
+            ) {
               event.preventDefault()
-              last.focus()
+              first.focus()
             }
-          } else if (
-            !active ||
-            active === last ||
-            !dialogRef.current.contains(active)
-          ) {
-            event.preventDefault()
-            first.focus()
           }
         }
         return
@@ -169,27 +171,27 @@ export default function ClassroomRecorder({
       }
 
       if (event.code === 'Space') {
+        event.stopImmediatePropagation()
         if (confirmDiscardOpen) return
         const engine = engineRef.current
         if (!engine) return
         if (snapshot.state === 'recording') {
           event.preventDefault()
-          event.stopPropagation()
-          engine.pause()
+          if (!event.repeat) engine.pause()
         } else if (
           snapshot.state === 'paused' ||
           snapshot.state === 'interrupted'
         ) {
           event.preventDefault()
-          event.stopPropagation()
-          void engine.resume()
+          if (!event.repeat) void engine.resume()
         }
         return
       }
 
       if (event.code === 'Escape') {
         event.preventDefault()
-        event.stopPropagation()
+        event.stopImmediatePropagation()
+        if (event.repeat) return
         if (snapshot.state === 'error') {
           onCloseRef.current()
         } else if (confirmDiscardOpen) {
@@ -199,7 +201,11 @@ export default function ClassroomRecorder({
         } else if (snapshot.state !== 'stopping' && !finishing) {
           setConfirmDiscardOpen(true)
         }
+        return
       }
+
+      // 阻断其他无修饰键快捷键穿透到底层全局监听器（不调用 preventDefault，保留原生按钮 Enter 点击）
+      event.stopImmediatePropagation()
     }
 
     window.addEventListener('keydown', handleKeyDown, true)

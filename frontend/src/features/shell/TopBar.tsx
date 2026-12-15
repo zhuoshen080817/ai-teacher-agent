@@ -36,6 +36,24 @@ export interface TopBarProps {
 const MENU_ITEM_CLS =
   'flex min-h-touch w-full cursor-pointer items-center justify-between rounded-sm px-3 py-2 text-left text-ui transition-colors hover:bg-surface-2 active:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-45 lg:min-h-0'
 
+const MODAL_DIALOG_SELECTOR =
+  '[role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"]'
+
+function hasVisibleModalDialog(): boolean {
+  if (typeof document === 'undefined') return false
+  const dialogs = document.querySelectorAll<HTMLElement>(MODAL_DIALOG_SELECTOR)
+  for (const dialog of dialogs) {
+    if (dialog.hidden || dialog.closest('[hidden], [aria-hidden="true"]')) {
+      continue
+    }
+    const style = window.getComputedStyle(dialog)
+    if (style.display === 'none' || style.visibility === 'hidden') continue
+    const rect = dialog.getBoundingClientRect()
+    if (rect.width > 0 && rect.height > 0) return true
+  }
+  return false
+}
+
 function TopBar({
   phase,
   companionCollapsed,
@@ -73,6 +91,7 @@ function TopBar({
 
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
+      if (hasVisibleModalDialog()) return
       const target = e.target as HTMLElement | null
       if (
         target &&

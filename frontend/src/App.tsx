@@ -1338,6 +1338,22 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
   const recorderOpenRef = useRef(recorderOpen)
 
   useEffect(() => {
+    function hasVisibleModalDialog(): boolean {
+      const dialogs = document.querySelectorAll<HTMLElement>(
+        '[role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"]',
+      )
+      for (const dialog of dialogs) {
+        if (dialog.hidden || dialog.closest('[hidden], [aria-hidden="true"]')) {
+          continue
+        }
+        const style = window.getComputedStyle(dialog)
+        if (style.display === 'none' || style.visibility === 'hidden') continue
+        const rect = dialog.getBoundingClientRect()
+        if (rect.width > 0 && rect.height > 0) return true
+      }
+      return false
+    }
+
     function handleKeyDown(event: KeyboardEvent) {
       if (event.repeat || event.isComposing) return
       if (event.ctrlKey || event.metaKey || event.altKey) return
@@ -1346,7 +1362,8 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
         favoriteConfirmOpenRef.current ||
         mindmapOpenRef.current ||
         examCenterOpenRef.current ||
-        recorderOpenRef.current
+        recorderOpenRef.current ||
+        hasVisibleModalDialog()
       ) {
         return
       }
@@ -3412,13 +3429,15 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
     extraAudio?: File[],
     recordingSessionId?: string,
   ) {
-    const audioFiles = extraAudio
-      ? [...selectedFiles, ...extraAudio]
-      : selectedFiles
+    const isRecordingUpload = Boolean(recordingSessionId)
+    const audioFiles = isRecordingUpload
+      ? (extraAudio ?? [])
+      : extraAudio
+        ? [...selectedFiles, ...extraAudio]
+        : selectedFiles
     if (!audioFiles.length || phase === 'uploading') return
 
     const normalizedSubject = subject.trim()
-    const isRecordingUpload = Boolean(recordingSessionId)
 
     setBatchCount(audioFiles.length)
     setTaskId(null)
@@ -3521,6 +3540,14 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
         recordingTaskIdRef.current = data.task_id
         recordingSessionIdRef.current = recordingSessionId
         setRecoverableSession(null)
+      }
+
+      setSelectedPpt(null)
+      clearSelectedImages()
+      setPptTaskId(null)
+      if (!isRecordingUpload) {
+        setSelectedFiles([])
+        setLargeFileHint('')
       }
 
       setUploadStage(null)
