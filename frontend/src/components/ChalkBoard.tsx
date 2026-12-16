@@ -38,15 +38,30 @@ function ChalkBoard({
 }: ChalkBoardProps) {
   const boardScrollRef = useRef<HTMLDivElement>(null)
 
+  // 架构红线：板书渲染严禁等待 TTS Promise；存在节拍数据时默认即刻完整展示，语音仅增强当前焦点高亮
   const visibleBeats = useMemo(() => {
+    if (beats.length === 0) return []
+    if (triggeredIds.length === 0) return beats
     const byId = new Map(beats.map((item) => [item.id, item]))
     const ordered: TeachingBeat[] = []
+    const seen = new Set<string>()
     for (const id of triggeredIds) {
       const item = byId.get(id)
-      if (item) ordered.push(item)
+      if (item && !seen.has(item.id)) {
+        seen.add(item.id)
+        ordered.push(item)
+      }
+    }
+    for (const beat of beats) {
+      if (!seen.has(beat.id)) {
+        seen.add(beat.id)
+        ordered.push(beat)
+      }
     }
     return ordered
   }, [beats, triggeredIds])
+
+  const hasActiveHighlight = Boolean(isActive && activeBeatId)
 
   useEffect(() => {
     if (visibleBeats.length === 0) return
@@ -98,7 +113,7 @@ function ChalkBoard({
                     clipPath: 'inset(0 100% 0 0)',
                   }}
                   animate={{
-                    opacity: isCurrent ? 1 : 0.55,
+                    opacity: hasActiveHighlight ? (isCurrent ? 1 : 0.72) : 1,
                     y: 0,
                     clipPath: 'inset(0 0% 0 0)',
                   }}

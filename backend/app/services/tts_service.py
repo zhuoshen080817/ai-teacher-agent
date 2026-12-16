@@ -1,5 +1,6 @@
 """DashScope CosyVoice 语音合成服务。"""
 
+import asyncio
 import hashlib
 import logging
 import os
@@ -9,6 +10,8 @@ import ssl
 import threading
 import time
 from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
 
 from dotenv import load_dotenv
 
@@ -36,11 +39,17 @@ VOICE_DISPLAY_NAMES = {
 TTS_MAX_CHARS = 1000
 TTS_MIN_MEANINGFUL_CHARS = 2
 TTS_CACHE_LIMIT = 40
+# 512 MB 免费容器内存红线：严格限制语音 LRU 缓存总字节 <= 16 MB、单条 <= 4 MB
+TTS_CACHE_MAX_BYTES = 16 * 1024 * 1024
+TTS_CACHE_MAX_ITEM_BYTES = 4 * 1024 * 1024
 TTS_SPEED_MIN = 0.5
 TTS_SPEED_MAX = 2.0
-TTS_WS_CONNECT_TIMEOUT = 15
-TTS_WS_CALL_TIMEOUT_MS = 30000
-TTS_MAX_RETRIES = 3
+TTS_WS_CONNECT_TIMEOUT = 10
+TTS_WS_CALL_TIMEOUT_MS = 18000
+TTS_REQUEST_TIMEOUT_SECONDS = 25.0
+TTS_INFLIGHT_WAIT_TIMEOUT_SECONDS = 25.0
+TTS_MAX_RETRIES = 2
+TTS_EXECUTOR_MAX_WORKERS = 4
 TTS_WARMUP_COOLDOWN_SECONDS = 120.0
 DASHSCOPE_WS_HOST = "dashscope.aliyuncs.com"
 
@@ -58,12 +67,44 @@ def _get_tts_format():
     _, audio_format, _ = _load_dashscope_tts()
     return audio_format.WAV_16000HZ_MONO_16BIT
 
+@dataclass
+class _InflightCall:
+    event: threading.Event = field(default_factory=threading.Event)
+    audio: bytes | None = None
+    error: BaseException | None = None
+
+
 _cache: OrderedDict[str, bytes] = OrderedDict()
+_cache_bytes = 0
 _cache_lock = threading.Lock()
-_inflight: dict[str, threading.Event] = {}
+_inflight: dict[str, _InflightCall] = {}
 _inflight_lock = threading.Lock()
+_tts_executor: ThreadPoolExecutor | None = None
+_tts_executor_lock = threading.Lock()
 _warmup_lock = threading.Lock()
 _last_warmup_ts = 0.0
+
+
+def _get_tts_executor() -> ThreadPoolExecutor:
+    """获取独立有界 TTS 工作线程池，避免慢合成耗尽 FastAPI 默认线程池拖垮 /api/health 等接口。"""
+    global _tts_executor
+    with _tts_executor_lock:
+        if _tts_executor is None:
+            _tts_executor = ThreadPoolExecutor(
+                max_workers=TTS_EXECUTOR_MAX_WORKERS,
+                thread_name_prefix="tts-worker",
+            )
+        return _tts_executor
+
+
+def shutdown_tts_pool() -> None:
+    """应用关闭时释放独立 TTS 工作线程池。"""
+    global _tts_executor
+    with _tts_executor_lock:
+        executor = _tts_executor
+        _tts_executor = None
+    if executor is not None:
+        executor.shutdown(wait=False, cancel_futures=True)
 
 
 def _ensure_dashscope_no_proxy() -> None:
@@ -222,11 +263,39 @@ def _get_cache(key: str) -> bytes | None:
 
 
 def _set_cache(key: str, audio: bytes) -> None:
+    global _cache_bytes
+    item_size = len(audio)
+    if item_size == 0 or item_size > TTS_CACHE_MAX_ITEM_BYTES or item_size > TTS_CACHE_MAX_BYTES:
+        return
     with _cache_lock:
+        old = _cache.pop(key, None)
+        if old is not None:
+            _cache_bytes -= len(old)
         _cache[key] = audio
+        _cache_bytes += item_size
         _cache.move_to_end(key)
-        while len(_cache) > TTS_CACHE_LIMIT:
-            _cache.popitem(last=False)
+        while len(_cache) > TTS_CACHE_LIMIT or _cache_bytes > TTS_CACHE_MAX_BYTES:
+            _, evicted = _cache.popitem(last=False)
+            _cache_bytes -= len(evicted)
+
+
+def clear_tts_cache() -> None:
+    """清空内存 TTS 缓存（用于测试隔离或运维回收）。"""
+    global _cache_bytes
+    with _cache_lock:
+        _cache.clear()
+        _cache_bytes = 0
+
+
+def get_tts_cache_stats() -> dict[str, int]:
+    """返回当前 TTS 内存缓存条目数与字节占用。"""
+    with _cache_lock:
+        return {
+            "entries": len(_cache),
+            "bytes": _cache_bytes,
+            "max_entries": TTS_CACHE_LIMIT,
+            "max_bytes": TTS_CACHE_MAX_BYTES,
+        }
 
 
 def _call_cosyvoice(
@@ -259,6 +328,13 @@ def _call_cosyvoice(
         raise
 
 
+def _is_timeout_tts_error(exc: Exception) -> bool:
+    if isinstance(exc, (TimeoutError, asyncio.TimeoutError, socket.timeout)):
+        return True
+    message = str(exc).lower()
+    return "timed out" in message or "timeout" in message
+
+
 def _is_transient_tts_error(exc: Exception) -> bool:
     message = str(exc).lower()
     if "418" in message or "invalidparameter" in message:
@@ -270,16 +346,14 @@ def _is_transient_tts_error(exc: Exception) -> bool:
 
 
 def _friendly_error(model: str, voice: str, error: Exception) -> str:
+    """把上游底层异常映射为简洁中文，绝不向客户端泄漏裸英文堆栈或 SDK 报错。"""
+    del model, voice
+    if _is_timeout_tts_error(error):
+        return "语音合成超时，已切换为静默图文伴读，可稍后点击重试"
     message = str(error)
-    hint = ""
     if "418" in message or "InvalidParameter" in message:
-        hint = (
-            "；当前固定使用 cosyvoice-v3-flash / longanhuan_v3，"
-            "请确认文本清洗后仍包含有效的中文或英文内容"
-        )
-    return (
-        f"语音合成失败（model={model}, voice={voice}）：{message}{hint}"
-    )
+        return "本段内容暂无法语音合成，已切换为静默图文伴读"
+    return "语音合成服务暂时不可用，已切换为静默图文伴读，请稍后再试"
 
 
 def _synthesize_with_retry(
@@ -337,7 +411,10 @@ def _synthesize_with_retry(
         f"[TTS] 合成失败：model={model}, voice={selected_voice}, "
         f"error={last_exc}"
     )
-    raise RuntimeError(_friendly_error(model, selected_voice, last_exc)) from last_exc
+    friendly = _friendly_error(model, selected_voice, last_exc)
+    if _is_timeout_tts_error(last_exc):
+        raise TimeoutError(friendly) from last_exc
+    raise RuntimeError(friendly) from last_exc
 
 
 def synthesize_speech(
@@ -374,24 +451,32 @@ def synthesize_speech(
         print(f"[TTS] 命中缓存：{len(normalized)} 个字符")
         return cached
 
-    # 单飞锁：相同文本并发请求只执行一次合成，其余请求等待复用缓存
+    # 单飞锁：相同文本并发请求只执行一次合成，其余请求共享成功结果或失败异常，杜绝失败雪崩
     owner = False
     with _inflight_lock:
-        event = _inflight.get(cache_key)
-        if event is None:
-            event = threading.Event()
-            _inflight[cache_key] = event
+        entry = _inflight.get(cache_key)
+        if entry is None:
+            entry = _InflightCall()
+            _inflight[cache_key] = entry
             owner = True
 
     if not owner:
-        event.wait(timeout=45)
+        completed = entry.event.wait(timeout=TTS_INFLIGHT_WAIT_TIMEOUT_SECONDS)
+        if not completed:
+            raise TimeoutError("语音合成超时，已切换为静默图文伴读，可稍后点击重试")
+        if entry.audio is not None:
+            return entry.audio
+        if entry.error is not None:
+            raise entry.error
         cached = _get_cache(cache_key)
         if cached is not None:
             return cached
+        raise RuntimeError("语音合成服务暂时不可用，已切换为静默图文伴读，请稍后再试")
 
     try:
         cached = _get_cache(cache_key)
         if cached is not None:
+            entry.audio = cached
             return cached
 
         print(
@@ -402,14 +487,39 @@ def synthesize_speech(
             model, selected_voice, normalized, api_key, speech_rate
         )
         _set_cache(cache_key, audio)
+        entry.audio = audio
         print(
             f"[TTS] 合成完成：model={model}, voice={selected_voice}, "
             f"{len(audio)} 字节"
         )
         return audio
+    except BaseException as exc:
+        entry.error = exc
+        raise
     finally:
-        if owner:
-            with _inflight_lock:
-                done_event = _inflight.pop(cache_key, None)
-            if done_event is not None:
-                done_event.set()
+        with _inflight_lock:
+            if _inflight.get(cache_key) is entry:
+                _inflight.pop(cache_key, None)
+        entry.event.set()
+
+
+# 架构红线：单 worker 容器下严禁在主事件循环或共享默认线程池同步等待 TTS 上游
+async def synthesize_speech_async(
+    text: str,
+    voice: str | None = None,
+    speed: float = 1.0,
+) -> bytes:
+    """在独立有界线程池执行 TTS 合成并施加上限超时，保证 /api/health 与其他路由 0 阻塞。"""
+    loop = asyncio.get_running_loop()
+    executor = _get_tts_executor()
+    future = loop.run_in_executor(executor, synthesize_speech, text, voice, speed)
+    try:
+        return await asyncio.wait_for(future, timeout=TTS_REQUEST_TIMEOUT_SECONDS)
+    except asyncio.TimeoutError as exc:
+        logger.warning(
+            "[TTS] 合成超过硬上限 %.1fs，主动返回 504 降级",
+            TTS_REQUEST_TIMEOUT_SECONDS,
+        )
+        raise TimeoutError(
+            "语音合成超时，已切换为静默图文伴读，可稍后点击重试"
+        ) from exc

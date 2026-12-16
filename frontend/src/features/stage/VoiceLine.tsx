@@ -1,11 +1,12 @@
 import { memo, useEffect, useState } from 'react'
 import LiveCaption from '../../components/LiveCaption'
 import { IconButton } from '../../components/ui'
-import type { LiveState, RemedialMode } from '../../lib/liveReducer'
+import type { LiveState, RemedialMode, TtsStatus } from '../../lib/liveReducer'
 import type { QuickFeedbackState } from '../types'
 
 export interface VoiceLineProps {
   liveState: LiveState
+  ttsStatus?: TtsStatus
   liveCaption: string
   captionProgress: number | null
   activeSentenceKeywords: string[]
@@ -49,6 +50,7 @@ function BreathingDots() {
 
 function VoiceLine({
   liveState,
+  ttsStatus = 'idle',
   liveCaption,
   captionProgress,
   activeSentenceKeywords,
@@ -149,25 +151,37 @@ function VoiceLine({
 
   if (liveError) {
     return (
-      <div className={`${ROW} justify-between gap-3 lg:gap-4`}>
-        <p className="min-w-0 flex-1 truncate text-body text-danger">
-          {liveError}
-        </p>
-        <div className="flex shrink-0 items-center gap-2">
-          <button
-            type="button"
-            onClick={onReplaySegment}
-            className="min-h-touch cursor-pointer px-2 text-ui font-medium text-accent transition-colors hover:text-accent-hover active:text-accent-press lg:min-h-0"
-          >
-            重试本段
-          </button>
-          <IconButton
-            size="sm"
-            icon="close"
-            label="关闭错误提示"
-            onClick={onDismissError}
-          />
+      <div className="relative flex shrink-0 flex-col gap-1 border-t border-line-subtle px-4 py-2 lg:border-t-0 lg:px-8 lg:py-2">
+        <div className="flex items-center justify-between gap-3 lg:gap-4" role="status">
+          <p className="min-w-0 flex-1 line-clamp-2 text-meta font-medium text-danger lg:text-body">
+            {liveError}
+          </p>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={onReplaySegment}
+              className="min-h-touch cursor-pointer rounded-xs bg-surface-2 px-2.5 text-ui font-medium text-accent transition-colors hover:text-accent-hover active:text-accent-press lg:min-h-0 lg:py-1"
+            >
+              重试本段
+            </button>
+            <IconButton
+              size="sm"
+              icon="close"
+              label="关闭错误提示"
+              onClick={onDismissError}
+            />
+          </div>
         </div>
+        {liveCaption && (
+          <LiveCaption
+            sentence={liveCaption}
+            progressRatio={1}
+            matchedKeywords={activeSentenceKeywords}
+            isActive={false}
+            focusLabel={liveFocus}
+            placeholder={placeholder}
+          />
+        )}
       </div>
     )
   }
@@ -231,16 +245,23 @@ function VoiceLine({
   }
 
   return (
-    <div className={ROW}>
+    <div className={`${ROW} gap-3`}>
       {speakingIndicator}
-      <LiveCaption
-        sentence={liveCaption}
-        progressRatio={captionProgress}
-        matchedKeywords={activeSentenceKeywords}
-        isActive={isSpeaking}
-        focusLabel={liveFocus}
-        placeholder={placeholder}
-      />
+      <div className="min-w-0 flex-1">
+        <LiveCaption
+          sentence={liveCaption}
+          progressRatio={captionProgress}
+          matchedKeywords={activeSentenceKeywords}
+          isActive={isSpeaking && ttsStatus === 'playing'}
+          focusLabel={liveFocus}
+          placeholder={placeholder}
+        />
+      </div>
+      {ttsStatus === 'loading' && liveCaption && (
+        <span className="shrink-0 rounded-xs bg-surface-2 px-2 py-0.5 text-meta text-fg-3">
+          语音加载中
+        </span>
+      )}
     </div>
   )
 }

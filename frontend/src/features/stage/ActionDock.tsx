@@ -169,7 +169,8 @@ function ActionDock({
       )
     }
 
-    if (liveState === 'waiting') {
+    // 架构红线：无论语音处于加载中、朗读中还是静默降级态，「听懂了」均立即可用
+    if (liveState === 'waiting' || liveState === 'playing') {
       const label = remedialActive
         ? remedialMode === 'quiz'
           ? '继续'
@@ -230,6 +231,7 @@ function ActionDock({
   }
 
   const primaryActionButton = renderPrimaryButton()
+  const isNavLocked = isLiveBusy || isEscalating
   const showHandRaise =
     liveState === 'playing' ||
     liveState === 'explaining' ||
@@ -303,7 +305,7 @@ function ActionDock({
                         size="sm"
                         icon="chevron-left"
                         label="上一段"
-                        disabled={isLiveBusy || liveIndex <= 0}
+                        disabled={isNavLocked || liveIndex <= 0}
                         onClick={() => onGoToSegment(liveIndex - 1)}
                       />
                       <div
@@ -322,7 +324,7 @@ function ActionDock({
                                 onGoToSegment(index)
                                 setMobileDockOpen(false)
                               }}
-                              disabled={isLiveBusy}
+                              disabled={isNavLocked}
                               aria-label={`跳至第 ${index + 1} 段`}
                               className="flex min-h-touch flex-1 cursor-pointer items-center disabled:cursor-not-allowed"
                             >
@@ -348,7 +350,7 @@ function ActionDock({
                         icon="chevron-right"
                         label="下一段"
                         disabled={
-                          isLiveBusy || liveIndex >= liveStoryboard.length - 1
+                          isNavLocked || liveIndex >= liveStoryboard.length - 1
                         }
                         onClick={() => onGoToSegment(liveIndex + 1)}
                       />
@@ -584,7 +586,15 @@ function ActionDock({
             )}
           </div>
 
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1.5">
+            {showHandRaise && primaryActionButton && (
+              <IconButton
+                size="sm"
+                icon="mic"
+                label="举手打断"
+                onClick={onInterruptClass}
+              />
+            )}
             {primaryActionButton ? (
               primaryActionButton
             ) : showHandRaise ? (
@@ -713,7 +723,7 @@ function ActionDock({
                   key={`seg-bar-${segment.segment_id}-${index}`}
                   type="button"
                   onClick={() => onGoToSegment(index)}
-                  disabled={isLiveBusy}
+                  disabled={isNavLocked}
                   aria-label={`跳至第 ${index + 1} 段`}
                   title={`第 ${index + 1} 段`}
                   className="group relative flex h-5 flex-1 cursor-pointer items-center disabled:cursor-not-allowed"

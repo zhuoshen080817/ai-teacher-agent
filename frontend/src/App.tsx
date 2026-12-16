@@ -106,7 +106,15 @@ import {
 } from './lib/auth'
 import AccessGate from './components/AccessGate'
 import ColdStartOverlay from './components/ColdStartOverlay'
-import { prefetchTts, setTtsSpeed } from './lib/tts'
+import {
+  formatTtsErrorMessage,
+  prefetchTts,
+  setTtsSpeed,
+} from './lib/tts'
+import {
+  resolveInitialCaption,
+  StagePlaybackController,
+} from './lib/stagePlaybackController'
 import { uploadApiJson, uploadFilesInChunks } from './lib/upload'
 import type { UploadProgress } from './lib/upload'
 
@@ -572,35 +580,6 @@ function normalizeBeats(value: unknown): TeachingBeat[] {
   return beats
 }
 
-/** 兼容缺失 beats 的历史 HTML/旧板书分镜：按句拆出带 trigger_keywords 的极简节拍。 */
-function buildSynthesizedBeats(
-  speechText: string,
-  boardSource: string,
-): TeachingBeat[] {
-  const cleanSpeech = speechText.trim()
-  const lines = boardSource
-    .split(/[\n;；]+/)
-    .map((line) => line.replace(/^[•·\-*#\s]+/, '').trim())
-    .filter((line) => line.length >= 2)
-    .slice(0, 4)
-  const sentences = splitSentences(cleanSpeech)
-  const items = lines.length > 0 ? lines : cleanSpeech ? [cleanSpeech.slice(0, 48)] : []
-
-  return items.map((line, index) => {
-    const beatSpeech = sentences[index] ?? cleanSpeech.slice(0, 120)
-    const keywords = extractFallbackKeywords(beatSpeech, line)
-    return {
-      id: `beat-${index + 1}`,
-      speech_text: beatSpeech,
-      speech: beatSpeech,
-      board_html: sanitizeBoardItemHtml(line),
-      board: line.slice(0, 100),
-      trigger_keywords: keywords.length > 0 ? keywords : [line.slice(0, 6)],
-      kind: /[=;{}()]/.test(line) ? 'code' : 'concept',
-    }
-  })
-}
-
 /** 安全渲染选择题题干/选项：支持 KaTeX 数学公式、保留代码符号并启用无连字等宽字体。 */
 function renderQuizInlineText(text: string) {
   return <MarkdownView content={text} inline />
@@ -648,13 +627,8 @@ function normalizeStoryboard(value: unknown): StoryboardSegment[] {
     const beats = normalizeBeats(record.beats)
     const effectiveSpeech =
       speechIntro || beats.map((beat) => beat.speech_text || beat.speech).join('')
-    // 兼容历史缺失 beats 的分镜：在前端自动合成关键字节拍，统一走关键字触发
-    const resolvedBeats =
-      beats.length > 0
-        ? beats
-        : effectiveSpeech && htmlCode
-          ? buildSynthesizedBeats(effectiveSpeech, htmlCode)
-          : []
+    // 保留显式 beats 走 ChalkBoard；仅含 html_code 的分镜走 DynamicBoard iframe，避免把 CSS 切片拼成伪节拍
+    const resolvedBeats = beats
     const effectiveHtml =
       htmlCode ||
       (resolvedBeats.length > 0 ? beatsToStaticHtml(resolvedBeats) : '')
@@ -930,6 +904,7 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
     activeBeatId,
     activeSentenceKeywords,
     liveError,
+    ttsStatus,
     liveFocus,
     liveHighlightLines,
     boardTrigger,
@@ -957,15 +932,6 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
     dispatchLive({ type: 'SET_FOCUS', focus })
   const setLiveHighlightLines = (lines: number[]) =>
     dispatchLive({ type: 'SET_HIGHLIGHT_LINES', lines })
-  const setBoardTrigger = (
-    trigger: {
-      key: number
-      trigger: string
-      highlightLines?: number[]
-      revealCount?: number
-      revealTotal?: number
-    } | null,
-  ) => dispatchLive({ type: 'SET_BOARD_TRIGGER', trigger })
   const setIsPreparing = (value: boolean) =>
     dispatchLive({ type: 'SET_PREPARING', isPreparing: value })
   const setQuizChoice = (choice: string | null) =>
@@ -1043,8 +1009,23 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
   const liveSessionRef = useRef(0)
   const liveIndexRef = useRef(0)
   const liveStepRef = useRef(-1)
-  const prepareStartedAtRef = useRef(0)
   const ttsSpeedRef = useRef(1)
+  const playbackControllerRef = useRef<StagePlaybackController | null>(null)
+  if (!playbackControllerRef.current) {
+    playbackControllerRef.current = new StagePlaybackController({
+      audioBus,
+      getState: () => liveRef.current,
+      dispatch: dispatchLive,
+      getSpeed: () => ttsSpeedRef.current,
+      onSessionChange: (nextSession) => {
+        liveSessionRef.current = nextSession
+      },
+    })
+  }
+  const cancelPlayback = () => {
+    clearBoardAnimWaiter()
+    return playbackControllerRef.current!.cancel()
+  }
   const resumePointRef = useRef<{
     index: number
     step: number
@@ -1284,9 +1265,7 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
         step: liveStepRef.current,
         remedial: liveRef.current.remedialActive,
       }
-      liveSessionRef.current += 1
-      clearBoardAnimWaiter()
-      audioBus.stopAll()
+      cancelPlayback()
       setLiveState('paused')
     }
 
@@ -1310,9 +1289,8 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
 
   useEffect(() => {
     return () => {
-      liveSessionRef.current += 1
       clearBoardAnimWaiter()
-      audioBus.stopAll()
+      playbackControllerRef.current?.cancel()
       recognitionRef.current?.abort()
     }
   }, [])
@@ -1398,7 +1376,7 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
           keyHandlerRef.current.advanceAfterQuiz(qf.segmentIndex)
           return
         }
-        if (currentState === 'waiting') {
+        if (currentState === 'waiting' || currentState === 'playing') {
           event.preventDefault()
           keyHandlerRef.current.handleUnderstood()
           return
@@ -1489,9 +1467,7 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
   }
 
   function resetLiveSession(nextIndex = 0) {
-    liveSessionRef.current += 1
-    clearBoardAnimWaiter()
-    audioBus.stopAll()
+    cancelPlayback()
     recognitionRef.current?.abort()
     recognitionRef.current = null
     remedialRef.current = null
@@ -1620,9 +1596,7 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
   }, [phase, taskId])
 
   function stopClass() {
-    liveSessionRef.current += 1
-    clearBoardAnimWaiter()
-    audioBus.stopAll()
+    cancelPlayback()
     recognitionRef.current?.abort()
     recognitionRef.current = null
     remedialRef.current = null
@@ -1682,6 +1656,7 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
       if (liveSessionRef.current !== session) return
       if (!syncState.revealed) {
         syncState.revealed = true
+        dispatchLive({ type: 'SET_TTS_STATUS', status: 'playing' })
         dispatchLive({
           type: 'SET_CAPTION_SYNC',
           sentence: clean,
@@ -1691,16 +1666,10 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
         options.onSentenceStart?.()
         syncAtRatio(0.02)
       }
-      const elapsed = Date.now() - prepareStartedAtRef.current
-      const delay = Math.max(0, 350 - elapsed)
-      window.setTimeout(() => {
-        if (liveSessionRef.current === session) {
-          setIsPreparing(false)
-        }
-      }, delay)
+      setIsPreparing(false)
     }
 
-    await audioBus.play(clean, {
+    const playResult = await audioBus.play(clean, {
       channel: 'teacher',
       speed: ttsSpeedRef.current,
       messageId: options.messageId ?? null,
@@ -1717,7 +1686,7 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
       },
     })
 
-    if (liveSessionRef.current === session) {
+    if (liveSessionRef.current === session && playResult.completed) {
       if (!syncState.revealed) handleStart()
       dispatchLive({
         type: 'SET_CAPTION_SYNC',
@@ -1761,90 +1730,28 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
     }
   }
 
+  // 架构红线：板书渲染严禁等待 TTS Promise；统一交由 StagePlaybackController 同步呈板、异步播音
   async function playDynamicSegment(
     segmentIndex: number,
-    session: number,
+    options: { autoSpeak?: boolean; bypassCache?: boolean } = {},
   ) {
-    if (liveSessionRef.current !== session) return
-
     const segment = liveStoryboard[segmentIndex]
     if (!segment) {
       setLiveState('ended')
       return
     }
 
-    // 换页强制清空上一页板书、快捷反馈与关键词监听状态
-    pageSpokenTextRef.current = ''
-    triggeredBeatIdsRef.current = new Set()
+    liveIndexRef.current = segmentIndex
+    liveStepRef.current = 0
     setQuickFeedback(null)
-    setLivePosition(segmentIndex, 0)
-    dispatchLive({ type: 'CLEAR_BOARD' })
-    setLiveFocus('')
-    setLiveHighlightLines(segment.highlight_lines ?? [])
-    setLiveError('')
-    setBoardTrigger(null)
 
-    const rawBeats = segment.beats ?? []
-    const beats =
-      rawBeats.length > 0
-        ? rawBeats
-        : buildSynthesizedBeats(
-            segment.speech_intro,
-            htmlToPlainText(segment.html_code),
-          )
-    const segmentSpeech =
-      beats.length > 0
-        ? beats
-            .map((beat) => (beat.speech_text || beat.speech || '').trim())
-            .filter(Boolean)
-            .join('') || segment.speech_intro
-        : segment.speech_intro
-
-    try {
-      if (beats.length > 0) {
-        // 严格基于关键字触发：口播未说到 trigger_keywords 时板书保持隐藏，说到对应词才瞬间浮现
-        await speakWithTts(segmentSpeech, session, null, undefined, beats)
-        if (liveSessionRef.current !== session) return
-      } else {
-        await speakWithTts(segmentSpeech, session, null)
-        if (liveSessionRef.current !== session) return
-      }
-    } catch (error) {
-      if (liveSessionRef.current !== session) return
-      setIsPreparing(false)
-      // 语音通道异常降级：完整展示本页讲稿字幕并触发板书要点，绝不残留半个字或空白黑板
-      if (beats.length > 0) {
-        checkAndTriggerBoardKeywords(segmentSpeech, beats, session)
-      }
-      const fallbackCaption =
-        splitSentences(segmentSpeech)[0] || segmentSpeech.slice(0, 80)
-      if (fallbackCaption) {
-        dispatchLive({
-          type: 'SET_CAPTION_SYNC',
-          sentence: fallbackCaption,
-          progress: 1,
-        })
-      }
-      const detail = error instanceof Error ? error.message : '语音播放失败'
-      setLiveError(
-        `语音通道刚刚卡了一下（${detail}），当前黑板要点已为你保留，可点右侧「重试本段语音」重播，或按 Enter 进入下一段。`,
-      )
-      setLiveState('waiting')
-      appendMessage('assistant', pickLine(TTS_ERROR_LINES), 'system')
-      return
-    }
-
-    if (liveSessionRef.current !== session) return
-    if (liveIndexRef.current !== segmentIndex) return
-
-    if (segment.quiz) {
-      setQuizChoice(null)
-      setQuizVerdict(null)
-      setLiveState('quiz')
-      return
-    }
-
-    setLiveState('waiting')
+    await playbackControllerRef.current!.presentSegment(segment, segmentIndex, {
+      autoSpeak: options.autoSpeak ?? true,
+      bypassCache: options.bypassCache ?? false,
+      onSilentFallback: () => {
+        appendMessage('assistant', pickLine(TTS_ERROR_LINES), 'system')
+      },
+    })
   }
 
   function buildLectureContext() {
@@ -2150,45 +2057,20 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
 
   async function playRemedialSegment(
     segment: RemedialSegment,
-    session: number,
     messageId?: string | null,
+    options: { bypassCache?: boolean } = {},
   ) {
-    if (liveSessionRef.current !== session) return
-
-    pageSpokenTextRef.current = ''
-    triggeredBeatIdsRef.current = new Set()
-    setLivePosition(liveIndexRef.current, 0)
-    dispatchLive({ type: 'CLEAR_BOARD' })
-    setLiveFocus('')
-    setLiveHighlightLines([])
-    setLiveError('')
-    setBoardTrigger(null)
-    setLiveState('playing')
-
-    const beats = segment.beats ?? []
-    try {
-      if (beats.length > 0) {
-        const fullSpeech =
-          beats
-            .map((beat) => (beat.speech_text || beat.speech || '').trim())
-            .filter(Boolean)
-            .join('') || segment.speech_intro
-
-        await speakWithTts(fullSpeech, session, messageId, undefined, beats)
-        if (liveSessionRef.current !== session) return
-      } else {
-        await speakWithTts(segment.speech_intro, session, messageId)
-        if (liveSessionRef.current !== session) return
-      }
-    } catch (error) {
-      if (liveSessionRef.current !== session) return
-      setLiveError(
-        error instanceof Error ? error.message : '语音播放失败',
-      )
-    }
-
-    if (liveSessionRef.current !== session) return
-    setLiveState('waiting')
+    liveStepRef.current = 0
+    await playbackControllerRef.current!.presentSegment(
+      segment,
+      liveIndexRef.current,
+      {
+        autoSpeak: true,
+        bypassCache: options.bypassCache ?? false,
+        messageId,
+        isRemedial: true,
+      },
+    )
   }
 
   /** 伴读举手：向主讲发送结构化系统指令，暂停原课堂并生成补救板书。 */
@@ -2217,14 +2099,10 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
       }
     }
 
-    const session = liveSessionRef.current + 1
-    liveSessionRef.current = session
-    clearBoardAnimWaiter()
-    audioBus.stopAll()
+    const session = cancelPlayback()
     recognitionRef.current?.abort()
     recognitionRef.current = null
 
-    prepareStartedAtRef.current = Date.now()
     dispatchLive({
       type: 'START_ESCALATION',
       mode: 'companion',
@@ -2282,7 +2160,7 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
         'teacher',
       )
 
-      await playRemedialSegment(segment, session, teacherMessageId)
+      await playRemedialSegment(segment, teacherMessageId)
     } catch (error) {
       if (liveSessionRef.current !== session) return
 
@@ -2331,8 +2209,7 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
         quizNext >= 0 &&
         quizNext < liveStoryboard.length
       ) {
-        const session = liveSessionRef.current + 1
-        liveSessionRef.current = session
+        const session = cancelPlayback()
         appendMessage(
           'assistant',
           '这道错题讲完了，我们继续下一段。',
@@ -2369,8 +2246,7 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
       return
     }
 
-    const session = liveSessionRef.current + 1
-    liveSessionRef.current = session
+    const session = cancelPlayback()
     appendMessage(
       'assistant',
       '补充讲解结束，李老师回到刚才的课堂进度。',
@@ -2392,6 +2268,7 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
     segmentIndex: number,
     stepIndex: number,
     session: number,
+    options: { bypassCache?: boolean } = {},
   ) {
     if (liveSessionRef.current !== session) return
 
@@ -2401,9 +2278,15 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
       return
     }
 
-    // 新结构：一段一屏 HTML 板书，口播结束后触发动画
-    if (segment.html_code && segment.speech_intro) {
-      await playDynamicSegment(segmentIndex, session)
+    // 新结构：DynamicBoard / ChalkBoard 走视觉先行控制器，绝不等待 TTS
+    if (
+      (segment.html_code || (segment.beats && segment.beats.length > 0)) &&
+      segment.speech_intro
+    ) {
+      await playDynamicSegment(segmentIndex, {
+        autoSpeak: true,
+        bypassCache: options.bypassCache,
+      })
       return
     }
 
@@ -2413,10 +2296,19 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
       return
     }
 
-    setLivePosition(segmentIndex, stepIndex)
-    setLiveFocus(step.board_highlight)
-    setLiveHighlightLines(step.highlight_lines)
-    setLiveError('')
+    const initialCaption = resolveInitialCaption(step.speech_text)
+    liveIndexRef.current = segmentIndex
+    liveStepRef.current = stepIndex
+    dispatchLive({
+      type: 'PRESENT_SEGMENT',
+      index: segmentIndex,
+      step: stepIndex,
+      caption: initialCaption,
+      highlightLines: step.highlight_lines,
+      focus: step.board_highlight,
+      liveState: 'playing',
+      ttsStatus: 'loading',
+    })
 
     const nextStep = segment.step_by_step[stepIndex + 1]
     if (nextStep) {
@@ -2427,26 +2319,18 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
       await speakWithTts(step.speech_text, session)
     } catch (error) {
       if (liveSessionRef.current !== session) return
-      setIsPreparing(false)
-      const fallbackCaption =
-        splitSentences(step.speech_text)[0] || step.speech_text.slice(0, 80)
-      if (fallbackCaption) {
-        dispatchLive({
-          type: 'SET_CAPTION_SYNC',
-          sentence: fallbackCaption,
-          progress: 1,
-        })
-      }
-      const detail = error instanceof Error ? error.message : '语音播放失败'
-      setLiveError(
-        `语音通道刚刚卡了一下（${detail}），当前黑板要点已为你保留，可点右侧「重试本段语音」重播，或按 Enter 进入下一段。`,
-      )
-      setLiveState('waiting')
+      dispatchLive({
+        type: 'ENTER_SILENT_MODE',
+        error: formatTtsErrorMessage(error),
+        caption: initialCaption,
+        nextLiveState: 'waiting',
+      })
       appendMessage('assistant', pickLine(TTS_ERROR_LINES), 'system')
       return
     }
 
     if (liveSessionRef.current !== session) return
+    dispatchLive({ type: 'SET_TTS_STATUS', status: 'idle' })
 
     // 最后一步讲完后，如果本分镜配有随堂小测，先答题再继续
     const isLastStep = stepIndex >= segment.step_by_step.length - 1
@@ -2461,7 +2345,11 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
     setLiveState('waiting')
   }
 
-  async function playSegmentIntro(segmentIndex: number, session: number) {
+  async function playSegmentIntro(
+    segmentIndex: number,
+    session: number,
+    options: { bypassCache?: boolean } = {},
+  ) {
     if (liveSessionRef.current !== session) return
 
     const segment = liveStoryboard[segmentIndex]
@@ -2470,31 +2358,56 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
       return
     }
 
+    if (
+      (segment.html_code || (segment.beats && segment.beats.length > 0)) &&
+      segment.speech_intro
+    ) {
+      await playDynamicSegment(segmentIndex, {
+        autoSpeak: true,
+        bypassCache: options.bypassCache,
+      })
+      return
+    }
+
+    const introCaption = resolveInitialCaption(
+      segment.speech_text || segment.step_by_step[0]?.speech_text || '',
+    )
     setLivePosition(segmentIndex, -1)
     setLiveFocus('')
     setLiveHighlightLines(segment.highlight_lines)
     setLiveError('')
+    setIsPreparing(false)
+    if (introCaption) {
+      dispatchLive({
+        type: 'SET_CAPTION_SYNC',
+        sentence: introCaption,
+        progress: null,
+      })
+    }
 
     if (segment.step_by_step[0]) {
       prefetchTts(segment.step_by_step[0].speech_text)
     }
 
     if (segment.speech_text.trim()) {
+      dispatchLive({ type: 'SET_TTS_STATUS', status: 'loading' })
       try {
         await speakWithTts(segment.speech_text, session)
       } catch (error) {
         if (liveSessionRef.current !== session) return
-        setLiveError(
-          error instanceof Error ? error.message : '语音播放失败',
-        )
-        setLiveState('idle')
+        dispatchLive({
+          type: 'ENTER_SILENT_MODE',
+          error: formatTtsErrorMessage(error),
+          caption: introCaption,
+          nextLiveState: 'waiting',
+        })
         appendMessage('assistant', pickLine(TTS_ERROR_LINES), 'system')
         return
       }
       if (liveSessionRef.current !== session) return
     }
 
-    void playStep(segmentIndex, 0, session)
+    void playStep(segmentIndex, 0, session, options)
   }
 
   function startClass() {
@@ -2504,33 +2417,26 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
       return
     }
 
-    const session = liveSessionRef.current + 1
-    liveSessionRef.current = session
+    const session = cancelPlayback()
     const startIndex =
       liveRef.current.liveState === 'ended' ? 0 : liveIndexRef.current
 
-    // 开始上课前经由 AudioBus 清场，杜绝伴读与主讲叠音
-    clearBoardAnimWaiter()
-    audioBus.stopAll()
-
-    prepareStartedAtRef.current = Date.now()
     dispatchLive({ type: 'START_CLASS', prepareLine: pickLine(PREPARE_LINES) })
     void playSegmentIntro(startIndex, session)
   }
 
   function replayCurrentSegment() {
     if (!liveStoryboard.length) return
-    const session = liveSessionRef.current + 1
-    liveSessionRef.current = session
-    const targetIndex = liveIndexRef.current
-    clearBoardAnimWaiter()
-    audioBus.stopAll()
     recognitionRef.current?.abort()
     recognitionRef.current = null
     setLiveError('')
-    prepareStartedAtRef.current = Date.now()
-    dispatchLive({ type: 'START_CLASS', prepareLine: pickLine(PREPARE_LINES) })
-    void playSegmentIntro(targetIndex, session)
+    if (liveRef.current.remedialActive && remedialRef.current) {
+      void playRemedialSegment(remedialRef.current, null, { bypassCache: true })
+      return
+    }
+    const targetIndex = liveIndexRef.current
+    const session = cancelPlayback()
+    void playSegmentIntro(targetIndex, session, { bypassCache: true })
   }
 
   function advanceAfterQuiz(segmentIndex: number, session: number) {
@@ -2681,10 +2587,7 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
     const retryCount = options.retryCount ?? 0
     const previousExplanation = (options.previousExplanation ?? '').trim()
 
-    const session = liveSessionRef.current + 1
-    liveSessionRef.current = session
-    clearBoardAnimWaiter()
-    audioBus.stopAll()
+    const session = cancelPlayback()
     setLiveError('')
     setLiveState('quiz-feedback')
     setLiveCaption(
@@ -2807,8 +2710,7 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
         }
       } catch (error) {
         if (liveSessionRef.current !== session) return
-        const msg = error instanceof Error ? error.message : '语音播放失败'
-        setLiveError(msg)
+        setLiveError(formatTtsErrorMessage(error))
         if (kind === 'wrong') {
           // 语音失败时保留已生成的文字点拨，方便用户继续或重试
           setQuickFeedback({
@@ -2843,7 +2745,7 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
   }
 
   function handleUnderstood() {
-    if (liveState !== 'waiting') return
+    if (liveState !== 'waiting' && liveState !== 'playing') return
 
     if (remedialActive) {
       finishRemedial()
@@ -2855,7 +2757,8 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
     const segment = liveStoryboard[segmentIndex]
     if (!segment) return
 
-    const session = liveSessionRef.current
+    // 推进单调令牌并中止旧段 TTS，避免快速点击「听懂了」触发竞态
+    const session = cancelPlayback()
     setLiveError('')
 
     if (stepIndex + 1 < segment.step_by_step.length) {
@@ -2885,10 +2788,7 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
     const step = segment?.step_by_step[stepIndex]
     if (!remedial && (!segment || (!isDynamic && !step))) return
 
-    const session = liveSessionRef.current + 1
-    liveSessionRef.current = session
-    clearBoardAnimWaiter()
-    audioBus.stopAll()
+    const session = cancelPlayback()
     setLiveError('')
     setLiveState('explaining')
     setLiveCaption(pickLine(EXPLAINING_LINES))
@@ -2968,15 +2868,18 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
           readyToContinue: false,
           segmentIndex,
         })
-        await speakWithTts(cleanText, session)
+        try {
+          await speakWithTts(cleanText, session)
+        } catch (ttsErr) {
+          if (liveSessionRef.current !== session) return
+          setLiveError(formatTtsErrorMessage(ttsErr))
+        }
         if (liveSessionRef.current !== session) return
         setLiveState('waiting')
       } catch (error) {
         if (liveSessionRef.current !== session) return
-        const message =
-          error instanceof Error ? error.message : '重新解释失败'
         setQuickFeedback(null)
-        setLiveError(message)
+        setLiveError(formatTtsErrorMessage(error))
         appendMessage('assistant', pickLine(EXPLAIN_ERROR_LINES), 'teacher')
         setLiveState('waiting')
       }
@@ -3149,7 +3052,12 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
 
       appendMessage('assistant', result.answer, 'teacher')
       setLiveState('interrupting')
-      await speakWithTts(result.answer.slice(0, 1000), session)
+      try {
+        await speakWithTts(result.answer.slice(0, 1000), session)
+      } catch (ttsErr) {
+        if (liveSessionRef.current !== session) return
+        setLiveError(formatTtsErrorMessage(ttsErr))
+      }
       if (liveSessionRef.current !== session) return
 
       if (result.intent === 'slow_down' || result.intent === 'speed_up') {
@@ -3163,7 +3071,12 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
         setLiveState('resuming')
         const cue = await requestTeacherCue('resume', contextText)
         if (liveSessionRef.current !== session) return
-        await speakWithTts(cue, session)
+        try {
+          await speakWithTts(cue, session)
+        } catch (ttsErr) {
+          if (liveSessionRef.current !== session) return
+          setLiveError(formatTtsErrorMessage(ttsErr))
+        }
         if (liveSessionRef.current !== session) return
       }
 
@@ -3189,8 +3102,7 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
       quizNextIndexRef.current = null
     }
 
-    const session = liveSessionRef.current + 1
-    liveSessionRef.current = session
+    const session = cancelPlayback()
     const interruptedIndex = liveIndexRef.current
     const interruptedStep = liveStepRef.current
     const interruptedSegment = liveStoryboard[interruptedIndex]
@@ -3211,8 +3123,6 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
     interruptContextRef.current = contextText
 
     // 经由 AudioBus 立刻停止所有正在播放的语音与板书动画等待器
-    clearBoardAnimWaiter()
-    audioBus.stopAll()
     recognitionRef.current?.abort()
     recognitionRef.current = null
 
@@ -3222,7 +3132,11 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
     try {
       const greeting = await requestTeacherCue('interrupt', contextText)
       if (liveSessionRef.current !== session) return
-      await speakWithTts(greeting, session)
+      try {
+        await speakWithTts(greeting, session)
+      } catch {
+        // 问候语音失败不阻塞举手提问，继续进入收音/文字提问态
+      }
       if (liveSessionRef.current !== session) return
 
       setLiveState('listening')
@@ -3253,8 +3167,7 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
 
   function resumeAfterInterrupt() {
     const point = resumePointRef.current
-    const session = liveSessionRef.current + 1
-    liveSessionRef.current = session
+    const session = cancelPlayback()
 
     setShowInterruptInput(false)
     setLiveError('')
@@ -3266,7 +3179,7 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
 
     setLiveState('playing')
     if (point.remedial && remedialRef.current) {
-      void playRemedialSegment(remedialRef.current, session)
+      void playRemedialSegment(remedialRef.current)
       return
     }
     if (point.step >= 0) {
@@ -3371,12 +3284,13 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
   }, [hasPendingRecording])
 
   function goToLiveSegment(index: number) {
-    if (isLiveBusyState(liveRef.current.liveState)) return
+    // 架构红线：playing（语音加载/播放）态严禁锁死切段，切段瞬间中止旧 TTS 并立即渲染新板书
+    if (isLiveBusyState(liveRef.current.liveState) || liveRef.current.isEscalating) {
+      return
+    }
     if (index < 0 || index >= liveStoryboard.length) return
 
-    liveSessionRef.current += 1
-    clearBoardAnimWaiter()
-    audioBus.stopAll()
+    const wasActive = isLiveActiveState(liveRef.current.liveState)
     recognitionRef.current?.abort()
     recognitionRef.current = null
 
@@ -3386,7 +3300,25 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
     quizNextIndexRef.current = null
     liveIndexRef.current = index
     liveStepRef.current = -1
+    setQuickFeedback(null)
+
+    const targetSegment = liveStoryboard[index]
+    if (
+      targetSegment &&
+      (targetSegment.html_code ||
+        (targetSegment.beats && targetSegment.beats.length > 0)) &&
+      targetSegment.speech_intro
+    ) {
+      void playDynamicSegment(index, { autoSpeak: wasActive })
+      return
+    }
+
+    const session = cancelPlayback()
     dispatchLive({ type: 'JUMP_SEGMENT', index })
+    if (wasActive) {
+      setLiveState('playing')
+      void playSegmentIntro(index, session)
+    }
   }
 
   function changeTtsSpeed(speed: number) {
@@ -4976,6 +4908,7 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
                   <Stage
                     subject={subject}
                     liveState={liveState}
+                    ttsStatus={ttsStatus}
                     liveIndex={liveIndex}
                     liveStepIndex={liveStepIndex}
                     totalSteps={totalSteps}

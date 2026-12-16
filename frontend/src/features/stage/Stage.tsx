@@ -13,7 +13,12 @@ import ChalkBoard from '../../components/ChalkBoard'
 import DynamicBoard, { type BoardTrigger } from '../../components/DynamicBoard'
 import { BoardSuspenseFallback, Icon } from '../../components/ui'
 import { loadLectureBoard } from '../../lib/lazyModules'
-import type { LiveState, RemedialMode, RemedialSegment } from '../../lib/liveReducer'
+import type {
+  LiveState,
+  RemedialMode,
+  RemedialSegment,
+  TtsStatus,
+} from '../../lib/liveReducer'
 import { SPRINGS, STAGE_EXIT_TRANSITION } from '../../styles/tokens'
 import type {
   QuickFeedbackState,
@@ -33,6 +38,7 @@ const LectureBoard = lazy(loadLectureBoard)
 export interface StageProps {
   subject: string
   liveState: LiveState
+  ttsStatus?: TtsStatus
   liveIndex: number
   liveStepIndex: number
   totalSteps: number
@@ -136,6 +142,7 @@ function hasVisibleModalDialog(): boolean {
 function Stage({
   subject,
   liveState,
+  ttsStatus = 'idle',
   liveIndex,
   liveStoryboard,
   activeLiveSegment,
@@ -277,12 +284,12 @@ function Stage({
     liveHighlightLines,
   ])
 
-  // DynamicBoard 就绪兜底（防止极端 malformed HTML 阻塞门控）
+  // DynamicBoard 就绪兜底（防止极端 malformed HTML 阻塞门控，严格 < 1000ms）
   useEffect(() => {
     if (currentBoardKind !== 'dynamic' || currentIsReady) return
     const timer = window.setTimeout(() => {
       setReadyKey(currentBoardKey)
-    }, 1800)
+    }, 650)
     return () => window.clearTimeout(timer)
   }, [currentBoardKind, currentBoardKey, currentIsReady])
 
@@ -299,6 +306,8 @@ function Stage({
     return () => window.clearTimeout(timer)
   }, [exitingBoard, currentIsReady])
 
+  const isNavLocked = isLiveBusy || isEscalating
+
   // 左右键盘翻段（不干扰 waiting 状态下 App 的 ArrowRight 语义）
   useEffect(() => {
     function handleArrowNav(e: KeyboardEvent) {
@@ -312,7 +321,7 @@ function Stage({
       ) {
         return
       }
-      if (isLiveBusy) return
+      if (isNavLocked) return
       if (e.code === 'ArrowLeft' && liveIndex > 0) {
         e.preventDefault()
         onGoToSegment(liveIndex - 1)
@@ -327,7 +336,7 @@ function Stage({
     }
     window.addEventListener('keydown', handleArrowNav)
     return () => window.removeEventListener('keydown', handleArrowNav)
-  }, [isLiveBusy, liveIndex, liveState, liveStoryboard.length, onGoToSegment])
+  }, [isNavLocked, liveIndex, liveState, liveStoryboard.length, onGoToSegment])
 
   const isQuizOverlayVisible =
     (liveState === 'quiz' || liveState === 'quiz-feedback') &&
@@ -373,11 +382,16 @@ function Stage({
         snap.remedialActive && snap.remedialBoard
           ? snap.remedialBoard.speech_intro
           : snap.segment?.speech_intro
+      const defaultTrig =
+        snap.remedialActive && snap.remedialBoard
+          ? snap.remedialBoard.animation_trigger || 'reveal-remedial'
+          : snap.segment?.animation_trigger || 'reveal-1'
       // 严禁传 trigger 与 onAnimationComplete，避免二次触发回调
       return (
         <DynamicBoard
           htmlCode={html}
           trigger={null}
+          defaultTrigger={defaultTrig}
           segmentIndex={snap.segmentIndex}
           highlightLines={snap.segment?.highlight_lines}
           fallbackText={fallback}
@@ -477,6 +491,7 @@ function Stage({
                   <DynamicBoard
                     htmlCode={remedialBoard.html_code}
                     trigger={boardTrigger}
+                    defaultTrigger={remedialBoard.animation_trigger || 'reveal-remedial'}
                     segmentIndex={liveIndex}
                     fallbackText={remedialBoard.speech_intro}
                     onReady={handleCurrentDynamicReady}
@@ -503,6 +518,7 @@ function Stage({
                 <DynamicBoard
                   htmlCode={activeLiveSegment.html_code}
                   trigger={boardTrigger}
+                  defaultTrigger={activeLiveSegment.animation_trigger || 'reveal-1'}
                   segmentIndex={liveIndex}
                   pptPage={activeLiveSegment.ppt_page}
                   highlightLines={activeLiveSegment.highlight_lines}
@@ -541,7 +557,7 @@ function Stage({
           {!isQuizOverlayVisible && liveIndex > 0 && (
             <button
               type="button"
-              disabled={isLiveBusy}
+              disabled={isNavLocked}
               onClick={() => onGoToSegment(liveIndex - 1)}
               aria-label="上一页分镜"
               className="group absolute inset-y-0 left-0 z-dock hidden w-12 cursor-pointer items-center justify-center bg-transparent text-fg-3 opacity-0 transition-opacity duration-150 hover:opacity-100 disabled:pointer-events-none lg:flex"
@@ -555,7 +571,7 @@ function Stage({
           {!isQuizOverlayVisible && liveIndex < liveStoryboard.length - 1 && (
             <button
               type="button"
-              disabled={isLiveBusy}
+              disabled={isNavLocked}
               onClick={() => onGoToSegment(liveIndex + 1)}
               aria-label="下一页分镜"
               className="group absolute inset-y-0 right-0 z-dock hidden w-12 cursor-pointer items-center justify-center bg-transparent text-fg-3 opacity-0 transition-opacity duration-150 hover:opacity-100 disabled:pointer-events-none lg:flex"
@@ -579,6 +595,7 @@ function Stage({
 
         <VoiceLine
           liveState={liveState}
+          ttsStatus={ttsStatus}
           liveCaption={liveCaption}
           captionProgress={captionProgress}
           activeSentenceKeywords={activeSentenceKeywords}

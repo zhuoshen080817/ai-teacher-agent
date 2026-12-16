@@ -33,7 +33,10 @@ from app.database import (
     ensure_task_columns,
 )
 from app.services.audio_processing import shutdown_asr_pool
-from app.services.tts_service import warmup_tts_connection_async
+from app.services.tts_service import (
+    shutdown_tts_pool,
+    warmup_tts_connection_async,
+)
 
 logging.basicConfig(
     level=logging.INFO,
@@ -92,6 +95,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     try:
         yield
     finally:
+        shutdown_tts_pool()
         shutdown_asr_pool()
 
 

@@ -1,4 +1,10 @@
-import { playTts, type TtsPlayback, type TtsProgress } from './tts'
+import {
+  cancelPrefetchTts,
+  playTts,
+  TtsError,
+  type TtsPlayback,
+  type TtsProgress,
+} from './tts'
 
 export type AudioChannel = 'teacher' | 'companion' | 'system'
 
@@ -13,6 +19,10 @@ export interface AudioBusPlayOptions {
   channel: AudioChannel
   speed?: number
   messageId?: string | null
+  fetchTimeoutMs?: number
+  playStartTimeoutMs?: number
+  maxRetries?: number
+  bypassCache?: boolean
   onStarted?: () => void
   onProgress?: (progress: TtsProgress) => void
 }
@@ -74,6 +84,9 @@ export class AudioBus {
         // 停止异常不影响总线状态清理
       }
     }
+    if (!channelFilter || channelFilter === 'teacher') {
+      cancelPrefetchTts()
+    }
     this.emit()
     return this.generation
   }
@@ -91,6 +104,10 @@ export class AudioBus {
     const token = this.stopAll()
     const playback = playTts(trimmed, {
       speed: options.speed,
+      fetchTimeoutMs: options.fetchTimeoutMs,
+      playStartTimeoutMs: options.playStartTimeoutMs,
+      maxRetries: options.maxRetries,
+      bypassCache: options.bypassCache,
       onProgress: options.onProgress
         ? (progress) => {
             if (this.generation !== token) return
@@ -123,6 +140,15 @@ export class AudioBus {
       await playback.finished
       const completed = this.generation === token
       return { completed, generation: token }
+    } catch (error) {
+      // 架构红线：已被新代际抢占或主动中止的旧请求，其延迟异常绝不得外抛污染新段
+      if (
+        this.generation !== token ||
+        (error instanceof TtsError && error.code === 'aborted')
+      ) {
+        return { completed: false, generation: token }
+      }
+      throw error
     } finally {
       if (this.currentPlayback === playback) {
         this.currentPlayback = null

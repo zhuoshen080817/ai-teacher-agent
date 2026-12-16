@@ -18,6 +18,8 @@ export type LiveState =
 
 export type RemedialMode = 'companion' | 'quiz'
 
+export type TtsStatus = 'idle' | 'loading' | 'playing' | 'silent'
+
 export interface RemedialSegment {
   speech_intro: string
   html_code: string
@@ -48,6 +50,7 @@ export interface LiveMachineState {
   activeBeatId: string | null
   activeSentenceKeywords: string[]
   liveError: string
+  ttsStatus: TtsStatus
   liveFocus: string
   liveHighlightLines: number[]
   boardTrigger: BoardTrigger | null
@@ -77,6 +80,7 @@ export const initialLiveState: LiveMachineState = {
   activeBeatId: null,
   activeSentenceKeywords: [],
   liveError: '',
+  ttsStatus: 'idle',
   liveFocus: '',
   liveHighlightLines: [],
   boardTrigger: null,
@@ -104,6 +108,26 @@ export type LiveAction =
   | { type: 'REVEAL_REMAINING_BEATS'; ids: string[] }
   | { type: 'CLEAR_BOARD' }
   | { type: 'SET_ERROR'; error: string }
+  | { type: 'SET_TTS_STATUS'; status: TtsStatus }
+  | {
+      type: 'PRESENT_SEGMENT'
+      index: number
+      step: number
+      caption: string
+      beatIds?: string[]
+      boardTrigger?: BoardTrigger | null
+      highlightLines?: number[]
+      liveState: LiveState
+      ttsStatus: TtsStatus
+      focus?: string
+    }
+  | {
+      type: 'ENTER_SILENT_MODE'
+      error: string
+      caption?: string
+      revealBeatIds?: string[]
+      nextLiveState?: LiveState
+    }
   | { type: 'SET_FOCUS'; focus: string }
   | { type: 'SET_HIGHLIGHT_LINES'; lines: number[] }
   | { type: 'SET_BOARD_TRIGGER'; trigger: BoardTrigger | null }
@@ -139,16 +163,9 @@ export type LiveAction =
   | { type: 'JUMP_SEGMENT'; index: number }
   | { type: 'DISPATCH_AGENT_COMMAND'; command: AgentCommand }
 
+// 架构红线：音频加载/播放态（playing/resuming）严禁锁死翻段、听懂了与底部交互按钮
 export function isLiveBusyState(liveState: LiveState): boolean {
-  return (
-    liveState === 'playing' ||
-    liveState === 'quiz-feedback' ||
-    liveState === 'explaining' ||
-    liveState === 'interrupting' ||
-    liveState === 'listening' ||
-    liveState === 'thinking' ||
-    liveState === 'resuming'
-  )
+  return liveState === 'listening' || liveState === 'thinking'
 }
 
 export function isLiveActiveState(liveState: LiveState): boolean {
@@ -252,6 +269,61 @@ export function liveReducer(
       }
     case 'SET_ERROR':
       return { ...state, liveError: action.error }
+    case 'SET_TTS_STATUS':
+      return { ...state, ttsStatus: action.status }
+    case 'PRESENT_SEGMENT': {
+      // 架构红线：板书渲染严禁等待 TTS Promise；切段瞬间同步就绪全部板书、触发器与讲稿字幕
+      const beatIds = (action.beatIds ?? []).filter(Boolean)
+      const keywordMap: Record<string, string> = {}
+      for (const id of beatIds) {
+        keywordMap[id] = ''
+      }
+      return {
+        ...state,
+        liveIndex: action.index,
+        liveStepIndex: action.step,
+        liveState: action.liveState,
+        ttsStatus: action.ttsStatus,
+        isPreparing: false,
+        liveError: '',
+        liveCaption: action.caption,
+        captionProgress: null,
+        activeSentenceKeywords: [],
+        triggeredBeatIds: beatIds,
+        triggeredKeywordMap: keywordMap,
+        activeBeatId: null,
+        boardTrigger: action.boardTrigger ?? null,
+        liveHighlightLines: action.highlightLines ?? [],
+        liveFocus: action.focus ?? '',
+        quizChoice: null,
+        quizVerdict: null,
+        showInterruptInput: false,
+      }
+    }
+    case 'ENTER_SILENT_MODE': {
+      const existing = new Set(state.triggeredBeatIds)
+      const added = (action.revealBeatIds ?? []).filter(
+        (id) => id && !existing.has(id),
+      )
+      const nextBeatIds =
+        added.length > 0
+          ? [...state.triggeredBeatIds, ...added]
+          : state.triggeredBeatIds
+      return {
+        ...state,
+        isPreparing: false,
+        ttsStatus: 'silent',
+        liveError: action.error,
+        liveState: action.nextLiveState ?? 'waiting',
+        ...(action.caption
+          ? {
+              liveCaption: action.caption,
+              captionProgress: 1,
+            }
+          : {}),
+        triggeredBeatIds: nextBeatIds,
+      }
+    }
     case 'SET_FOCUS':
       return { ...state, liveFocus: action.focus }
     case 'SET_HIGHLIGHT_LINES':
@@ -326,18 +398,30 @@ export function liveReducer(
         isEscalating: true,
         lastCommand: action.command ?? state.lastCommand,
       }
-    case 'ENTER_REMEDIAL':
+    case 'ENTER_REMEDIAL': {
+      const remedialBeatIds = (action.segment.beats ?? []).map((b) => b.id)
+      const nextKey = state.remedialKey + 1
       return {
         ...state,
         remedialBoard: action.segment,
         remedialActive: true,
-        remedialKey: state.remedialKey + 1,
-        triggeredBeatIds: [],
+        remedialKey: nextKey,
+        isPreparing: false,
+        isEscalating: false,
+        triggeredBeatIds: remedialBeatIds,
         triggeredKeywordMap: {},
         activeBeatId: null,
         activeSentenceKeywords: [],
+        liveCaption: action.segment.speech_intro,
         captionProgress: null,
+        boardTrigger: action.segment.html_code
+          ? {
+              key: nextKey,
+              trigger: action.segment.animation_trigger || 'reveal-remedial',
+            }
+          : null,
       }
+    }
     case 'END_ESCALATION_LOADING':
       return {
         ...state,
@@ -374,21 +458,23 @@ export function liveReducer(
         lastCommand: action.command ?? state.lastCommand,
       }
     case 'START_CLASS':
+      // 架构红线：开课与重试本段不得用 isPreparing 骨架屏遮挡已就绪板书
       return {
         ...state,
         liveError: '',
+        ttsStatus: 'loading',
         quizChoice: null,
         quizVerdict: null,
-        boardTrigger: null,
         showInterruptInput: false,
         prepareLine: action.prepareLine,
-        isPreparing: true,
+        isPreparing: false,
         liveState: 'playing',
       }
     case 'STOP_CLASS':
       return {
         ...state,
         isPreparing: false,
+        ttsStatus: 'idle',
         boardTrigger: null,
         triggeredBeatIds: [],
         triggeredKeywordMap: {},

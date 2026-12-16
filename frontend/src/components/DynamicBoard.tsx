@@ -24,6 +24,7 @@ export interface BoardTrigger {
 export interface DynamicBoardProps {
   htmlCode: string
   trigger: BoardTrigger | null
+  defaultTrigger?: string
   segmentIndex: number
   focusLabel?: string
   isActive?: boolean
@@ -132,11 +133,14 @@ const GUARDRAIL_STYLE = `
   }
 `
 
-function buildRuntime(boardId: string): string {
+function buildRuntime(boardId: string, defaultTrigger = 'reveal-1'): string {
   const escapedId = JSON.stringify(boardId)
+  const escapedDefaultTrigger = JSON.stringify(defaultTrigger || 'reveal-1')
   return `
   (function () {
     var BOARD_ID = ${escapedId};
+    var DEFAULT_TRIGGER = ${escapedDefaultTrigger};
+    var hasPlayed = false;
     var doneTimer = 0;
     var fitRaf = 0;
 
@@ -343,6 +347,7 @@ function buildRuntime(boardId: string): string {
     }
 
     function play(raw, triggerKey, highlightLines) {
+      hasPlayed = true;
       if (doneTimer) {
         window.clearTimeout(doneTimer);
         doneTimer = 0;
@@ -376,10 +381,10 @@ function buildRuntime(boardId: string): string {
       nodes.forEach(function (node, index) {
         window.setTimeout(function () {
           activate(node);
-        }, index * 120);
+        }, index * 70);
       });
 
-      var settleMs = Math.min(2400, Math.max(900, nodes.length * 120 + 480));
+      var settleMs = Math.min(900, Math.max(360, nodes.length * 70 + 220));
       doneTimer = window.setTimeout(function () {
         var stuck = 0;
         nodes.forEach(function (node) {
@@ -407,6 +412,7 @@ function buildRuntime(boardId: string): string {
     }
 
     function playStep(raw, triggerKey, highlightLines, revealCount, revealTotal) {
+      hasPlayed = true;
       applyHighlightLines(highlightLines);
       var name = String(raw || 'reveal-1').replace(/[^A-Za-z0-9_-]/g, '');
       if (!name) name = 'reveal-1';
@@ -451,20 +457,31 @@ function buildRuntime(boardId: string): string {
       } catch (e) {}
     }
 
+    function scheduleAutoReveal() {
+      // 架构红线：板书渲染严禁等待 TTS Promise；若父容器未发送 trigger，180ms 内自动揭晓全部节点
+      window.setTimeout(function () {
+        if (!hasPlayed) {
+          play(DEFAULT_TRIGGER, 0, []);
+        }
+      }, 180);
+    }
+
     if (document.readyState === 'complete' || document.readyState === 'interactive') {
       scheduleFit();
       notify('board:ready');
+      scheduleAutoReveal();
     } else {
       window.addEventListener('DOMContentLoaded', function () {
         scheduleFit();
         notify('board:ready');
+        scheduleAutoReveal();
       });
     }
   })();
 `
 }
 
-function buildSrcDoc(htmlCode: string, boardId: string) {
+function buildSrcDoc(htmlCode: string, boardId: string, defaultTrigger = 'reveal-1') {
   const safeHtml = htmlCode
     .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
     .replace(/<meta[^>]+Content-Security-Policy[^>]*>/gi, '')
@@ -474,7 +491,7 @@ function buildSrcDoc(htmlCode: string, boardId: string) {
     'script-src \'unsafe-inline\';">'
   const head = `<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">${csp}<style>${BASE_STYLE}</style>`
   const guardrail = `<style>${GUARDRAIL_STYLE}</style>`
-  const runtime = `<script>${buildRuntime(boardId)}</script>`
+  const runtime = `<script>${buildRuntime(boardId, defaultTrigger)}</script>`
 
   if (/<html[\s>]/i.test(safeHtml)) {
     let doc = safeHtml
@@ -544,6 +561,7 @@ class BoardErrorBoundary extends Component<
 function DynamicBoard({
   htmlCode,
   trigger,
+  defaultTrigger = 'reveal-1',
   segmentIndex,
   focusLabel,
   isActive = false,
@@ -572,8 +590,8 @@ function DynamicBoard({
     [htmlCode, fallbackText],
   )
   const srcDoc = useMemo(
-    () => (validation.valid ? buildSrcDoc(htmlCode, boardId) : ''),
-    [htmlCode, boardId, validation.valid],
+    () => (validation.valid ? buildSrcDoc(htmlCode, boardId, defaultTrigger) : ''),
+    [htmlCode, boardId, defaultTrigger, validation.valid],
   )
 
   const instanceKey = `${srcDoc}::${retrySeed}`
@@ -650,24 +668,26 @@ function DynamicBoard({
       }
       return
     }
-    if (!ready || !trigger) return
+    if (!ready) return
     const frame = iframeRef.current
     if (!frame?.contentWindow) return
 
+    // 架构红线：板书渲染严禁等待 TTS Promise；即使 trigger 为空也在 iframe 就绪后立即渲染
     frame.contentWindow.postMessage(
       {
         type: 'board:play',
-        trigger: trigger.trigger,
-        triggerKey: trigger.key,
+        trigger: trigger?.trigger || defaultTrigger || 'reveal-1',
+        triggerKey: trigger?.key ?? 0,
         highlightLines: activeHighlightLines,
-        revealCount: trigger.revealCount,
-        revealTotal: trigger.revealTotal,
+        revealCount: trigger?.revealCount,
+        revealTotal: trigger?.revealTotal,
       },
       '*',
     )
   }, [
     ready,
     trigger,
+    defaultTrigger,
     effectiveFallbackReason,
     activeHighlightLines,
     onAnimationComplete,
