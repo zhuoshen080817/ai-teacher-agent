@@ -1607,6 +1607,549 @@ describe('录音引擎与弱网分片上传极端边界加固', () => {
       }
     })
   })
+
+  describe('8. Android 原生保活录音桥接与零丢录闭环', () => {
+    function createMockNativePlugin(options = {}) {
+      const files = new Map()
+      const calls = {
+        isAvailable: 0,
+        startRecording: 0,
+        pauseRecording: 0,
+        resumeRecording: 0,
+        getStatus: 0,
+        stopRecording: 0,
+        readRecordingChunk: [],
+        discardRecording: [],
+        getPendingRecordings: 0,
+      }
+
+      let active = null
+      let seq = 0
+
+      if (options.initialPending) {
+        for (const item of options.initialPending) {
+          files.set(item.sessionId, {
+            sessionId: item.sessionId,
+            fileName: item.fileName,
+            mimeType: item.mimeType ?? 'audio/mp4',
+            durationMs: item.durationMs ?? 12000,
+            createdAt: item.createdAt ?? Date.now() - 60000,
+            updatedAt: item.updatedAt ?? Date.now() - 30000,
+            bytes: item.bytes,
+          })
+        }
+      }
+
+      const plugin = {
+        async isAvailable() {
+          calls.isAvailable += 1
+          return {
+            available: options.available ?? true,
+            platform: 'android',
+            apiLevel: options.apiLevel ?? 35,
+            recordingActive: Boolean(active),
+          }
+        },
+        async startRecording(req) {
+          calls.startRecording += 1
+          if (typeof options.onStart === 'function') {
+            return await options.onStart(req)
+          }
+          seq += 1
+          const sessionId = req?.sessionId || `native-test-${seq}`
+          const createdAt = Date.now()
+          const fileName = `课堂直录-native-${seq}.m4a`
+          const payload =
+            options.payload instanceof Uint8Array
+              ? options.payload
+              : new Uint8Array([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70])
+          active = {
+            sessionId,
+            fileName,
+            mimeType: 'audio/mp4',
+            state: 'recording',
+            elapsedMs: 1200,
+            bytesWritten: Math.min(payload.byteLength, 4096),
+            level: 0.62,
+            createdAt,
+            payload,
+          }
+          return {
+            sessionId,
+            fileName,
+            mimeType: 'audio/mp4',
+            createdAt,
+          }
+        },
+        async pauseRecording() {
+          calls.pauseRecording += 1
+          if (active) {
+            active.state = 'paused'
+            active.elapsedMs += 3000
+          }
+          return {
+            state: 'paused',
+            elapsedMs: active?.elapsedMs ?? 0,
+            bytesWritten: active?.bytesWritten ?? 0,
+          }
+        },
+        async resumeRecording() {
+          calls.resumeRecording += 1
+          if (active) {
+            active.state = 'recording'
+            active.elapsedMs += 2000
+            active.bytesWritten = active.payload.byteLength
+          }
+          return {
+            state: 'recording',
+            elapsedMs: active?.elapsedMs ?? 0,
+            bytesWritten: active?.bytesWritten ?? 0,
+          }
+        },
+        async getStatus() {
+          calls.getStatus += 1
+          if (typeof options.onGetStatus === 'function') {
+            return await options.onGetStatus(active)
+          }
+          if (!active) {
+            return {
+              state: 'idle',
+              sessionId: null,
+              elapsedMs: 0,
+              bytesWritten: 0,
+              level: 0,
+            }
+          }
+          return {
+            state: active.state,
+            sessionId: active.sessionId,
+            elapsedMs: active.elapsedMs,
+            bytesWritten: active.bytesWritten,
+            level: active.state === 'recording' ? active.level : 0,
+          }
+        },
+        async stopRecording() {
+          calls.stopRecording += 1
+          if (!active) {
+            throw new Error('No active native recording')
+          }
+          const finished = {
+            sessionId: active.sessionId,
+            fileName: active.fileName,
+            mimeType: active.mimeType,
+            sizeBytes: active.payload.byteLength,
+            durationMs: Math.max(active.elapsedMs, 5200),
+            createdAt: active.createdAt,
+            updatedAt: Date.now(),
+            bytes: active.payload,
+          }
+          files.set(finished.sessionId, finished)
+          active = null
+          return {
+            sessionId: finished.sessionId,
+            fileName: finished.fileName,
+            mimeType: finished.mimeType,
+            sizeBytes: finished.sizeBytes,
+            durationMs: finished.durationMs,
+            createdAt: finished.createdAt,
+          }
+        },
+        async readRecordingChunk({ sessionId, offset, length }) {
+          calls.readRecordingChunk.push({ sessionId, offset, length })
+          if (typeof options.onReadChunk === 'function') {
+            return await options.onReadChunk({ sessionId, offset, length })
+          }
+          const entry = files.get(sessionId)
+          if (!entry) {
+            throw new Error('原生录音文件不存在')
+          }
+          const totalBytes = entry.bytes.byteLength
+          if (offset >= totalBytes) {
+            return {
+              sessionId,
+              offset,
+              bytesRead: 0,
+              totalBytes,
+              eof: true,
+              data: '',
+            }
+          }
+          const end = Math.min(totalBytes, offset + length)
+          const slice = entry.bytes.subarray(offset, end)
+          return {
+            sessionId,
+            offset,
+            bytesRead: slice.byteLength,
+            totalBytes,
+            eof: end >= totalBytes,
+            data: Buffer.from(slice).toString('base64'),
+          }
+        },
+        async discardRecording({ sessionId }) {
+          calls.discardRecording.push(sessionId)
+          const existed = files.delete(sessionId)
+          if (active?.sessionId === sessionId) {
+            active = null
+          }
+          return { deleted: existed }
+        },
+        async getPendingRecordings() {
+          calls.getPendingRecordings += 1
+          const recordings = Array.from(files.values()).map((item) => ({
+            sessionId: item.sessionId,
+            fileName: item.fileName,
+            mimeType: item.mimeType,
+            sizeBytes: item.bytes.byteLength,
+            durationMs: item.durationMs,
+            createdAt: item.createdAt,
+            updatedAt: item.updatedAt,
+          }))
+          return { recordings }
+        },
+      }
+
+      return { plugin, calls, files }
+    }
+
+    it('Web 环境下探测返回不可用且零报错，继续走标准 Web 录音路径', async () => {
+      installEnv()
+      delete globalThis.window.Capacitor
+
+      let gumCalls = 0
+      env.setGetUserMedia(async () => {
+        gumCalls += 1
+        return createFakeStream()
+      })
+
+      const bridge = await import('./nativeRecorderBridge.ts')
+      assert.equal(bridge.isNativeRecorderPresent(), false)
+      const probe = await bridge.probeNativeRecorder()
+      assert.deepEqual(probe, { available: false, platform: 'web', apiLevel: 0 })
+      assert.deepEqual(await bridge.listPendingNativeRecordings(), [])
+      assert.equal(await bridge.discardNativeRecording('non-existent'), false)
+
+      const engine = new ClassroomRecorderEngine()
+      await engine.start()
+      await flushAsyncWork()
+
+      const snap = engine.getSnapshot()
+      assert.equal(snap.state, 'recording')
+      assert.equal(snap.nativeKeepAlive, false)
+      assert.equal(snap.nativeLevel, null)
+      assert.equal(gumCalls, 1)
+      assert.equal(env.mediaRecorderInstances.length, 1)
+
+      await engine.cancel()
+      engine.dispose()
+    })
+
+    it('原生环境下 start → getStatus → pause → resume → 切后台不断录 → stop → 多分块组装 File → 上传完成后清理完整闭环', async () => {
+      installEnv()
+      let gumCalls = 0
+      env.setGetUserMedia(async () => {
+        gumCalls += 1
+        return createFakeStream()
+      })
+      // 构造 1.25 MB 合成字节流，确保触发 >= 3 次 512KB 分块读取（防 OOM）
+      const payloadSize = 512 * 1024 * 2 + 262144
+      const payload = new Uint8Array(payloadSize)
+      for (let i = 0; i < payload.length; i += 1) {
+        payload[i] = (i * 31 + 7) & 0xff
+      }
+
+      const mock = createMockNativePlugin({ payload })
+      globalThis.window.Capacitor = {
+        Plugins: {
+          ClassroomNativeRecorder: mock.plugin,
+        },
+      }
+
+      const engine = new ClassroomRecorderEngine()
+      await engine.start()
+      await flushAsyncWork()
+
+      // 确认走原生前台服务，绝不争抢 WebView getUserMedia
+      assert.equal(gumCalls, 0)
+      assert.equal(env.mediaRecorderInstances.length, 0)
+      assert.equal(mock.calls.startRecording, 1)
+      const snap = engine.getSnapshot()
+      assert.equal(snap.state, 'recording')
+      assert.equal(snap.nativeKeepAlive, true)
+      assert.ok(snap.nativeLevel !== null && snap.nativeLevel > 0.5)
+
+      // 模拟锁屏/切微信后返回前台：不误报 interrupted，并主动同步原生状态
+      const statusCallsBefore = mock.calls.getStatus
+      env.emitVisibility('hidden')
+      env.emitVisibility('visible')
+      await flushAsyncWork()
+      assert.equal(engine.getSnapshot().state, 'recording')
+      assert.ok(mock.calls.getStatus > statusCallsBefore)
+
+      // 暂停 -> 继续
+      engine.pause()
+      await flushAsyncWork()
+      assert.equal(mock.calls.pauseRecording, 1)
+      assert.equal(engine.getSnapshot().state, 'paused')
+      assert.equal(engine.getSnapshot().nativeLevel, 0)
+
+      await engine.resume()
+      await flushAsyncWork()
+      assert.equal(mock.calls.resumeRecording, 1)
+      assert.equal(engine.getSnapshot().state, 'recording')
+
+      // 停止录制：返回 native session，且上传成功前绝不调用 discardRecording
+      const finalSession = await engine.stop()
+      assert.ok(finalSession)
+      assert.equal(finalSession.source, 'native')
+      assert.equal(finalSession.ext, 'm4a')
+      assert.equal(finalSession.bytes, payloadSize)
+      assert.equal(mock.calls.stopRecording, 1)
+      assert.equal(mock.calls.discardRecording.length, 0)
+
+      // 分块组装 File 并逐字节校验完整性
+      const files = await recordingStore.buildSegmentFiles(finalSession)
+      assert.equal(files.length, 1)
+      assert.equal(mock.calls.readRecordingChunk.length, 3)
+      assert.equal(files[0].size, payloadSize)
+      assert.equal(files[0].type, 'audio/mp4')
+      assert.ok(files[0].name.endsWith('.m4a'))
+      const assembledBytes = new Uint8Array(await files[0].arrayBuffer())
+      assert.equal(assembledBytes[0], payload[0])
+      assert.equal(assembledBytes[512 * 1024], payload[512 * 1024])
+      assert.equal(assembledBytes[payloadSize - 1], payload[payloadSize - 1])
+
+      // 接入现有 /api/upload/chunk/* 分片上传链路（uploadFilesInChunks 通过 XHR 上传 part）
+      let partRequests = 0
+      class FakeUploadXHR {
+        constructor() {
+          this.upload = {}
+          this.status = 0
+          this.responseText = ''
+        }
+        open(method, url) {
+          this.method = method
+          this.url = String(url)
+        }
+        setRequestHeader() {}
+        send() {
+          partRequests += 1
+          queueMicrotask(() => {
+            this.status = 200
+            this.responseText = JSON.stringify({ ok: true })
+            this.onload?.()
+          })
+        }
+        abort() {}
+      }
+      setGlobal('XMLHttpRequest', FakeUploadXHR)
+      setGlobal('fetch', async (url) => {
+        const target = String(url)
+        if (target.includes('/api/upload/chunk/init')) {
+          return {
+            ok: true,
+            status: 200,
+            async json() {
+              return {
+                upload_id: 'up-native-1',
+                chunk_size: 1024 * 1024,
+                total_chunks: 2,
+                received_chunks: [],
+              }
+            },
+          }
+        }
+        if (target.includes('/api/upload/chunk/complete')) {
+          return {
+            ok: true,
+            status: 200,
+            async json() {
+              return {
+                upload_id: 'up-native-1',
+                filename: files[0].name,
+                size: payloadSize,
+              }
+            },
+          }
+        }
+        return {
+          ok: true,
+          status: 200,
+          async json() {
+            return {}
+          },
+        }
+      })
+
+      const uploaded = await uploadFilesInChunks(files, { concurrency: 2 })
+      assert.equal(uploaded.length, 1)
+      assert.equal(uploaded[0].uploadId, 'up-native-1')
+      assert.equal(partRequests, 2)
+      // 尚未 finalize/markUploaded 前，原生磁盘文件仍然保留
+      assert.equal(mock.calls.discardRecording.length, 0)
+
+      // finalize 成功 -> markUploaded 才清理原生 .m4a 文件
+      await recordingStore.markUploaded(finalSession.id, 7788)
+      assert.deepEqual(mock.calls.discardRecording, [finalSession.id])
+      assert.equal(mock.files.size, 0)
+
+      engine.dispose()
+      delete globalThis.window.Capacitor
+    })
+
+    it('上传失败保留原生文件，且异常退出遗留孤儿 .m4a 可通过 getPendingRecordings 找回或主动放弃清理', async () => {
+      installEnv()
+      const orphanBytes = new Uint8Array([0x11, 0x22, 0x33, 0x44, 0x55, 0x66])
+      const mock = createMockNativePlugin({
+        initialPending: [
+          {
+            sessionId: 'native-orphan-crash-1',
+            fileName: '课堂直录-异常退出恢复.m4a',
+            durationMs: 42000,
+            bytes: orphanBytes,
+          },
+        ],
+      })
+      globalThis.window.Capacitor = {
+        Plugins: {
+          ClassroomNativeRecorder: mock.plugin,
+        },
+      }
+
+      const store = await import('./recordingStore.ts')
+      const recovered = await store.findRecoverableSession()
+      assert.ok(recovered)
+      assert.equal(recovered.id, 'native-orphan-crash-1')
+      assert.equal(recovered.source, 'native')
+      assert.equal(recovered.bytes, orphanBytes.byteLength)
+
+      // 模拟上传失败：绝不删除原生孤儿文件，仍可继续恢复
+      const failed = await store.failSessionUpload(recovered.id, '网络中断')
+      assert.equal(mock.calls.discardRecording.length, 0)
+      assert.equal(failed.recoverable?.id, 'native-orphan-crash-1')
+
+      // 用户确认放弃后才清理原生文件
+      await store.purgeSession(recovered.id)
+      assert.deepEqual(mock.calls.discardRecording, ['native-orphan-crash-1'])
+      assert.equal(await store.findRecoverableSession(), null)
+
+      delete globalThis.window.Capacitor
+    })
+
+    it('原生拒绝权限与运行时异常清晰返回中文指引且不卡死 UI，支持立即重试', async () => {
+      installEnv()
+      let attempt = 0
+      const mock = createMockNativePlugin({
+        onStart: async () => {
+          attempt += 1
+          if (attempt === 1) {
+            const err = new Error('SecurityException: RECORD_AUDIO permission denied')
+            err.code = 'PERMISSION_DENIED'
+            throw err
+          }
+          return {
+            sessionId: 'native-retry-ok',
+            fileName: '课堂直录-retry.m4a',
+            mimeType: 'audio/mp4',
+            createdAt: Date.now(),
+          }
+        },
+      })
+      globalThis.window.Capacitor = {
+        Plugins: {
+          ClassroomNativeRecorder: mock.plugin,
+        },
+      }
+
+      const { ClassroomRecorderEngine } = await import('./classroomRecorder.ts')
+      const engine = new ClassroomRecorderEngine()
+
+      // 首次权限被拒：清晰中文错误、无裸 SecurityException 泄漏、可重试且不卡死
+      await engine.start()
+      const errSnap = engine.getSnapshot()
+      assert.equal(errSnap.state, 'error')
+      assert.equal(errSnap.error?.code, 'permission-denied')
+      assert.equal(errSnap.error?.canRetry, true)
+      assert.ok(errSnap.error?.guides && errSnap.error.guides.length > 0)
+      assert.equal(/SecurityException/i.test(errSnap.error?.detail ?? ''), false)
+
+      // 再次点击重试：锁已释放，立即正常进入原生录制态
+      await engine.start()
+      await flushAsyncWork()
+      assert.equal(engine.getSnapshot().state, 'recording')
+      assert.equal(engine.getSnapshot().nativeKeepAlive, true)
+
+      await engine.cancel()
+      engine.dispose()
+      delete globalThis.window.Capacitor
+    })
+
+    it('原生启动等待授权期间调用 cancel() 时，迟到的原生会话立即被 discard 且保持 idle', async () => {
+      installEnv()
+      let resolveDelayedStart = null
+      const mock = createMockNativePlugin({
+        onStart: () =>
+          new Promise((resolve) => {
+            resolveDelayedStart = resolve
+          }),
+      })
+      globalThis.window.Capacitor = {
+        Plugins: {
+          ClassroomNativeRecorder: mock.plugin,
+        },
+      }
+
+      const { ClassroomRecorderEngine } = await import('./classroomRecorder.ts')
+      const engine = new ClassroomRecorderEngine()
+      const startPromise = engine.start()
+      await flushAsyncWork()
+
+      await engine.cancel()
+      assert.equal(engine.getSnapshot().state, 'idle')
+
+      resolveDelayedStart({
+        sessionId: 'native-late-arrival',
+        fileName: 'late.m4a',
+        mimeType: 'audio/mp4',
+        createdAt: Date.now(),
+      })
+      await startPromise
+      await flushAsyncWork()
+
+      assert.equal(engine.getSnapshot().state, 'idle')
+      assert.deepEqual(mock.calls.discardRecording, ['native-late-arrival'])
+
+      engine.dispose()
+      delete globalThis.window.Capacitor
+    })
+
+    it('分块读取遇到 0 字节且未 eof 时立即报错，防止死循环与 OOM', async () => {
+      installEnv()
+      const mock = createMockNativePlugin({
+        onReadChunk: async ({ sessionId, offset }) => ({
+          sessionId,
+          offset,
+          bytesRead: 0,
+          totalBytes: 1024,
+          eof: false,
+          data: '',
+        }),
+      })
+      globalThis.window.Capacitor = {
+        Plugins: {
+          ClassroomNativeRecorder: mock.plugin,
+        },
+      }
+
+      const bridge = await import('./nativeRecorderBridge.ts')
+      await assert.rejects(
+        () => bridge.assembleNativeRecordingFile({ sessionId: 'broken-native' }),
+        /分片中断/,
+      )
+      assert.equal(mock.calls.readRecordingChunk.length, 1)
+
+      delete globalThis.window.Capacitor
+    })
+  })
 })
 
 process.on('exit', () => {

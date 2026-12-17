@@ -3238,10 +3238,17 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
   // 空闲时检测本机是否有未上传录音（无录音库时零 chunk 请求）
   useEffect(() => {
     let cancelled = false
+    const hasNative = Boolean(
+      (
+        window as unknown as {
+          Capacitor?: { Plugins?: { ClassroomNativeRecorder?: unknown } }
+        }
+      ).Capacitor?.Plugins?.ClassroomNativeRecorder,
+    )
     const check = () => {
       void hasRecorderDb()
         .then((exists) =>
-          exists && !cancelled
+          (exists || hasNative) && !cancelled
             ? loadRecordingStore().then((s) => s.purgeAndFindRecoverable())
             : null,
         )
@@ -4190,14 +4197,25 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
 
   const canStart = selectedFiles.length > 0 && phase !== 'uploading'
 
-  const hasSecureMedia =
-    typeof navigator !== 'undefined' &&
+  const hasNativeRecorder =
+    typeof window !== 'undefined' &&
     Boolean(
-      navigator.mediaDevices &&
-        typeof navigator.mediaDevices.getUserMedia === 'function',
+      (
+        window as unknown as {
+          Capacitor?: { Plugins?: { ClassroomNativeRecorder?: unknown } }
+        }
+      ).Capacitor?.Plugins?.ClassroomNativeRecorder,
     )
+  const hasSecureMedia =
+    hasNativeRecorder ||
+    (typeof navigator !== 'undefined' &&
+      Boolean(
+        navigator.mediaDevices &&
+          typeof navigator.mediaDevices.getUserMedia === 'function',
+      ))
   const hasMediaRecorder =
-    typeof window !== 'undefined' && typeof window.MediaRecorder === 'function'
+    hasNativeRecorder ||
+    (typeof window !== 'undefined' && typeof window.MediaRecorder === 'function')
   const isWeChatBrowser =
     typeof navigator !== 'undefined' &&
     /MicroMessenger/i.test(navigator.userAgent || '')

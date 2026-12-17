@@ -1,5 +1,12 @@
 import { waitForBackendReady } from './backendWarmup'
 import type { AudioExt } from './mediaSupport'
+import {
+  assembleNativeRecordingFile,
+  discardNativeRecording,
+  isNativeRecorderPresent,
+  listPendingNativeRecordings,
+  NATIVE_DEFAULT_MIME_TYPE,
+} from './nativeRecorderBridge'
 
 export type RecordingStatus =
   | 'recording'
@@ -21,6 +28,9 @@ export interface RecordingSession {
   bytes: number
   taskId: number | null
   uploadedAt: number | null
+  source?: 'web' | 'native'
+  nativeSessionIds?: string[]
+  fileName?: string
 }
 
 export interface RecordingChunk {
@@ -36,6 +46,19 @@ export interface CreateSessionInput {
   mimeType: string
   ext: AudioExt
   createdAt?: number
+  source?: 'web' | 'native'
+  nativeSessionIds?: string[]
+  fileName?: string
+}
+
+export function getNativeSessionIds(
+  session: Pick<RecordingSession, 'id' | 'source' | 'nativeSessionIds'>,
+): string[] {
+  if (session.source !== 'native') return []
+  if (Array.isArray(session.nativeSessionIds) && session.nativeSessionIds.length > 0) {
+    return session.nativeSessionIds.filter((item) => typeof item === 'string' && item.length > 0)
+  }
+  return session.id ? [session.id] : []
 }
 
 const DB_NAME = 'ai-tutor-recorder'
@@ -158,6 +181,9 @@ export async function createSession(
     bytes: 0,
     taskId: null,
     uploadedAt: null,
+    ...(meta.source ? { source: meta.source } : {}),
+    ...(meta.nativeSessionIds ? { nativeSessionIds: meta.nativeSessionIds } : {}),
+    ...(meta.fileName ? { fileName: meta.fileName } : {}),
   }
 
   const tx = db.transaction(SESSIONS_STORE, 'readwrite')
@@ -260,6 +286,27 @@ export async function listChunks(sessionId: string): Promise<RecordingChunk[]> {
 export async function buildSegmentFiles(
   session: RecordingSession,
 ): Promise<File[]> {
+  if (session.source === 'native') {
+    const nativeIds = getNativeSessionIds(session)
+    const files: File[] = []
+    const stamp = formatFileTimestamp(session.createdAt)
+    for (let i = 0; i < nativeIds.length; i += 1) {
+      const nativeId = nativeIds[i]
+      const fileName =
+        nativeIds.length === 1 && session.fileName
+          ? session.fileName
+          : `课堂直录-${stamp}-${i + 1}.m4a`
+      const file = await assembleNativeRecordingFile({
+        sessionId: nativeId,
+        fileName,
+        mimeType: session.mimeType || NATIVE_DEFAULT_MIME_TYPE,
+        lastModified: session.updatedAt,
+      })
+      files.push(file)
+    }
+    return files
+  }
+
   const chunks = await listChunks(session.id)
   if (!chunks.length) return []
 
@@ -295,19 +342,91 @@ export async function buildSegmentFiles(
 }
 
 export async function findRecoverableSession(): Promise<RecordingSession | null> {
-  const db = await openDb()
-  const tx = db.transaction(SESSIONS_STORE, 'readonly')
-  const sessions = await requestToPromise(
-    tx.objectStore(SESSIONS_STORE).getAll() as IDBRequest<RecordingSession[]>,
+  const nativePresent = isNativeRecorderPresent()
+  const pendingNative = nativePresent ? await listPendingNativeRecordings() : []
+  const pendingNativeMap = new Map(
+    pendingNative.map((item) => [item.sessionId, item]),
   )
-  await waitForTransaction(tx)
 
+  let sessions: RecordingSession[] = []
+  try {
+    const db = await openDb()
+    const tx = db.transaction(SESSIONS_STORE, 'readonly')
+    sessions = await requestToPromise(
+      tx.objectStore(SESSIONS_STORE).getAll() as IDBRequest<RecordingSession[]>,
+    )
+    await waitForTransaction(tx)
+  } catch {
+    if (!nativePresent) throw new Error('当前环境不支持 IndexedDB')
+  }
+
+  const claimedNativeIds = new Set<string>()
   let latest: RecordingSession | null = null
   for (const session of sessions) {
-    if (session.bytes <= 0) continue
     if (!RECOVERABLE_STATUSES.has(session.status)) continue
+
+    if (session.source === 'native') {
+      if (!nativePresent) continue
+      const nativeIds = getNativeSessionIds(session).filter((nid) =>
+        pendingNativeMap.has(nid),
+      )
+      if (!nativeIds.length) continue
+      let totalBytes = 0
+      let totalDuration = 0
+      let latestUpdatedAt = session.updatedAt
+      for (const nid of nativeIds) {
+        claimedNativeIds.add(nid)
+        const rec = pendingNativeMap.get(nid)
+        if (rec) {
+          totalBytes += rec.sizeBytes
+          totalDuration += rec.durationMs
+          latestUpdatedAt = Math.max(
+            latestUpdatedAt,
+            rec.updatedAt ?? rec.createdAt,
+          )
+        }
+      }
+      if (totalBytes <= 0) continue
+      const hydrated: RecordingSession = {
+        ...session,
+        nativeSessionIds: nativeIds,
+        bytes: Math.max(session.bytes, totalBytes),
+        durationMs: Math.max(session.durationMs, totalDuration),
+        updatedAt: latestUpdatedAt,
+      }
+      if (!latest || hydrated.updatedAt > latest.updatedAt) {
+        latest = hydrated
+      }
+      continue
+    }
+
+    if (session.bytes <= 0) continue
     if (!latest || session.updatedAt > latest.updatedAt) {
       latest = session
+    }
+  }
+
+  for (const rec of pendingNative) {
+    if (claimedNativeIds.has(rec.sessionId) || rec.sizeBytes <= 0) continue
+    const updatedAt = rec.updatedAt ?? rec.createdAt
+    const orphan: RecordingSession = {
+      id: rec.sessionId,
+      createdAt: rec.createdAt,
+      updatedAt,
+      status: 'stopped',
+      mimeType: rec.mimeType || NATIVE_DEFAULT_MIME_TYPE,
+      ext: 'm4a',
+      segmentCount: 1,
+      durationMs: rec.durationMs,
+      bytes: rec.sizeBytes,
+      taskId: null,
+      uploadedAt: null,
+      source: 'native',
+      nativeSessionIds: [rec.sessionId],
+      fileName: rec.fileName,
+    }
+    if (!latest || orphan.updatedAt > latest.updatedAt) {
+      latest = orphan
     }
   }
 
@@ -317,7 +436,7 @@ export async function findRecoverableSession(): Promise<RecordingSession | null>
     const normalized = await updateSession(latest.id, {
       status: 'upload-failed',
       updatedAt: latest.updatedAt,
-    })
+    }).catch(() => null)
     return normalized ?? { ...latest, status: 'upload-failed' }
   }
 
@@ -348,20 +467,50 @@ export async function markUploaded(
   id: string,
   taskId: number,
 ): Promise<RecordingSession | null> {
+  const existing = await getSession(id).catch(() => null)
+  const nativeIds =
+    existing?.source === 'native'
+      ? getNativeSessionIds(existing)
+      : !existing && isNativeRecorderPresent()
+        ? [id]
+        : []
+
+  for (const nativeId of nativeIds) {
+    await discardNativeRecording(nativeId)
+  }
+
+  if (!existing) return null
   return updateSession(id, {
     status: 'uploaded',
     taskId,
     uploadedAt: Date.now(),
+    ...(existing.source === 'native' ? { bytes: 0 } : {}),
   })
 }
 
 export async function purgeSession(id: string): Promise<void> {
-  const db = await openDb()
-  const tx = db.transaction([SESSIONS_STORE, CHUNKS_STORE], 'readwrite')
-  tx.objectStore(SESSIONS_STORE).delete(id)
-  const range = IDBKeyRange.bound([id, 0, 0], [id, Infinity, Infinity])
-  tx.objectStore(CHUNKS_STORE).delete(range)
-  await waitForTransaction(tx)
+  const existing = await getSession(id).catch(() => null)
+  const nativeIds =
+    existing?.source === 'native'
+      ? getNativeSessionIds(existing)
+      : !existing && isNativeRecorderPresent()
+        ? [id]
+        : []
+
+  for (const nativeId of nativeIds) {
+    await discardNativeRecording(nativeId)
+  }
+
+  try {
+    const db = await openDb()
+    const tx = db.transaction([SESSIONS_STORE, CHUNKS_STORE], 'readwrite')
+    tx.objectStore(SESSIONS_STORE).delete(id)
+    const range = IDBKeyRange.bound([id, 0, 0], [id, Infinity, Infinity])
+    tx.objectStore(CHUNKS_STORE).delete(range)
+    await waitForTransaction(tx)
+  } catch {
+    if (!isNativeRecorderPresent()) throw new Error('清理本机录音缓存失败')
+  }
 }
 
 export async function purgeExpired(now = Date.now()): Promise<number> {
@@ -402,7 +551,7 @@ export async function purgeExpired(now = Date.now()): Promise<number> {
 }
 
 export async function purgeAndFindRecoverable(): Promise<RecordingSession | null> {
-  await purgeExpired()
+  await purgeExpired().catch(() => 0)
   return findRecoverableSession()
 }
 
@@ -411,7 +560,7 @@ export async function prepareSessionForUpload(
   signal?: AbortSignal,
 ): Promise<void> {
   await waitForBackendReady(signal)
-  await updateSession(id, { status: 'uploading' })
+  await updateSession(id, { status: 'uploading' }).catch(() => null)
 }
 
 export async function failSessionUpload(

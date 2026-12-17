@@ -1,0 +1,88 @@
+name: Build Android APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      server_url:
+        description: '线上工作台 HTTPS 地址（留空默认使用 Render 线上地址）'
+        required: false
+        default: 'https://ai-teacher-agent-1i9b.onrender.com'
+        type: string
+  push:
+    branches:
+      - feat/ui-polish
+    paths:
+      - 'mobile/**'
+      - '.github/workflows/build-android-apk.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-debug-apk:
+    name: Assemble Android Debug APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: mobile/package-lock.json
+
+      - name: Set up JDK 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Cache Gradle packages and wrapper
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('mobile/android/**/*.gradle*', 'mobile/android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
+
+      - name: Install mobile dependencies
+        working-directory: mobile
+        run: npm ci
+
+      - name: Sync Capacitor Android project
+        working-directory: mobile
+        env:
+          CAP_SERVER_URL: ${{ inputs.server_url || 'https://ai-teacher-agent-1i9b.onrender.com' }}
+        run: npx cap sync android
+
+      - name: Build Debug APK with Gradle
+        working-directory: mobile/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon --stacktrace
+
+      - name: Stage APK and record checksum
+        working-directory: mobile/android/app/build/outputs/apk/debug
+        run: |
+          test -f app-debug.apk
+          cp app-debug.apk ai-teacher-agent-android.apk
+          ls -lh app-debug.apk ai-teacher-agent-android.apk
+          sha256sum ai-teacher-agent-android.apk
+
+      - name: Upload Android APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ai-teacher-agent-android-apk
+          path: mobile/android/app/build/outputs/apk/debug/ai-teacher-agent-android.apk
+          retention-days: 30
+          if-no-files-found: error

@@ -94,6 +94,8 @@ export default function ClassroomRecorder({
     error: null,
     analyser: null,
     audioContextUnavailable: false,
+    nativeKeepAlive: false,
+    nativeLevel: null,
   })
   const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false)
   const [finishing, setFinishing] = useState(false)
@@ -521,27 +523,44 @@ export default function ClassroomRecorder({
               )}
 
               <p className="mt-2 text-center text-meta tabular-nums text-fg-3">
-                本机已安全缓存 {formatMegabytes(snapshot.bytes)} MB · 每 5
-                秒自动保存
+                {snapshot.nativeKeepAlive
+                  ? `本机已安全缓存 ${formatMegabytes(snapshot.bytes)} MB · 原生音频持续落盘`
+                  : `本机已安全缓存 ${formatMegabytes(snapshot.bytes)} MB · 每 5 秒自动保存`}
               </p>
 
               <LevelMeter
                 className="mt-8"
                 analyser={snapshot.analyser}
+                externalLevel={
+                  snapshot.nativeKeepAlive ? snapshot.nativeLevel : null
+                }
                 active={isRecording && !effectiveBlackout}
                 frozen={isPaused || isInterrupted || isStopping}
-                fallback={snapshot.audioContextUnavailable}
+                fallback={
+                  !snapshot.nativeKeepAlive && snapshot.audioContextUnavailable
+                }
               />
 
-              {snapshot.wakeLockState === 'active' && (
-                <p className="mt-4 text-center text-meta text-fg-3">
-                  屏幕常亮已开启
+              {snapshot.nativeKeepAlive ? (
+                <p
+                  data-testid="native-keepalive-badge"
+                  className="mt-4 text-center text-meta text-accent"
+                >
+                  原生后台保活已开启 · 锁屏/切微信不中断
                 </p>
-              )}
-              {snapshot.wakeLockState === 'unavailable' && (
-                <p className="mt-4 text-center text-meta text-accent">
-                  无法保持常亮：请勿锁屏，保持本页在前台
-                </p>
+              ) : (
+                <>
+                  {snapshot.wakeLockState === 'active' && (
+                    <p className="mt-4 text-center text-meta text-fg-3">
+                      屏幕常亮已开启
+                    </p>
+                  )}
+                  {snapshot.wakeLockState === 'unavailable' && (
+                    <p className="mt-4 text-center text-meta text-accent">
+                      无法保持常亮：请勿锁屏，保持本页在前台
+                    </p>
+                  )}
+                </>
               )}
 
               {snapshot.warning && (

@@ -9,8 +9,17 @@ import {
   type RecorderErrorInfo,
 } from './mediaSupport'
 import {
+  discardNativeRecording,
+  getNativeRecorderPlugin,
+  mapNativeRecorderError,
+  NATIVE_DEFAULT_MIME_TYPE,
+  normalizeNativeLevel,
+  probeNativeRecorder,
+} from './nativeRecorderBridge'
+import {
   appendChunk,
   createSession,
+  getNativeSessionIds,
   listChunks,
   purgeSession,
   updateSession,
@@ -113,6 +122,8 @@ export interface RecorderSnapshot {
   error: RecorderErrorInfo | null
   analyser: AnalyserNode | null
   audioContextUnavailable: boolean
+  nativeKeepAlive: boolean
+  nativeLevel: number | null
 }
 
 export interface StartRecordingOptions {
@@ -209,6 +220,15 @@ export class ClassroomRecorderEngine {
   private stopPromise: Promise<RecordingSession | null> | null = null
   private disposed = false
 
+  private nativeMode = false
+  private nativeSessionId: string | null = null
+  private nativeSessionIds: string[] = []
+  private nativeBaseMs = 0
+  private nativeBaseBytes = 0
+  private nativeLevel: number | null = null
+  private nativePollTimer: number | null = null
+  private nativePollInFlight = false
+
   private readonly subscribers = new Set<(snapshot: RecorderSnapshot) => void>()
   private readonly onHardLimitAutoStop?: (session: RecordingSession) => void
 
@@ -237,6 +257,8 @@ export class ClassroomRecorderEngine {
       error: this.error,
       analyser: this.analyser,
       audioContextUnavailable: this.audioContextUnavailable,
+      nativeKeepAlive: this.nativeMode,
+      nativeLevel: this.nativeLevel,
     }
   }
 
@@ -653,14 +675,235 @@ export class ClassroomRecorderEngine {
       window.clearInterval(this.meterTimer)
       this.meterTimer = null
     }
+    if (this.nativePollTimer !== null) {
+      window.clearInterval(this.nativePollTimer)
+      this.nativePollTimer = null
+    }
     if (this.heartbeatTimer !== null) {
       window.clearInterval(this.heartbeatTimer)
       this.heartbeatTimer = null
     }
   }
 
+  private startNativeTimers(): void {
+    this.stopTimers()
+
+    this.nativePollTimer = window.setInterval(() => {
+      if (this.disposed || !this.nativeMode) return
+      if (this.state !== 'recording' && this.state !== 'paused') return
+      if (document.visibilityState === 'hidden') return
+      void this.syncNativeStatus()
+    }, 125)
+
+    this.heartbeatTimer = window.setInterval(() => {
+      if (
+        (this.state === 'recording' || this.state === 'paused') &&
+        document.visibilityState === 'visible'
+      ) {
+        void fetch(`${API_BASE_URL}/api/health`, { cache: 'no-store' }).catch(
+          () => {},
+        )
+      }
+    }, HEARTBEAT_MS)
+  }
+
+  private async syncNativeStatus(): Promise<void> {
+    if (!this.nativeMode || this.disposed || this.nativePollInFlight) return
+    if (this.state !== 'recording' && this.state !== 'paused') return
+    const plugin = getNativeRecorderPlugin()
+    if (!plugin) return
+
+    this.nativePollInFlight = true
+    try {
+      const status = await plugin.getStatus()
+      if (!this.nativeMode || this.disposed) return
+      if (this.state !== 'recording' && this.state !== 'paused') return
+
+      const nativeElapsed = Math.max(0, Number(status.elapsedMs) || 0)
+      const nativeBytes = Math.max(0, Number(status.bytesWritten) || 0)
+      const totalElapsed = this.nativeBaseMs + nativeElapsed
+      const totalBytes = this.nativeBaseBytes + nativeBytes
+
+      this.accumulatedMs = totalElapsed
+      this.activeSincePerf =
+        status.state === 'recording' ? performance.now() : null
+      this.bytes = totalBytes
+      this.nativeLevel =
+        status.state === 'recording' ? normalizeNativeLevel(status.level) : 0
+
+      if (this.session) {
+        this.session = {
+          ...this.session,
+          durationMs: Math.round(totalElapsed),
+          bytes: totalBytes,
+          updatedAt: Date.now(),
+        }
+      }
+
+      if (status.state === 'error') {
+        this.stopTimers()
+        this.detachLifecycleListeners()
+        this.releaseLock()
+        this.nativeLevel = 0
+        this.state = 'error'
+        this.error = mapNativeRecorderError({
+          code: status.errorCode,
+          message: status.errorMessage,
+        })
+        this.emit()
+        return
+      }
+
+      if (this.state === 'recording') {
+        if (!this.hardLimitTriggered && totalElapsed >= HARD_LIMIT_MS) {
+          this.hardLimitTriggered = true
+          this.setWarning('hard-limit', '已达 3 小时上限，已自动结束并保存')
+          void this.stop().then((finishedSession) => {
+            if (finishedSession) {
+              this.onHardLimitAutoStop?.(finishedSession)
+            }
+          })
+          return
+        }
+        if (!this.softLimitWarned && totalElapsed >= SOFT_LIMIT_MS) {
+          this.softLimitWarned = true
+          this.setWarning(
+            'soft-limit',
+            '已录制 90 分钟，建议在合适时点完成，避免单次过长',
+          )
+        }
+      }
+
+      this.emit()
+    } catch {
+      // 单次状态轮询异常不中断原生后台保活录音
+    } finally {
+      this.nativePollInFlight = false
+    }
+  }
+
+  private async startNativeRecording(
+    token: number,
+    resumeTarget: RecordingSession | null,
+  ): Promise<void> {
+    const isStale = () => token !== this.opToken || this.disposed
+    const plugin = getNativeRecorderPlugin()
+    if (!plugin) {
+      throw new Error('原生录音插件不可用')
+    }
+
+    const locked = await this.acquireLock(token)
+    if (isStale()) {
+      this.releaseLock()
+      return
+    }
+    if (!locked) {
+      throw createRecorderNamedError(
+        'RecorderLockError',
+        '另一个页面正在录音，请先结束那边的录音',
+      )
+    }
+
+    const started = await plugin.startRecording()
+    if (isStale()) {
+      void discardNativeRecording(started.sessionId)
+      this.releaseLock()
+      return
+    }
+
+    const priorIds = resumeTarget ? getNativeSessionIds(resumeTarget) : []
+    this.nativeMode = true
+    this.nativeSessionId = started.sessionId
+    this.nativeSessionIds = [...priorIds, started.sessionId]
+    this.nativeBaseMs = resumeTarget ? resumeTarget.durationMs : 0
+    this.nativeBaseBytes = resumeTarget ? resumeTarget.bytes : 0
+    this.accumulatedMs = this.nativeBaseMs
+    this.bytes = this.nativeBaseBytes
+    this.activeSincePerf = performance.now()
+    this.nativeLevel = 0
+    this.audioContextUnavailable = false
+    this.wakeLockState = 'active'
+    this.softLimitWarned = this.accumulatedMs >= SOFT_LIMIT_MS
+    this.hardLimitTriggered = false
+
+    const now = started.createdAt ?? Date.now()
+    const mimeType = started.mimeType || NATIVE_DEFAULT_MIME_TYPE
+    let session: RecordingSession = {
+      id: resumeTarget?.id ?? started.sessionId,
+      createdAt: resumeTarget?.createdAt ?? now,
+      updatedAt: now,
+      status: 'recording',
+      mimeType,
+      ext: 'm4a',
+      segmentCount: this.nativeSessionIds.length,
+      durationMs: this.nativeBaseMs,
+      bytes: this.nativeBaseBytes,
+      taskId: null,
+      uploadedAt: null,
+      source: 'native',
+      nativeSessionIds: [...this.nativeSessionIds],
+      fileName: started.fileName,
+    }
+
+    try {
+      if (resumeTarget) {
+        const updated = await updateSession(resumeTarget.id, {
+          status: 'recording',
+          segmentCount: this.nativeSessionIds.length,
+          source: 'native',
+          nativeSessionIds: [...this.nativeSessionIds],
+          fileName: started.fileName,
+        })
+        if (updated) {
+          session = updated
+        } else {
+          session = await createSession({
+            id: session.id,
+            mimeType,
+            ext: 'm4a',
+            createdAt: session.createdAt,
+            source: 'native',
+            nativeSessionIds: [...this.nativeSessionIds],
+            fileName: started.fileName,
+          })
+        }
+      } else {
+        session = await createSession({
+          id: started.sessionId,
+          mimeType,
+          ext: 'm4a',
+          createdAt: now,
+          source: 'native',
+          nativeSessionIds: [started.sessionId],
+          fileName: started.fileName,
+        })
+      }
+    } catch {
+      // IndexedDB 不可用时仍继续原生落盘录音
+    }
+
+    if (isStale()) {
+      void discardNativeRecording(started.sessionId)
+      this.releaseLock()
+      return
+    }
+
+    this.session = session
+    this.state = 'recording'
+    this.attachLifecycleListeners()
+    this.startNativeTimers()
+    this.emit()
+    void this.syncNativeStatus()
+  }
+
   private readonly handleVisibilityChange = (): void => {
     if (this.disposed) return
+    if (this.nativeMode) {
+      if (document.visibilityState === 'visible') {
+        void this.syncNativeStatus()
+      }
+      return
+    }
     if (document.visibilityState === 'hidden') {
       this.hiddenAt = Date.now()
       // 后台期间不因临时 muted 提前误杀，等切回前台后再给予恢复宽限期
@@ -709,7 +952,7 @@ export class ClassroomRecorderEngine {
   }
 
   private readonly handlePageHide = (): void => {
-    if (this.disposed) return
+    if (this.disposed || this.nativeMode) return
     this.hiddenAt = this.hiddenAt ?? Date.now()
     this.flushCurrentSlice()
   }
@@ -929,6 +1172,40 @@ export class ClassroomRecorderEngine {
     this.emit()
 
     try {
+      const nativeInfo = await probeNativeRecorder()
+      if (isStale()) {
+        this.cleanupStaleStart(localStream)
+        return
+      }
+      if (
+        nativeInfo.available &&
+        (!resumeTarget || resumeTarget.source === 'native')
+      ) {
+        try {
+          await this.startNativeRecording(token, resumeTarget)
+          return
+        } catch (nativeErr) {
+          if (isStale()) {
+            this.cleanupStaleStart(null)
+            return
+          }
+          this.nativeMode = false
+          this.nativeSessionId = null
+          this.nativeLevel = null
+          this.stopTimers()
+          this.detachLifecycleListeners()
+          this.releaseLock()
+          this.error =
+            nativeErr instanceof Error &&
+            nativeErr.name === 'RecorderLockError'
+              ? mapGetUserMediaError(nativeErr)
+              : mapNativeRecorderError(nativeErr)
+          this.state = 'error'
+          this.emit()
+          return
+        }
+      }
+
       if (!isRecorderSupported()) {
         if (
           typeof navigator === 'undefined' ||
@@ -1170,6 +1447,40 @@ export class ClassroomRecorderEngine {
   }
 
   pause(): void {
+    if (this.nativeMode) {
+      if (this.state !== 'recording') return
+      this.freezeClock()
+      this.state = 'paused'
+      this.nativeLevel = 0
+      this.emit()
+      const plugin = getNativeRecorderPlugin()
+      void plugin?.pauseRecording().then(
+        (res) => {
+          if (this.disposed || !this.nativeMode) return
+          if (typeof res?.elapsedMs === 'number') {
+            this.accumulatedMs = this.nativeBaseMs + Math.max(0, res.elapsedMs)
+          }
+          if (typeof res?.bytesWritten === 'number') {
+            this.bytes = this.nativeBaseBytes + Math.max(0, res.bytesWritten)
+          }
+          if (this.session) {
+            void updateSession(this.session.id, {
+              status: 'paused',
+              durationMs: Math.round(this.accumulatedMs),
+              bytes: this.bytes,
+            }).catch(() => {})
+          }
+          this.emit()
+        },
+        (err) => {
+          if (this.disposed || !this.nativeMode) return
+          this.setWarning('interrupted', mapNativeRecorderError(err).detail)
+          void this.syncNativeStatus()
+        },
+      )
+      return
+    }
+
     if (this.state !== 'recording' || !this.recorder) return
     if (this.recorder.state !== 'recording') return
 
@@ -1215,6 +1526,35 @@ export class ClassroomRecorderEngine {
     if (this.state === 'interrupted') {
       if (this.session) {
         await this.start({ resumeSession: this.session })
+      }
+      return
+    }
+
+    if (this.nativeMode) {
+      if (this.state !== 'paused') return
+      const plugin = getNativeRecorderPlugin()
+      if (!plugin) return
+      try {
+        await plugin.resumeRecording()
+        if (this.disposed || !this.nativeMode) return
+        this.activeSincePerf = performance.now()
+        this.state = 'recording'
+        if (this.session) {
+          void updateSession(this.session.id, { status: 'recording' }).catch(
+            () => {},
+          )
+        }
+        this.emit()
+        void this.syncNativeStatus()
+      } catch (err) {
+        if (this.disposed) return
+        this.stopTimers()
+        this.detachLifecycleListeners()
+        this.releaseLock()
+        this.nativeLevel = 0
+        this.error = mapNativeRecorderError(err)
+        this.state = 'error'
+        this.emit()
       }
       return
     }
@@ -1278,6 +1618,73 @@ export class ClassroomRecorderEngine {
   }
 
   private async performStop(): Promise<RecordingSession | null> {
+    if (this.nativeMode) {
+      this.wakeLockWanted = false
+      this.freezeClock()
+      this.stopTimers()
+      this.detachLifecycleListeners()
+      this.state = 'stopping'
+      this.nativeLevel = 0
+      this.emit()
+
+      const plugin = getNativeRecorderPlugin()
+      let stoppedResult = null
+      if (plugin) {
+        try {
+          stoppedResult = await plugin.stopRecording()
+        } catch (err) {
+          this.releaseLock()
+          this.error = mapNativeRecorderError(err)
+          this.state = 'error'
+          this.emit()
+          return null
+        }
+      }
+
+      if (stoppedResult) {
+        this.accumulatedMs =
+          this.nativeBaseMs + Math.max(0, Number(stoppedResult.durationMs) || 0)
+        this.bytes =
+          this.nativeBaseBytes +
+          Math.max(0, Number(stoppedResult.sizeBytes) || 0)
+      }
+
+      let finalSession = this.session
+      if (finalSession) {
+        const merged: RecordingSession = {
+          ...finalSession,
+          status: 'stopped',
+          durationMs: Math.round(this.accumulatedMs),
+          bytes: this.bytes,
+          segmentCount: Math.max(1, this.nativeSessionIds.length),
+          source: 'native',
+          nativeSessionIds: [...this.nativeSessionIds],
+          fileName: stoppedResult?.fileName || finalSession.fileName,
+          updatedAt: Date.now(),
+        }
+        try {
+          const updated = await updateSession(finalSession.id, {
+            status: 'stopped',
+            durationMs: merged.durationMs,
+            bytes: merged.bytes,
+            segmentCount: merged.segmentCount,
+            source: 'native',
+            nativeSessionIds: merged.nativeSessionIds,
+            fileName: merged.fileName,
+          })
+          finalSession = updated ?? merged
+        } catch {
+          finalSession = merged
+        }
+        this.session = finalSession
+      }
+
+      this.releaseLock()
+      this.state = 'stopped'
+      this.emit()
+      return finalSession
+    }
+
     this.wakeLockWanted = false
     this.freezeClock()
     this.stopTimers()
@@ -1381,6 +1788,34 @@ export class ClassroomRecorderEngine {
     this.releaseWakeLock()
     this.releaseLock()
 
+    if (this.nativeMode) {
+      const idsToDiscard = new Set<string>(this.nativeSessionIds)
+      if (this.nativeSessionId) idsToDiscard.add(this.nativeSessionId)
+      const idToPurge = this.session?.id ?? null
+      this.session = null
+      this.nativeMode = false
+      this.nativeSessionId = null
+      this.nativeSessionIds = []
+      this.nativeBaseMs = 0
+      this.nativeBaseBytes = 0
+      this.nativeLevel = null
+
+      for (const sid of idsToDiscard) {
+        await discardNativeRecording(sid)
+      }
+      if (idToPurge) {
+        await purgeSession(idToPurge).catch(() => {})
+      }
+
+      this.accumulatedMs = 0
+      this.bytes = 0
+      this.warning = null
+      this.error = null
+      this.state = 'idle'
+      this.emit()
+      return
+    }
+
     await this.writeQueue
 
     if (this.session) {
@@ -1419,6 +1854,16 @@ export class ClassroomRecorderEngine {
         }
       }
     }
+
+    if (
+      this.nativeMode &&
+      (this.state === 'recording' || this.state === 'paused')
+    ) {
+      // 意外卸载时安全停录保留 .m4a 文件，确保下次打开可通过恢复横幅找回
+      void getNativeRecorderPlugin()?.stopRecording().catch(() => {})
+    }
+    this.nativeMode = false
+    this.nativeLevel = null
 
     this.stopMediaStream()
     this.closeAudioAnalyser()

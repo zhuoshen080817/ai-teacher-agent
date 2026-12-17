@@ -51,6 +51,8 @@ backend/app/uploads/*
 !backend/app/uploads/.gitkeep
 
 # Non-runtime directories & local documents
+mobile
+mobile/
 dsh-integration
 docs
 *.docx

@@ -6,6 +6,7 @@ export interface LevelMeterProps {
   active: boolean
   frozen: boolean
   fallback?: boolean
+  externalLevel?: number | null
   className?: string
 }
 
@@ -39,6 +40,7 @@ export function LevelMeter({
   active,
   frozen,
   fallback = false,
+  externalLevel = null,
   className = '',
 }: LevelMeterProps) {
   const containerRef = useRef<HTMLDivElement | null>(null)
@@ -49,6 +51,12 @@ export function LevelMeter({
     height: 0,
   })
   const sampleBufRef = useRef<Float32Array<ArrayBuffer> | null>(null)
+  const externalLevelRef = useRef<number | null>(externalLevel)
+  const hasExternalSource = typeof externalLevel === 'number'
+
+  useEffect(() => {
+    externalLevelRef.current = externalLevel
+  }, [externalLevel])
 
   useEffect(() => {
     if (fallback) return
@@ -151,26 +159,33 @@ export function LevelMeter({
     }
 
     const pushSample = () => {
-      if (!analyser) return
-      if (
-        !sampleBufRef.current ||
-        sampleBufRef.current.length !== analyser.fftSize
-      ) {
-        sampleBufRef.current = new Float32Array(
-          new ArrayBuffer(analyser.fftSize * Float32Array.BYTES_PER_ELEMENT),
-        )
-      }
-      const buf = sampleBufRef.current
-      analyser.getFloatTimeDomainData(buf)
+      let normalized: number | null = null
+      if (analyser) {
+        if (
+          !sampleBufRef.current ||
+          sampleBufRef.current.length !== analyser.fftSize
+        ) {
+          sampleBufRef.current = new Float32Array(
+            new ArrayBuffer(analyser.fftSize * Float32Array.BYTES_PER_ELEMENT),
+          )
+        }
+        const buf = sampleBufRef.current
+        analyser.getFloatTimeDomainData(buf)
 
-      let sumSq = 0
-      for (let i = 0; i < buf.length; i += 1) {
-        const v = buf[i]
-        sumSq += v * v
+        let sumSq = 0
+        for (let i = 0; i < buf.length; i += 1) {
+          const v = buf[i]
+          sumSq += v * v
+        }
+        const rms = Math.sqrt(sumSq / buf.length)
+        const db = rms > 1e-6 ? 20 * Math.log10(rms) : -60
+        normalized = Math.max(0, Math.min(1, (db + 60) / 60))
+      } else if (typeof externalLevelRef.current === 'number') {
+        const raw = externalLevelRef.current
+        normalized = Number.isFinite(raw) ? Math.max(0, Math.min(1, raw)) : 0
       }
-      const rms = Math.sqrt(sumSq / buf.length)
-      const db = rms > 1e-6 ? 20 * Math.log10(rms) : -60
-      const normalized = Math.max(0, Math.min(1, (db + 60) / 60))
+
+      if (normalized === null) return
 
       const maxBars = Math.max(
         1,
@@ -204,9 +219,11 @@ export function LevelMeter({
       }
     }
 
+    const hasSignalSource = Boolean(analyser) || hasExternalSource
+
     const tick = (now: number) => {
       loopState.rafId = null
-      if (document.hidden || !active || frozen || !analyser) {
+      if (document.hidden || !active || frozen || !hasSignalSource) {
         drawFrame()
         return
       }
@@ -224,7 +241,7 @@ export function LevelMeter({
         document.hidden ||
         !active ||
         frozen ||
-        !analyser
+        !hasSignalSource
       ) {
         drawFrame()
         return
@@ -248,7 +265,7 @@ export function LevelMeter({
       document.removeEventListener('visibilitychange', handleVisibility)
       resizeObserver?.disconnect()
     }
-  }, [analyser, active, frozen, fallback])
+  }, [analyser, hasExternalSource, active, frozen, fallback])
 
   if (fallback) {
     return (

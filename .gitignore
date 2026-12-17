@@ -31,3 +31,13 @@ Thumbs.db
 
 # Phase handoff reports (never commit to Git)
 handoff_*_report.txt
+
+# Android Capacitor shell (mobile/) build artifacts & caches
+mobile/node_modules/
+mobile/android/.gradle/
+mobile/android/build/
+mobile/android/app/build/
+mobile/android/capacitor-cordova-android-plugins/build/
+mobile/android/local.properties
+mobile/android/.idea/
+mobile/android/*.iml
