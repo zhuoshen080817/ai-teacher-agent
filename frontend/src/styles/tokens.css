@@ -8,7 +8,8 @@
   --color-current: currentColor;
   --color-inherit: inherit;
 
-  /* 颜色（深色石墨 WCAG AA 高对比度优化，共 19 组 / 21 个） */
+  /* 颜色（深色石墨 WCAG AA 高对比度优化，共 20 组 / 22 个） */
+  --color-blackout: #000000;
   --color-canvas: #0B0C0E;
   --color-surface-1: #111215;
   --color-surface-2: #1B1D23;
@@ -101,6 +102,10 @@
 
 @utility z-toast {
   z-index: 60;
+}
+
+@utility z-blackout {
+  z-index: 70;
 }
 
 /* ---------- 语义材质与微动效 ---------- */

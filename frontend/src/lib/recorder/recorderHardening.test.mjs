@@ -201,11 +201,22 @@ function createFakeIndexedDB() {
 function createFakeStream() {
   const track = {
     readyState: 'live',
+    muted: false,
     onended: null,
+    onmute: null,
+    onunmute: null,
     stopCalls: 0,
     stop() {
       this.stopCalls += 1
       this.readyState = 'ended'
+    },
+    setMuted(nextMuted) {
+      this.muted = nextMuted
+      if (nextMuted) {
+        this.onmute?.()
+      } else {
+        this.onunmute?.()
+      }
     },
   }
   return {
@@ -1386,6 +1397,214 @@ describe('录音引擎与弱网分片上传极端边界加固', () => {
       assert.equal(partAttempts, 3)
       assert.equal(result.length, 1)
       assert.equal(result[0].uploadId, 'u-408-429')
+    })
+  })
+
+  describe('7. 短切后台存活判定与 OLED 黑屏防误触状态机', () => {
+    it('短切后台返回前台时流仍 live 且 MediaRecorder=recording 不误报中断，继续落盘并恢复 WakeLock/AudioContext', async () => {
+      const stream = createFakeStream()
+      env.setGetUserMedia(async () => stream)
+
+      const engine = new ClassroomRecorderEngine()
+      await engine.start()
+      await flushAsyncWork()
+
+      const recorder = env.mediaRecorderInstances[0]
+      const ctx = env.audioContextInstances[0]
+      await env.wakeLockSentinels[0].release()
+      ctx.state = 'suspended'
+      const resumeBefore = ctx.resumeCalls
+
+      assert.equal(typeof classroomRecorder.evaluateForegroundStreamHealth, 'function')
+      assert.equal(
+        classroomRecorder.evaluateForegroundStreamHealth(
+          recorder,
+          stream.getAudioTracks(),
+          'recording',
+        ),
+        'live',
+      )
+
+      env.emitVisibility('hidden')
+      await flushAsyncWork()
+      env.emitVisibility('visible')
+      await flushAsyncWork()
+
+      const snap = engine.getSnapshot()
+      assert.equal(snap.state, 'recording')
+      assert.equal(snap.warning, null)
+      assert.equal(snap.wakeLockState, 'active')
+      assert.equal(env.wakeLockSentinels.length, 2)
+      assert.equal(ctx.resumeCalls, resumeBefore + 1)
+      assert.equal(ctx.state, 'running')
+
+      // 验证切回后持续写入分片不受影响
+      recorder.emitData(new Blob([new Uint8Array(64)], { type: 'audio/webm' }))
+      await flushAsyncWork()
+      assert.equal(engine.getSnapshot().bytes, 64)
+
+      engine.dispose()
+    })
+
+    it('短切后台轨道临时 muted 但在宽限期内恢复 unmute 时不误报中断', async () => {
+      const stream = createFakeStream()
+      env.setGetUserMedia(async () => stream)
+
+      const engine = new ClassroomRecorderEngine()
+      await engine.start()
+      await flushAsyncWork()
+
+      assert.equal(typeof classroomRecorder.TRACK_MUTED_TIMEOUT_MS, 'number')
+
+      // 切后台期间系统短时静音音轨，不应提前中断
+      env.emitVisibility('hidden')
+      stream.track.setMuted(true)
+      await new Promise((resolve) => setTimeout(resolve, 35))
+      assert.equal(engine.getSnapshot().state, 'recording')
+
+      // 切回前台时仍为 muted，进入宽限期但尚未误判中断
+      env.emitVisibility('visible')
+      assert.equal(engine.getSnapshot().state, 'recording')
+      assert.ok(
+        env.recordedTimeoutDelays.includes(classroomRecorder.TRACK_MUTED_TIMEOUT_MS),
+      )
+
+      // 宽限期内系统归还麦克风并触发 onunmute，无缝继续录制
+      stream.track.setMuted(false)
+      await new Promise((resolve) => setTimeout(resolve, 35))
+      assert.equal(engine.getSnapshot().state, 'recording')
+      assert.equal(engine.getSnapshot().warning, null)
+
+      engine.dispose()
+    })
+
+    it('切回前台轨道持续 muted 超时后准确进入 interrupted 态并提示续录', async () => {
+      const stream = createFakeStream()
+      env.setGetUserMedia(async () => stream)
+
+      const engine = new ClassroomRecorderEngine()
+      await engine.start()
+      await flushAsyncWork()
+
+      assert.equal(typeof classroomRecorder.TRACK_MUTED_TIMEOUT_MS, 'number')
+
+      env.emitVisibility('hidden')
+      stream.track.setMuted(true)
+      env.emitVisibility('visible')
+
+      // 等待假定时器（被压到 <=20ms）触发 muted 超时回调
+      await new Promise((resolve) => setTimeout(resolve, 40))
+      await flushAsyncWork()
+
+      const snap = engine.getSnapshot()
+      assert.equal(snap.state, 'interrupted')
+      assert.equal(snap.warning?.code, 'interrupted')
+      assert.equal(stream.track.onmute, null)
+      assert.equal(stream.track.onunmute, null)
+
+      engine.dispose()
+    })
+
+    it('轨道真实 ended 或 MediaRecorder 停止时切回前台准确切入 interrupted 态', async () => {
+      // 场景 A：轨道在后台已 ended
+      const streamA = createFakeStream()
+      env.setGetUserMedia(async () => streamA)
+      const engineA = new ClassroomRecorderEngine()
+      await engineA.start()
+      await flushAsyncWork()
+
+      env.emitVisibility('hidden')
+      streamA.track.readyState = 'ended'
+      env.emitVisibility('visible')
+      await flushAsyncWork()
+
+      assert.equal(engineA.getSnapshot().state, 'interrupted')
+      assert.equal(engineA.getSnapshot().warning?.code, 'interrupted')
+      engineA.dispose()
+      await flushAsyncWork()
+
+      // 场景 B：MediaRecorder 在后台变成 inactive
+      const streamB = createFakeStream()
+      env.setGetUserMedia(async () => streamB)
+      const engineB = new ClassroomRecorderEngine()
+      await engineB.start()
+      await flushAsyncWork()
+
+      const recorderB = env.mediaRecorderInstances.at(-1)
+      env.emitVisibility('hidden')
+      recorderB.state = 'inactive'
+      env.emitVisibility('visible')
+      await flushAsyncWork()
+
+      assert.equal(engineB.getSnapshot().state, 'interrupted')
+      assert.equal(engineB.getSnapshot().warning?.code, 'interrupted')
+      engineB.dispose()
+    })
+
+    it('黑屏长按解锁阈值：短按不解锁自动复位，长按满 1.2s 解锁，大幅滑移取消', async () => {
+      const blackout = await import('./blackoutLogic.ts')
+      assert.equal(blackout.BLACKOUT_UNLOCK_HOLD_MS, 1200)
+
+      let unlockCount = 0
+      const ctrl = blackout.createHoldUnlockController({
+        onUnlock: () => {
+          unlockCount += 1
+        },
+      })
+
+      // 短按 300ms / 1199ms 松手不解锁且进度复位
+      ctrl.start(1, 100, 200, 1000)
+      assert.equal(ctrl.tick(1300).unlocked, false)
+      assert.equal(ctrl.tick(2199).unlocked, false)
+      assert.equal(unlockCount, 0)
+      const cancelled = ctrl.cancel(1)
+      assert.equal(cancelled.holding, false)
+      assert.equal(cancelled.progress, 0)
+
+      // 口袋摩擦/大幅拖动超过漂移阈值自动复位
+      ctrl.start(2, 100, 200, 3000)
+      ctrl.move(2, 100 + blackout.BLACKOUT_MAX_DRIFT_PX + 5, 200)
+      assert.equal(ctrl.tick(4500).unlocked, false)
+      assert.equal(unlockCount, 0)
+
+      // 持续稳定长按满 1200ms 准确解锁且仅触发一次
+      ctrl.start(3, 100, 200, 5000)
+      ctrl.move(3, 108, 205)
+      const mid = ctrl.tick(5600)
+      assert.equal(mid.holding, true)
+      assert.equal(mid.progress, 0.5)
+      assert.equal(mid.unlocked, false)
+
+      const done = ctrl.tick(6200)
+      assert.equal(done.unlocked, true)
+      assert.equal(done.progress, 1)
+      assert.equal(unlockCount, 1)
+
+      // 重复 tick 不二次触发
+      ctrl.tick(6500)
+      assert.equal(unlockCount, 1)
+    })
+
+    it('异常态/非录制态自动退出黑屏罩，且 OLED 防烧屏位移严格保持在 2–6px', async () => {
+      const blackout = await import('./blackoutLogic.ts')
+
+      assert.equal(blackout.shouldAutoExitBlackout('recording', false), false)
+      assert.equal(blackout.shouldAutoExitBlackout('recording', true), true)
+      assert.equal(blackout.shouldAutoExitBlackout('interrupted', false), true)
+      assert.equal(blackout.shouldAutoExitBlackout('error', false), true)
+      assert.equal(blackout.shouldAutoExitBlackout('paused', false), true)
+      assert.equal(blackout.shouldAutoExitBlackout('stopping', false), true)
+      assert.equal(blackout.shouldAutoExitBlackout('stopped', false), true)
+      assert.equal(blackout.shouldAutoExitBlackout('idle', false), true)
+
+      let prev = { x: 0, y: 0 }
+      for (let i = 0; i < 30; i += 1) {
+        const next = blackout.computeBurnInOffset(Math.random, prev)
+        assert.ok(Math.abs(next.x) >= 2 && Math.abs(next.x) <= 6)
+        assert.ok(Math.abs(next.y) >= 2 && Math.abs(next.y) <= 6)
+        assert.ok(next.x !== prev.x || next.y !== prev.y)
+        prev = next
+      }
     })
   })
 })

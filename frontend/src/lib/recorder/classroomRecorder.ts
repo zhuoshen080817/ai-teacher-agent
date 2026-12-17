@@ -25,6 +25,8 @@ export const HARD_LIMIT_MS = 180 * 60000
 export const MIN_FINISH_MS = 3000
 export const SILENCE_RMS = 0.008
 export const SILENCE_WARN_MS = 60000
+/** 切回前台或录制中音轨进入 muted 态后的恢复宽限期（毫秒），超时才判定系统真实中断 */
+export const TRACK_MUTED_TIMEOUT_MS = 2500
 
 const LOW_STORAGE_BYTES = 300 * 1024 * 1024
 const TICK_INTERVAL_MS = 250
@@ -44,6 +46,48 @@ export type RecorderState =
   | 'error'
 
 export type WakeLockState = 'idle' | 'active' | 'unavailable'
+
+export type ForegroundStreamHealth = 'live' | 'muted' | 'interrupted'
+
+export interface TrackHealthLike {
+  readyState?: string
+  muted?: boolean
+}
+
+export interface RecorderHealthLike {
+  state?: string
+}
+
+/**
+ * 评估返回前台时底层录音流是否真实存活：
+ * - MediaRecorder 为空 / inactive 或全部音轨已 ended -> interrupted
+ * - 存在 live 音轨但全部处于 muted -> muted（进入宽限期，不立即误杀）
+ * - 存在 live 且未 muted 音轨且 MediaRecorder 未停 -> live（无缝继续录制）
+ */
+export function evaluateForegroundStreamHealth(
+  recorder: RecorderHealthLike | null | undefined,
+  tracks: readonly TrackHealthLike[],
+  engineState: RecorderState,
+): ForegroundStreamHealth {
+  if (!recorder || recorder.state === 'inactive') {
+    return 'interrupted'
+  }
+  if (
+    engineState === 'recording' &&
+    recorder.state !== 'recording' &&
+    recorder.state !== 'paused'
+  ) {
+    return 'interrupted'
+  }
+  const liveTracks = tracks.filter((t) => t.readyState === 'live')
+  if (liveTracks.length === 0) {
+    return 'interrupted'
+  }
+  if (liveTracks.every((t) => t.muted === true)) {
+    return 'muted'
+  }
+  return 'live'
+}
 
 export type WarningCode =
   | 'low-storage'
@@ -155,6 +199,7 @@ export class ClassroomRecorderEngine {
   private tickTimer: number | null = null
   private meterTimer: number | null = null
   private heartbeatTimer: number | null = null
+  private mutedCheckTimer: number | null = null
   private listenersAttached = false
   private hiddenAt: number | null = null
   private softLimitWarned = false
@@ -379,6 +424,19 @@ export class ClassroomRecorderEngine {
     }
   }
 
+  ensureWakeLock(): void {
+    if (
+      this.disposed ||
+      !this.wakeLockWanted ||
+      (this.state !== 'recording' && this.state !== 'paused')
+    ) {
+      return
+    }
+    if (!this.wakeLock || this.wakeLock.released) {
+      void this.requestWakeLock()
+    }
+  }
+
   private initAudioAnalyser(stream: MediaStream): void {
     this.closeAudioAnalyser()
     const win = window as Window & { webkitAudioContext?: AudioContextCtor }
@@ -551,7 +609,42 @@ export class ClassroomRecorderEngine {
     }, HEARTBEAT_MS)
   }
 
+  private clearMutedGraceCheck(): void {
+    if (this.mutedCheckTimer !== null) {
+      window.clearTimeout(this.mutedCheckTimer)
+      this.mutedCheckTimer = null
+    }
+  }
+
+  private scheduleMutedGraceCheck(): void {
+    if (this.disposed || this.mutedCheckTimer !== null) return
+    if (this.state !== 'recording' && this.state !== 'paused') return
+    if (document.visibilityState === 'hidden') return
+
+    this.mutedCheckTimer = window.setTimeout(() => {
+      this.mutedCheckTimer = null
+      if (this.disposed || document.visibilityState === 'hidden') return
+      if (this.state !== 'recording' && this.state !== 'paused') return
+
+      const health = evaluateForegroundStreamHealth(
+        this.recorder,
+        this.stream?.getAudioTracks() ?? [],
+        this.state,
+      )
+      if (health === 'live') {
+        this.hiddenAt = null
+        this.resumeAudioContextIfNeeded()
+        if (this.wakeLockWanted) {
+          void this.requestWakeLock()
+        }
+        return
+      }
+      this.handleInterruption()
+    }, TRACK_MUTED_TIMEOUT_MS)
+  }
+
   private stopTimers(): void {
+    this.clearMutedGraceCheck()
     if (this.tickTimer !== null) {
       window.clearInterval(this.tickTimer)
       this.tickTimer = null
@@ -570,25 +663,47 @@ export class ClassroomRecorderEngine {
     if (this.disposed) return
     if (document.visibilityState === 'hidden') {
       this.hiddenAt = Date.now()
+      // 后台期间不因临时 muted 提前误杀，等切回前台后再给予恢复宽限期
+      this.clearMutedGraceCheck()
       this.flushCurrentSlice()
       return
     }
 
     if (this.state === 'recording' || this.state === 'paused') {
       const tracks = this.stream?.getAudioTracks() ?? []
-      const trackEnded =
-        tracks.length === 0 || tracks.every((t) => t.readyState === 'ended')
-      const recorderInactive =
-        !this.recorder || this.recorder.state === 'inactive'
+      const health = evaluateForegroundStreamHealth(
+        this.recorder,
+        tracks,
+        this.state,
+      )
 
-      if (trackEnded || recorderInactive) {
+      if (health === 'interrupted') {
+        this.clearMutedGraceCheck()
         this.handleInterruption()
-      } else {
-        this.resumeAudioContextIfNeeded()
-        if (this.wakeLockWanted) {
-          void this.requestWakeLock()
+        return
+      }
+
+      if (this.state === 'recording' && this.recorder?.state === 'paused') {
+        try {
+          this.recorder.resume()
+        } catch {
+          this.clearMutedGraceCheck()
+          this.handleInterruption()
+          return
         }
       }
+
+      this.resumeAudioContextIfNeeded()
+      if (this.wakeLockWanted) {
+        void this.requestWakeLock()
+      }
+
+      if (health === 'muted') {
+        this.scheduleMutedGraceCheck()
+        return
+      }
+
+      this.clearMutedGraceCheck()
     }
     this.hiddenAt = null
   }
@@ -648,6 +763,8 @@ export class ClassroomRecorderEngine {
     if (this.stream) {
       for (const track of this.stream.getTracks()) {
         track.onended = null
+        track.onmute = null
+        track.onunmute = null
         try {
           track.stop()
         } catch {
@@ -768,6 +885,8 @@ export class ClassroomRecorderEngine {
     if (localStream) {
       for (const track of localStream.getTracks()) {
         track.onended = null
+        track.onmute = null
+        track.onunmute = null
         if (track.readyState !== 'ended') {
           try {
             track.stop()
@@ -862,6 +981,34 @@ export class ClassroomRecorderEngine {
         track.onended = () => {
           if (this.state === 'recording' || this.state === 'paused') {
             this.handleInterruption()
+          }
+        }
+        track.onmute = () => {
+          if (
+            !this.disposed &&
+            document.visibilityState !== 'hidden' &&
+            (this.state === 'recording' || this.state === 'paused')
+          ) {
+            const health = evaluateForegroundStreamHealth(
+              this.recorder,
+              this.stream?.getAudioTracks() ?? [],
+              this.state,
+            )
+            if (health === 'muted') {
+              this.scheduleMutedGraceCheck()
+            }
+          }
+        }
+        track.onunmute = () => {
+          if (this.disposed) return
+          const health = evaluateForegroundStreamHealth(
+            this.recorder,
+            this.stream?.getAudioTracks() ?? [],
+            this.state,
+          )
+          if (health === 'live') {
+            this.clearMutedGraceCheck()
+            this.hiddenAt = null
           }
         }
       }

@@ -1,6 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { Button, Icon } from '../../components/ui'
 import {
+  BLACKOUT_POST_UNLOCK_GUARD_MS,
+  shouldAutoExitBlackout,
+} from '../../lib/recorder/blackoutLogic'
+import {
   ClassroomRecorderEngine,
   MIN_FINISH_MS,
   type RecorderSnapshot,
@@ -9,6 +13,7 @@ import {
   buildSegmentFiles,
   type RecordingSession,
 } from '../../lib/recorder/recordingStore'
+import { BlackoutShield } from './BlackoutShield'
 import { LevelMeter } from './LevelMeter'
 
 export interface ClassroomRecorderProps {
@@ -68,6 +73,8 @@ export default function ClassroomRecorder({
   const engineRef = useRef<ClassroomRecorderEngine | null>(null)
   const dialogRef = useRef<HTMLDivElement | null>(null)
   const mainControlRef = useRef<HTMLButtonElement | null>(null)
+  const blackoutEnterBtnRef = useRef<HTMLButtonElement | null>(null)
+  const blackoutUnlockedAtRef = useRef(0)
   const onFinishRef = useRef(onFinish)
   const onCloseRef = useRef(onClose)
   const finishingRef = useRef(false)
@@ -90,6 +97,10 @@ export default function ClassroomRecorder({
   })
   const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false)
   const [finishing, setFinishing] = useState(false)
+  const [blackoutActive, setBlackoutActive] = useState(false)
+
+  const effectiveBlackout =
+    blackoutActive && !shouldAutoExitBlackout(snapshot.state, finishing)
 
   useEffect(() => {
     const engine = new ClassroomRecorderEngine({
@@ -97,6 +108,7 @@ export default function ClassroomRecorder({
         if (finishingRef.current) return
         finishingRef.current = true
         setFinishing(true)
+        setBlackoutActive(false)
         void buildSegmentFiles(finalSession)
           .then((files) => {
             if (files.length > 0) {
@@ -113,7 +125,12 @@ export default function ClassroomRecorder({
       },
     })
     engineRef.current = engine
-    const unsubscribe = engine.subscribe(setSnapshot)
+    const unsubscribe = engine.subscribe((next) => {
+      setSnapshot(next)
+      if (shouldAutoExitBlackout(next.state, finishingRef.current)) {
+        setBlackoutActive(false)
+      }
+    })
     void engine.start({ resumeSession })
 
     return () => {
@@ -124,15 +141,43 @@ export default function ClassroomRecorder({
   }, [resumeSession])
 
   useEffect(() => {
-    if (snapshot.state === 'recording' && mainControlRef.current) {
+    if (snapshot.state === 'recording' && !effectiveBlackout && mainControlRef.current) {
       mainControlRef.current.focus()
     }
-  }, [snapshot.state])
+  }, [snapshot.state, effectiveBlackout])
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.isComposing) return
       if (event.ctrlKey || event.metaKey || event.altKey) return
+
+      if (effectiveBlackout) {
+        if (event.code === 'Escape') {
+          event.preventDefault()
+          event.stopImmediatePropagation()
+          if (!event.repeat) {
+            blackoutUnlockedAtRef.current = performance.now()
+            setBlackoutActive(false)
+          }
+          return
+        }
+        if (event.key === 'Tab') {
+          const shield = document.querySelector<HTMLElement>(
+            '[data-testid="blackout-shield"]',
+          )
+          if (shield) {
+            const focusables = getFocusableElements(shield)
+            if (focusables.length > 0) {
+              event.preventDefault()
+              focusables[0].focus()
+            }
+          }
+          return
+        }
+        event.preventDefault()
+        event.stopImmediatePropagation()
+        return
+      }
 
       if (event.key === 'Tab') {
         if (dialogRef.current) {
@@ -211,7 +256,7 @@ export default function ClassroomRecorder({
 
     window.addEventListener('keydown', handleKeyDown, true)
     return () => window.removeEventListener('keydown', handleKeyDown, true)
-  }, [snapshot.state, confirmDiscardOpen, finishing])
+  }, [snapshot.state, confirmDiscardOpen, finishing, effectiveBlackout])
 
   const isRecording = snapshot.state === 'recording'
   const isPaused = snapshot.state === 'paused'
@@ -225,7 +270,25 @@ export default function ClassroomRecorder({
     !isError &&
     snapshot.durationMs >= MIN_FINISH_MS
 
+  const isWithinPostUnlockGuard = () =>
+    performance.now() - blackoutUnlockedAtRef.current <
+    BLACKOUT_POST_UNLOCK_GUARD_MS
+
+  const handleEnterBlackout = () => {
+    if (!isRecording || isStopping) return
+    engineRef.current?.resumeAudioContextIfNeeded()
+    engineRef.current?.ensureWakeLock()
+    setConfirmDiscardOpen(false)
+    setBlackoutActive(true)
+  }
+
+  const handleExitBlackout = () => {
+    blackoutUnlockedAtRef.current = performance.now()
+    setBlackoutActive(false)
+  }
+
   const handleToggleMain = () => {
+    if (isWithinPostUnlockGuard()) return
     const engine = engineRef.current
     if (!engine || isRequesting || isStopping) return
     engine.resumeAudioContextIfNeeded()
@@ -237,7 +300,7 @@ export default function ClassroomRecorder({
   }
 
   const handleRequestDiscard = () => {
-    if (isStopping) return
+    if (isWithinPostUnlockGuard() || isStopping) return
     if (isRequesting || (snapshot.durationMs < 1000 && snapshot.bytes === 0)) {
       void engineRef.current?.cancel().finally(() => onClose())
       return
@@ -251,11 +314,12 @@ export default function ClassroomRecorder({
   }
 
   const handleFinish = async () => {
-    if (!canFinish || finishingRef.current) return
+    if (isWithinPostUnlockGuard() || !canFinish || finishingRef.current) return
     const engine = engineRef.current
     if (!engine) return
     finishingRef.current = true
     setFinishing(true)
+    setBlackoutActive(false)
     setConfirmDiscardOpen(false)
 
     try {
@@ -333,29 +397,58 @@ export default function ClassroomRecorder({
         ref={dialogRef}
         role="dialog"
         aria-modal="true"
+        aria-hidden={effectiveBlackout || undefined}
         aria-labelledby="recorder-title"
         onPointerDown={() => engineRef.current?.resumeAudioContextIfNeeded()}
         className={`stage-frame workspace-backdrop relative z-10 flex h-[100dvh] w-full flex-col overflow-hidden pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] lg:h-auto lg:max-h-[90dvh] lg:max-w-md lg:rounded-lg lg:border lg:border-line-subtle lg:bg-stage lg:bg-none lg:p-8 lg:shadow-e3 ${
-          isRecording ? 'stage-frame-active' : ''
+          isRecording && !effectiveBlackout ? 'stage-frame-active' : ''
         }`}
       >
-        <header className="flex h-12 shrink-0 items-center justify-between px-4 lg:px-0">
+        <header className="flex min-h-12 shrink-0 items-center justify-between gap-2 px-4 lg:px-0">
           <h2
             id="recorder-title"
             className="text-ui font-semibold text-fg-1"
           >
             课堂直录
           </h2>
-          <div
-            role="status"
-            aria-live="polite"
-            className="inline-flex items-center gap-2 rounded-full bg-surface-2 px-3 py-1 text-meta"
-          >
-            <span
-              className={`rec-dot ${isRecording ? '' : 'rec-dot-paused'}`}
-              aria-hidden="true"
-            />
-            <span className={statusTextClass}>{statusText}</span>
+          <div className="flex items-center gap-2">
+            {isRecording && !isStopping && (
+              <button
+                ref={blackoutEnterBtnRef}
+                type="button"
+                data-testid="blackout-enter-btn"
+                onClick={handleEnterBlackout}
+                aria-label="进入省电黑屏模式"
+                className="inline-flex min-h-touch min-w-touch shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-full border border-line-subtle bg-surface-2 px-3 text-meta font-medium text-fg-2 transition-colors hover:border-line hover:bg-surface-3 hover:text-fg-1 active:bg-surface-3"
+              >
+                <svg
+                  className="h-4 w-4 shrink-0 text-accent"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  aria-hidden="true"
+                >
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    d="M20.25 14.25A8.25 8.25 0 0 1 9.75 3.75a8.25 8.25 0 1 0 10.5 10.5Z"
+                  />
+                </svg>
+                <span>省电黑屏</span>
+              </button>
+            )}
+            <div
+              role="status"
+              aria-live="polite"
+              className="inline-flex items-center gap-2 rounded-full bg-surface-2 px-3 py-1 text-meta"
+            >
+              <span
+                className={`rec-dot ${isRecording && !effectiveBlackout ? '' : 'rec-dot-paused'}`}
+                aria-hidden="true"
+              />
+              <span className={statusTextClass}>{statusText}</span>
+            </div>
           </div>
         </header>
 
@@ -435,7 +528,7 @@ export default function ClassroomRecorder({
               <LevelMeter
                 className="mt-8"
                 analyser={snapshot.analyser}
-                active={isRecording}
+                active={isRecording && !effectiveBlackout}
                 frozen={isPaused || isInterrupted || isStopping}
                 fallback={snapshot.audioContextUnavailable}
               />
@@ -568,6 +661,16 @@ export default function ClassroomRecorder({
           </div>
         )}
       </div>
+
+      {effectiveBlackout && (
+        <BlackoutShield
+          durationText={formatDuration(snapshot.durationMs)}
+          cachedMbText={formatMegabytes(snapshot.bytes)}
+          wakeLockActive={snapshot.wakeLockState === 'active'}
+          warningMessage={snapshot.warning?.message ?? null}
+          onUnlock={handleExitBlackout}
+        />
+      )}
     </div>
   )
 }
