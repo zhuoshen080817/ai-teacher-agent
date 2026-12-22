@@ -10,6 +10,7 @@ import {
   useState,
 } from 'react'
 import { validateBoardHtml } from '../lib/boardUtils'
+import { buildFxRuntimeSnippet, buildFxStyle, FX_LIMITS } from '../lib/dynamicBoardFx'
 import { COLORS, FONTS } from '../styles/tokens'
 
 export interface BoardTrigger {
@@ -106,6 +107,7 @@ const BASE_STYLE = `
     background: ${COLORS.lineStrong};
     border-radius: 999px;
   }
+${buildFxStyle()}
 `
 
 const GUARDRAIL_STYLE = `
@@ -275,14 +277,29 @@ function buildRuntime(boardId: string, defaultTrigger = 'reveal-1'): string {
 
     function reveal(node) {
       if (!node || !node.style) return;
+      var tag = (node.tagName || '').toUpperCase();
+      if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'DEFS' || tag === 'MARKER' || tag === 'TITLE') {
+        return;
+      }
+      if (node.classList) {
+        node.classList.remove('fx-pre', 'fx-will-change');
+      }
+      node.style.willChange = '';
       node.style.setProperty('opacity', '1', 'important');
-      node.style.setProperty('transform', 'none', 'important');
+      if (node.id !== '__board_fit_root__' && node.id !== '__board_fit_outer__') {
+        var isSvgChild = typeof SVGElement !== 'undefined' && node instanceof SVGElement && tag !== 'SVG';
+        if (!isSvgChild) {
+          node.style.setProperty('transform', 'none', 'important');
+        }
+      }
       node.style.setProperty('filter', 'none', 'important');
       node.style.setProperty('clip-path', 'none', 'important');
       node.style.setProperty('visibility', 'visible', 'important');
       node.style.strokeDashoffset = '0';
-      if (window.getComputedStyle(node).display === 'none') {
-        node.style.setProperty('display', 'block', 'important');
+      if (tag !== 'SVG' && !(typeof SVGElement !== 'undefined' && node instanceof SVGElement)) {
+        if (window.getComputedStyle(node).display === 'none') {
+          node.style.setProperty('display', 'block', 'important');
+        }
       }
     }
 
@@ -345,15 +362,8 @@ function buildRuntime(boardId: string, defaultTrigger = 'reveal-1'): string {
         reveal
       );
     }
-
-    function play(raw, triggerKey, highlightLines) {
-      hasPlayed = true;
-      if (doneTimer) {
-        window.clearTimeout(doneTimer);
-        doneTimer = 0;
-      }
-      applyHighlightLines(highlightLines);
-
+${buildFxRuntimeSnippet()}
+    function resolvePlayNodes(raw) {
       var name = String(raw || 'reveal-1').replace(/[^A-Za-z0-9_-]/g, '');
       if (!name) name = 'reveal-1';
       var nodes = [];
@@ -365,29 +375,204 @@ function buildRuntime(boardId: string, defaultTrigger = 'reveal-1'): string {
           document.querySelectorAll('[data-reveal]')
         );
       }
+      if (!nodes.length && fxState.blockNodes.length) {
+        nodes = fxState.blockNodes.slice();
+      }
+      return nodes;
+    }
+
+    function play(raw, triggerKey, highlightLines) {
+      hasPlayed = true;
+      fxState.isStepMode = false;
+      fxState.doneEmitted = false;
+      fxState.lastTriggerKey = triggerKey || 0;
+      if (doneTimer) {
+        window.clearTimeout(doneTimer);
+        doneTimer = 0;
+      }
+      fxClearTimers();
+
+      var refs = ensureFitWrapper();
+      if (refs && refs.root && !fxState.initialized) {
+        autoFx(refs.root);
+      }
+      applyHighlightLines(highlightLines);
+
+      var reduced = fxIsReducedMotion();
+      if (refs && refs.root && !fxState.underlinesMeasured) {
+        fxCollectUnderlines(refs.root, reduced);
+      }
+      var viewportW = fxViewportWidth() || 1024;
+      var isNarrow = viewportW < ${FX_LIMITS.narrowBreakpointPx};
+      var maxConcurrent = isNarrow ? ${FX_LIMITS.narrowConcurrencyMax} : ${FX_LIMITS.desktopConcurrencyMax};
+      var nodes = resolvePlayNodes(raw);
+
       if (!nodes.length) {
         revealAll();
+        fxSettleAllAccents();
         if (!hasVisibleContent()) {
           notify('board:error', { reason: '板书未渲染出可见内容' });
           return;
         }
-        doneTimer = window.setTimeout(function () {
-          notify('board:done', { triggerKey: triggerKey || 0 });
-        }, 300);
         scheduleFit();
+        if (reduced) {
+          fxState.doneEmitted = true;
+          notify('board:done', { triggerKey: triggerKey || 0 });
+        } else {
+          doneTimer = window.setTimeout(function () {
+            fxState.doneEmitted = true;
+            notify('board:done', { triggerKey: triggerKey || 0 });
+          }, 300);
+        }
         return;
       }
 
-      nodes.forEach(function (node, index) {
-        window.setTimeout(function () {
-          activate(node);
-        }, index * 70);
-      });
+      if (reduced) {
+        for (var r = 0; r < nodes.length; r += 1) {
+          activate(nodes[r]);
+          nodes[r].classList.remove('fx-pre', 'fx-will-change');
+          nodes[r].style.willChange = '';
+          nodes[r].style.transition = 'none';
+          nodes[r].style.opacity = '1';
+          nodes[r].style.transform = 'none';
+          nodes[r].classList.add('fx-settled');
+        }
+        fxSettleAllAccents();
+        if (fxState.explicitFocusEl) {
+          fxApplySpotlight(fxState.explicitFocusEl, nodes, true);
+          fxRelaxSpotlight(nodes, true);
+        }
+        if (!hasVisibleContent()) {
+          notify('board:error', { reason: '板书动画执行后仍无可见内容' });
+          return;
+        }
+        scheduleFit();
+        fxState.doneEmitted = true;
+        notify('board:done', { triggerKey: triggerKey || 0 });
+        return;
+      }
 
-      var settleMs = Math.min(900, Math.max(360, nodes.length * 70 + 220));
+      // 一次样式提交，避免循环内触发布局抖动
+      if (refs && refs.root) {
+        void refs.root.offsetWidth;
+      }
+
+      // 并发槽位分配：为显式 data-fx 与自动描边预留槽位，保证并发运动元素 <= 6（窄屏 <= 4）
+      var accentReserve = 0;
+      if (fxState.drawItems.length > 0) accentReserve += 1;
+      if (fxState.countItems.length > 0) accentReserve += 1;
+      if (fxState.underlineItems.length > 0) accentReserve += 1;
+      var blockAnimCap = Math.max(1, maxConcurrent - Math.min(maxConcurrent - 1, accentReserve));
+
+      var blockDelays = [];
+      var lastBlockStart = 0;
+      for (var i = 0; i < nodes.length; i += 1) {
+        var delay = fxCalcBlockDelay(i, nodes.length);
+        blockDelays.push(delay);
+        if (delay > lastBlockStart) lastBlockStart = delay;
+        (function (node, nodeDelay, shouldAnimate) {
+          var runEnter = function () {
+            activate(node);
+            if (shouldAnimate) {
+              node.classList.add('fx-will-change');
+              node.classList.remove('fx-pre');
+              node.classList.add('fx-in');
+              fxScheduleTimer(function () {
+                node.classList.remove('fx-will-change');
+                node.style.willChange = '';
+                node.classList.add('fx-settled');
+              }, ${FX_LIMITS.blockEnterDurationMs} + 24);
+            } else {
+              node.classList.remove('fx-pre', 'fx-will-change');
+              node.style.willChange = '';
+              node.classList.add('fx-static-in', 'fx-settled');
+            }
+          };
+          if (nodeDelay === 0) {
+            var rId = window.requestAnimationFrame(runEnter);
+            fxState.rafs.push(rId);
+          } else {
+            fxScheduleTimer(runEnter, nodeDelay);
+          }
+        })(nodes[i], delay, i < blockAnimCap);
+      }
+
+      function getOwnerDelay(ownerBlock) {
+        if (!ownerBlock) return 0;
+        var idx = nodes.indexOf(ownerBlock);
+        return idx >= 0 ? blockDelays[idx] : 0;
+      }
+
+      var maxDrawEnd = 0;
+      for (var d = 0; d < fxState.drawItems.length; d += 1) {
+        (function (item) {
+          var endAt = item.delay + item.dur;
+          if (endAt > maxDrawEnd) maxDrawEnd = endAt;
+          if (item.delay === 0) {
+            var dRaf = window.requestAnimationFrame(function () { fxStartDraw(item, false); });
+            fxState.rafs.push(dRaf);
+          } else {
+            fxScheduleTimer(function () { fxStartDraw(item, false); }, item.delay);
+          }
+        })(fxState.drawItems[d]);
+      }
+
+      for (var a = 0; a < fxState.arrowItems.length; a += 1) {
+        (function (arrow) {
+          fxScheduleTimer(function () {
+            arrow.el.classList.remove('fx-arrow-pre');
+            arrow.el.classList.add('fx-arrow-in');
+          }, Math.min(${FX_LIMITS.drawCapMaxMs} - 40, arrow.delay));
+        })(fxState.arrowItems[a]);
+      }
+
+      for (var u = 0; u < fxState.underlineItems.length; u += 1) {
+        (function (ulItem) {
+          var ownerDelay = getOwnerDelay(ulItem.ownerBlock);
+          var ulDelay = Math.min(
+            ownerDelay + ${FX_LIMITS.underlineDelayOffsetMs},
+            Math.max(0, ${FX_LIMITS.settleCapMs} - ulItem.dur)
+          );
+          fxScheduleTimer(function () {
+            ulItem.el.classList.add('fx-ul-in');
+          }, ulDelay);
+        })(fxState.underlineItems[u]);
+      }
+
+      for (var c = 0; c < fxState.countItems.length; c += 1) {
+        (function (cItem) {
+          var cDelay = Math.min(getOwnerDelay(cItem.ownerBlock), 200);
+          if (cDelay === 0) {
+            fxStartCount(cItem, false);
+          } else {
+            fxScheduleTimer(function () { fxStartCount(cItem, false); }, cDelay);
+          }
+        })(fxState.countItems[c]);
+      }
+
+      if (fxState.flowEl && !isNarrow && !fxState.isReadingState) {
+        fxScheduleTimer(function () {
+          fxStartFlow(isNarrow, false);
+        }, Math.min(260, lastBlockStart + 120));
+      }
+
+      if (fxState.explicitFocusEl) {
+        var focusOwner = fxFindOwnerBlock(fxState.explicitFocusEl, nodes);
+        var focusDelay = Math.min(220, getOwnerDelay(focusOwner) + 60);
+        fxScheduleTimer(function () {
+          fxApplySpotlight(fxState.explicitFocusEl, nodes, false);
+        }, focusDelay);
+      }
+
+      var blockSettle = fxCalcSettleMs(lastBlockStart, ${FX_LIMITS.blockEnterDurationMs});
+      var drawSettle = maxDrawEnd > 0 ? Math.min(${FX_LIMITS.settleCapMs}, maxDrawEnd + 40) : 0;
+      var settleMs = Math.min(${FX_LIMITS.settleCapMs}, Math.max(blockSettle, drawSettle));
+
       doneTimer = window.setTimeout(function () {
         var stuck = 0;
         nodes.forEach(function (node) {
+          node.classList.remove('fx-will-change');
+          node.style.willChange = '';
           var style = window.getComputedStyle(node);
           if (
             style.opacity === '0' ||
@@ -401,39 +586,120 @@ function buildRuntime(boardId: string, defaultTrigger = 'reveal-1'): string {
         if (stuck === nodes.length) {
           document.body.classList.add('is-active');
         }
+        fxClearAllWillChange();
+        if (fxState.explicitFocusEl) {
+          fxRelaxSpotlight(nodes, false);
+        }
         if (!hasVisibleContent()) {
           notify('board:error', { reason: '板书动画执行后仍无可见内容' });
           return;
         }
         scheduleFit();
-        notify('board:done', { triggerKey: triggerKey || 0 });
+        if (!fxState.doneEmitted) {
+          fxState.doneEmitted = true;
+          notify('board:done', { triggerKey: triggerKey || 0 });
+        }
       }, settleMs);
       scheduleFit();
     }
 
     function playStep(raw, triggerKey, highlightLines, revealCount, revealTotal) {
       hasPlayed = true;
+      fxState.isStepMode = true;
+      fxState.lastTriggerKey = triggerKey || 0;
+      var refs = ensureFitWrapper();
+      if (refs && refs.root && !fxState.initialized) {
+        autoFx(refs.root);
+      }
       applyHighlightLines(highlightLines);
-      var name = String(raw || 'reveal-1').replace(/[^A-Za-z0-9_-]/g, '');
-      if (!name) name = 'reveal-1';
-      var nodes = [];
-      try {
-        nodes = Array.prototype.slice.call(document.querySelectorAll('.' + name));
-      } catch (error) {}
+      var reduced = fxIsReducedMotion();
+      if (refs && refs.root && !fxState.underlinesMeasured) {
+        fxCollectUnderlines(refs.root, reduced);
+      }
+      var nodes = resolvePlayNodes(raw);
       if (!nodes.length) {
         revealAll();
+        fxSettleAllAccents();
         scheduleFit();
+        fxState.doneEmitted = true;
         notify('board:done', { triggerKey: triggerKey || 0 });
         return;
       }
+
+      fxState.stepNodes = nodes;
       var total = Math.max(1, Number(revealTotal) || nodes.length);
       var ratio = Math.min(1, Math.max(0, (Number(revealCount) || 1) / total));
       var targetCount = Math.min(nodes.length, Math.max(1, Math.ceil(nodes.length * ratio)));
+      var prevCount = fxState.stepRevealedCount;
+      fxState.stepRevealedCount = Math.max(prevCount, targetCount);
+
+      var revealedSlice = [];
       for (var i = 0; i < targetCount; i += 1) {
-        activate(nodes[i]);
-        reveal(nodes[i]);
+        var node = nodes[i];
+        activate(node);
+        node.classList.remove('fx-pre');
+        if (node.style) {
+          node.style.removeProperty('opacity');
+          node.style.removeProperty('transform');
+          node.style.removeProperty('transition');
+        }
+        if (i >= prevCount && !reduced) {
+          node.classList.add('fx-will-change', 'fx-in');
+          (function (n) {
+            fxScheduleTimer(function () {
+              n.classList.remove('fx-will-change');
+              n.style.willChange = '';
+              n.classList.add('fx-settled');
+            }, ${FX_LIMITS.blockEnterDurationMs} + 24);
+          })(node);
+        } else {
+          node.classList.remove('fx-will-change');
+          node.style.willChange = '';
+          node.classList.add('fx-settled');
+        }
+        revealedSlice.push(node);
       }
+
+      // 触发已揭晓节点内部的描边/下划线/数字滚动
+      for (var d = 0; d < fxState.drawItems.length; d += 1) {
+        var dItem = fxState.drawItems[d];
+        if (!dItem.ownerBlock || revealedSlice.indexOf(dItem.ownerBlock) !== -1) {
+          fxStartDraw(dItem, reduced);
+        }
+      }
+      for (var a = 0; a < fxState.arrowItems.length; a += 1) {
+        fxState.arrowItems[a].el.classList.remove('fx-arrow-pre');
+        fxState.arrowItems[a].el.classList.add('fx-arrow-in');
+      }
+      for (var u = 0; u < fxState.underlineItems.length; u += 1) {
+        var uItem = fxState.underlineItems[u];
+        if (!uItem.ownerBlock || revealedSlice.indexOf(uItem.ownerBlock) !== -1) {
+          uItem.el.classList.add(reduced ? 'fx-ul-static' : 'fx-ul-in');
+        }
+      }
+      for (var c = 0; c < fxState.countItems.length; c += 1) {
+        var cItem = fxState.countItems[c];
+        if (!cItem.ownerBlock || revealedSlice.indexOf(cItem.ownerBlock) !== -1) {
+          fxStartCount(cItem, reduced);
+        }
+      }
+
+      var focusTarget = revealedSlice[revealedSlice.length - 1];
+      for (var f = revealedSlice.length - 1; f >= Math.max(0, prevCount); f -= 1) {
+        if (fxHasToken(revealedSlice[f], 'focus')) {
+          focusTarget = revealedSlice[f];
+          break;
+        }
+      }
+      fxApplySpotlight(focusTarget, revealedSlice, reduced);
+
+      if (targetCount >= nodes.length) {
+        fxState.stepAllRevealed = true;
+        fxRelaxSpotlight(revealedSlice, reduced);
+      }
+
       scheduleFit();
+      fxState.doneEmitted = true;
       notify('board:done', { triggerKey: triggerKey || 0 });
     }
 
@@ -464,18 +730,32 @@ function buildRuntime(boardId: string, defaultTrigger = 'reveal-1'): string {
           play(DEFAULT_TRIGGER, 0, []);
         }
       }, 180);
+      // FX 层独立 850ms 兜底：无论父页面是否发送 board:play 或 TTS 是否挂起，900ms 前必全显并清理过渡
+      window.setTimeout(forceSettle, ${FX_LIMITS.forceSettleMs});
     }
 
-    if (document.readyState === 'complete' || document.readyState === 'interactive') {
+    function bootstrapBoard() {
+      fitToViewport();
+      var refs = ensureFitWrapper();
+      if (refs && refs.root) {
+        autoFx(refs.root);
+        if (!fxState.underlinesMeasured) {
+          window.requestAnimationFrame(function () {
+            if (!fxState.underlinesMeasured && refs && refs.root) {
+              fxCollectUnderlines(refs.root, fxIsReducedMotion());
+            }
+          });
+        }
+      }
       scheduleFit();
       notify('board:ready');
       scheduleAutoReveal();
+    }
+
+    if (document.readyState === 'complete' || document.readyState === 'interactive') {
+      bootstrapBoard();
     } else {
-      window.addEventListener('DOMContentLoaded', function () {
-        scheduleFit();
-        notify('board:ready');
-        scheduleAutoReveal();
-      });
+      window.addEventListener('DOMContentLoaded', bootstrapBoard);
     }
   })();
 `

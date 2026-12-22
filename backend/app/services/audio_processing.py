@@ -1622,7 +1622,7 @@ def _build_storyboard_prompt(
         '   - "speech_intro"：本分镜精炼口播（80 到 200 字），直接讲定义、公式、代码推导或易错点，禁止念章节标题，禁止重复「这个问题问得不错」，无 Markdown/LaTeX/括号；\n'
         '   - "beats"：【核心必填·关键字触发板书数组】把本分镜拆成 2 到 4 个干货节拍（口播说到某个词，对应干货板书瞬间写到黑板上），每条对象含：\n'
         '       · "speech_text"：该节拍口播原话（18 到 55 字纯口语，无 Markdown）；\n'
-        '       · "board_html"：极简干货板书 HTML 片段（只放定义/公式/核心代码，可用 <mark>、<code>、<strong>，严禁废话、严禁纯标题、严禁 <style>），例如 "<div class=\'board-item\'>指针 = <mark>内存地址</mark></div>"；\n'
+        '       · "board_html"：极简干货板书 HTML 片段（只放定义/公式/核心代码，可用 <mark>、<code>、<strong>，可选给元素加 data-fx="draw|flow|focus|underline|count"，严禁废话、严禁纯标题、严禁 <style>），例如 "<div class=\'board-item\'>指针 = <mark>内存地址</mark></div>"；\n'
         '       · "trigger_keywords"：2 到 4 个触发关键词或同义词数组（至少 1 个词必须在上面 speech_text 中原样出现！），例如 ["指针", "内存地址", "本质"]。同一分镜内不同 beat 的 trigger_keywords 必须互不重叠；\n'
         '       · "kind"：只能是 "concept"、"formula"、"code"、"warning"、"step" 之一；\n'
         '   - "ppt_page"：可选整数，对应 PPT「## 第 N 页」则填页码，否则填 null；\n'
@@ -2497,7 +2497,7 @@ def _build_remedial_prompt(
         f"你正在 1v1 直播讲授 {subject}。{scene}\n"
         "【极速极简重讲 + 关键字触发板书要求】\n"
         "1. 速度优先！总口播控制在 80 到 120 个汉字以内，拆成 3 到 4 个短句节拍。\n"
-        "2. 每条的 board_html 必须极简（大字、高亮 <mark>、<code>），绝不写 <style> 或长句；\n"
+        '2. 每条的 board_html 必须极简（大字、高亮 <mark>、<code>，可选给元素加 data-fx="draw|flow|focus|underline|count"），绝不写 <style> 或长句；\n'
         "3. 每条必须带 2 到 3 个在 speech_text 中真实出现的 trigger_keywords（且不同条之间关键词尽量不重复），"
         "确保老师说到哪句的词就触发哪块板书！\n"
         f"{retry_part}"
