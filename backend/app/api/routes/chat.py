@@ -3,10 +3,15 @@
 import json
 import logging
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 
+from app.api.routes.task import build_materials_context_text
+from app.database import get_db
+from app.models.task import Task
 from app.services.audio_processing import generate_remedial_segment
 from app.services.chat_service import (
     ask_teacher,
@@ -28,6 +33,7 @@ class ChatRequest(BaseModel):
     message: str
     subject: str = "通用课程"
     note_context: str | None = None
+    task_id: int | None = None
 
 
 class CompanionChatRequest(BaseModel):
@@ -37,6 +43,7 @@ class CompanionChatRequest(BaseModel):
     lecture_context: str | None = None
     history: list[dict[str, str]] | None = None
     escalate_enabled: bool = True
+    task_id: int | None = None
 
 
 class RemedialRequest(BaseModel):
@@ -45,6 +52,7 @@ class RemedialRequest(BaseModel):
     subject: str = "通用课程"
     lecture_context: str | None = None
     note_context: str | None = None
+    task_id: int | None = None
 
 
 class QuizRemedialRequest(BaseModel):
@@ -55,12 +63,46 @@ class QuizRemedialRequest(BaseModel):
     subject: str = "通用课程"
     lecture_context: str | None = None
     note_context: str | None = None
+    task_id: int | None = None
 
 
 class AskTeacherRequest(BaseModel):
     user_question: str
     context: str | None = None
     subject: str = "通用课程"
+    task_id: int | None = None
+
+
+def _merge_task_materials_context(
+    db: Session,
+    task_id: int | None,
+    base_context: str | None,
+) -> str | None:
+    """若请求携带有效 task_id，自动合入该课程持久化的补充课件与板书资料上下文。"""
+    base_clean = (base_context or "").strip()
+    if task_id is None or task_id <= 0:
+        return base_clean or None
+
+    row = db.execute(
+        select(Task.ppt_context, Task.image_context).where(Task.id == task_id)
+    ).first()
+    if row is None:
+        return base_clean or None
+
+    materials_text = build_materials_context_text(
+        row.ppt_context,
+        row.image_context,
+        max_chars=6000,
+    )
+    if not materials_text:
+        return base_clean or None
+
+    if materials_text[:80] in base_clean:
+        return base_clean or None
+
+    if not base_clean:
+        return materials_text
+    return f"{base_clean}\n\n## 课程补充课件与板书资料\n{materials_text}"
 
 
 class ExplainAgainRequest(BaseModel):
@@ -87,7 +129,10 @@ class TeacherCueRequest(BaseModel):
 
 
 @router.post("/chat")
-def chat(payload: ChatRequest) -> dict[str, str]:
+def chat(
+    payload: ChatRequest,
+    db: Session = Depends(get_db),
+) -> dict[str, str]:
     message = payload.message.strip()
     if not message:
         raise HTTPException(status_code=400, detail="消息内容不能为空")
@@ -98,11 +143,15 @@ def chat(payload: ChatRequest) -> dict[str, str]:
             detail="单条消息不能超过 2000 个字符",
         )
 
+    merged_note_context = _merge_task_materials_context(
+        db, payload.task_id, payload.note_context
+    )
+
     try:
         reply = chat_with_context(
             message=message,
             subject=payload.subject.strip() or "通用课程",
-            note_context=payload.note_context,
+            note_context=merged_note_context,
         )
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
@@ -117,7 +166,10 @@ def chat(payload: ChatRequest) -> dict[str, str]:
 
 
 @router.post("/companion_chat")
-def companion_chat_route(payload: CompanionChatRequest) -> dict[str, object]:
+def companion_chat_route(
+    payload: CompanionChatRequest,
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
     """左侧伴读小助手：回答基础问题，必要时替学生向主讲老师举手。"""
     message = payload.message.strip()
     if not message:
@@ -128,11 +180,15 @@ def companion_chat_route(payload: CompanionChatRequest) -> dict[str, object]:
             detail="单条消息不能超过 2000 个字符",
         )
 
+    merged_note_context = _merge_task_materials_context(
+        db, payload.task_id, payload.note_context
+    )
+
     try:
         result = companion_chat(
             message=message,
             subject=payload.subject.strip() or "通用课程",
-            note_context=payload.note_context,
+            note_context=merged_note_context,
             lecture_context=payload.lecture_context,
             history=payload.history,
             escalate_enabled=payload.escalate_enabled,
@@ -151,7 +207,10 @@ def companion_chat_route(payload: CompanionChatRequest) -> dict[str, object]:
 
 
 @router.post("/teacher_remedial")
-def teacher_remedial_route(payload: RemedialRequest) -> dict[str, object]:
+def teacher_remedial_route(
+    payload: RemedialRequest,
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
     """伴读举手后，主讲老师针对薄弱点重新生成一页动态板书与讲解。"""
     question = payload.question.strip()
     if not question:
@@ -162,13 +221,17 @@ def teacher_remedial_route(payload: RemedialRequest) -> dict[str, object]:
             detail="学生问题不能超过 2000 个字符",
         )
 
+    merged_note_context = (
+        _merge_task_materials_context(db, payload.task_id, payload.note_context) or ""
+    )
+
     try:
         segment = generate_remedial_segment(
             question=question,
             focus=payload.focus.strip(),
             subject=payload.subject.strip() or "通用课程",
             lecture_context=(payload.lecture_context or "").strip(),
-            note_context=(payload.note_context or "").strip(),
+            note_context=merged_note_context,
         )
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
@@ -183,7 +246,10 @@ def teacher_remedial_route(payload: RemedialRequest) -> dict[str, object]:
 
 
 @router.post("/quiz_remedial")
-def quiz_remedial_route(payload: QuizRemedialRequest) -> dict[str, object]:
+def quiz_remedial_route(
+    payload: QuizRemedialRequest,
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
     """学生答错随堂小测后，主讲老师用更耐心、更拆解的方式重讲。"""
     question = payload.question.strip()
     if not question:
@@ -205,6 +271,9 @@ def quiz_remedial_route(payload: QuizRemedialRequest) -> dict[str, object]:
         f"学生选择：{chosen or '未作答'}"
     )
     focus = f"错题拆解：{question[:60]}"
+    merged_note_context = (
+        _merge_task_materials_context(db, payload.task_id, payload.note_context) or ""
+    )
 
     try:
         segment = generate_remedial_segment(
@@ -212,7 +281,7 @@ def quiz_remedial_route(payload: QuizRemedialRequest) -> dict[str, object]:
             focus=focus,
             subject=payload.subject.strip() or "通用课程",
             lecture_context=(payload.lecture_context or "").strip(),
-            note_context=(payload.note_context or "").strip(),
+            note_context=merged_note_context,
             source="quiz",
         )
     except RuntimeError as exc:
@@ -228,7 +297,10 @@ def quiz_remedial_route(payload: QuizRemedialRequest) -> dict[str, object]:
 
 
 @router.post("/ask_teacher")
-def ask_teacher_route(payload: AskTeacherRequest) -> dict[str, str]:
+def ask_teacher_route(
+    payload: AskTeacherRequest,
+    db: Session = Depends(get_db),
+) -> dict[str, str]:
     """直播间举手打断：识别意图并生成简短语音回答。"""
     question = payload.user_question.strip()
     if not question:
@@ -240,10 +312,14 @@ def ask_teacher_route(payload: AskTeacherRequest) -> dict[str, str]:
             detail="单次提问不能超过 1000 个字符",
         )
 
+    merged_context = (
+        _merge_task_materials_context(db, payload.task_id, payload.context) or ""
+    )
+
     try:
         result = ask_teacher(
             user_question=question,
-            context=(payload.context or "").strip(),
+            context=merged_context,
             subject=payload.subject.strip() or "通用课程",
         )
     except RuntimeError as exc:

@@ -3188,3 +3188,51 @@ def process_audio_task(task_id: int) -> None:
         clear_task_cancelled(task_id)
 
     print(f"[TASK {task_id}] 处理结束，状态={status}")
+
+
+def reorganize_course_with_materials(
+    *,
+    task_id: int,
+    subject: str,
+    transcribed_text: str,
+    existing_result: str,
+    ppt_context: str,
+    image_context: str,
+) -> tuple[str, list[dict[str, object]]]:
+    """在不重新转写录音的前提下，结合已有逐字稿与全部累计课件/板书重新生成讲义与动态分页板书。
+
+    若笔记或分镜任一阶段生成失败则直接抛出异常，由调用方原子回滚并保留原课程数据。
+    """
+    source_transcript = (transcribed_text or "").strip() or (existing_result or "").strip()
+    if not source_transcript and not (ppt_context or "").strip() and not (image_context or "").strip():
+        raise RuntimeError("课程缺少可用的逐字稿或补充资料，无法融合更新板书")
+
+    normalized_subject = (subject or "").strip() or DEFAULT_SUBJECT
+    effective_transcript = source_transcript or "（本课程无录音逐字稿，请依据课件与板书资料编排讲义与板书）"
+
+    new_result = _call_llm(
+        effective_transcript,
+        normalized_subject,
+        ppt_context or "",
+        image_context or "",
+    )
+    if not (new_result or "").strip():
+        raise RuntimeError("融合更新讲义返回为空")
+
+    weak_points = _load_recent_weak_points(
+        normalized_subject,
+        exclude_task_id=task_id,
+    )
+    new_storyboard = _generate_storyboard(
+        normalized_subject,
+        ppt_context or "",
+        effective_transcript,
+        new_result,
+        weak_points=weak_points,
+        image_context=image_context or "",
+    )
+    if not new_storyboard:
+        raise RuntimeError("融合更新板书分镜返回为空")
+
+    return new_result, new_storyboard
+

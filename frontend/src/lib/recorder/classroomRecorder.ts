@@ -36,6 +36,8 @@ export const SILENCE_RMS = 0.008
 export const SILENCE_WARN_MS = 60000
 /** 切回前台或录制中音轨进入 muted 态后的恢复宽限期（毫秒），超时才判定系统真实中断 */
 export const TRACK_MUTED_TIMEOUT_MS = 2500
+/** 录音中途拉起系统相册/相机返回后的音轨恢复宽限期（毫秒），防止焦点短暂切换误杀录音 */
+export const PICKER_MUTED_GRACE_MS = 6500
 
 const LOW_STORAGE_BYTES = 300 * 1024 * 1024
 const TICK_INTERVAL_MS = 250
@@ -213,6 +215,9 @@ export class ClassroomRecorderEngine {
   private mutedCheckTimer: number | null = null
   private listenersAttached = false
   private hiddenAt: number | null = null
+  private externalPickerActive = false
+  private externalPickerGuardUntil = 0
+  private pickerFocusListenerAttached = false
   private softLimitWarned = false
   private hardLimitTriggered = false
   private silentSinceMs: number | null = null
@@ -631,6 +636,70 @@ export class ClassroomRecorderEngine {
     }, HEARTBEAT_MS)
   }
 
+  /**
+   * 录音中途打开系统相册/相机/文件选择器前调用：
+   * - 原生安卓模式下保持 ForegroundService 无中断继续录音；
+   * - Web/PWA 模式下先刷盘当前分片，并在返回前台时给予更宽容的音频焦点恢复宽限期，防止误判中断。
+   */
+  beginExternalPicker(): void {
+    if (this.disposed) return
+    this.externalPickerActive = true
+    this.externalPickerGuardUntil = Date.now() + 60_000
+    this.clearMutedGraceCheck()
+
+    if (!this.nativeMode && (this.state === 'recording' || this.state === 'paused')) {
+      this.flushCurrentSlice()
+    }
+
+    if (typeof window !== 'undefined' && !this.pickerFocusListenerAttached) {
+      this.pickerFocusListenerAttached = true
+      window.addEventListener('focus', this.handlePickerWindowFocus)
+    }
+  }
+
+  /** 文件选择器返回（选中文件或取消）后调用，收窄宽限期并立即恢复监控/原生状态同步。 */
+  endExternalPicker(): void {
+    if (this.disposed) return
+    this.detachPickerFocusListener()
+    this.externalPickerActive = false
+    this.externalPickerGuardUntil = Date.now() + PICKER_MUTED_GRACE_MS
+
+    if (this.nativeMode) {
+      void this.syncNativeStatus()
+      return
+    }
+    if (this.state === 'recording') {
+      this.resumeAudioContextIfNeeded()
+      if (this.wakeLockWanted) {
+        void this.requestWakeLock()
+      }
+    }
+  }
+
+  private isInPickerGrace(): boolean {
+    return this.externalPickerActive || Date.now() < this.externalPickerGuardUntil
+  }
+
+  private readonly handlePickerWindowFocus = (): void => {
+    this.detachPickerFocusListener()
+    if (this.disposed) return
+    if (this.externalPickerActive) {
+      this.externalPickerActive = false
+      this.externalPickerGuardUntil = Date.now() + PICKER_MUTED_GRACE_MS
+    }
+    if (this.nativeMode) {
+      void this.syncNativeStatus()
+    }
+  }
+
+  private detachPickerFocusListener(): void {
+    if (!this.pickerFocusListenerAttached) return
+    this.pickerFocusListenerAttached = false
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('focus', this.handlePickerWindowFocus)
+    }
+  }
+
   private clearMutedGraceCheck(): void {
     if (this.mutedCheckTimer !== null) {
       window.clearTimeout(this.mutedCheckTimer)
@@ -638,10 +707,14 @@ export class ClassroomRecorderEngine {
     }
   }
 
-  private scheduleMutedGraceCheck(): void {
+  private scheduleMutedGraceCheck(timeoutMs?: number): void {
     if (this.disposed || this.mutedCheckTimer !== null) return
     if (this.state !== 'recording' && this.state !== 'paused') return
     if (document.visibilityState === 'hidden') return
+
+    const graceMs =
+      timeoutMs ??
+      (this.isInPickerGrace() ? PICKER_MUTED_GRACE_MS : TRACK_MUTED_TIMEOUT_MS)
 
     this.mutedCheckTimer = window.setTimeout(() => {
       this.mutedCheckTimer = null
@@ -662,7 +735,7 @@ export class ClassroomRecorderEngine {
         return
       }
       this.handleInterruption()
-    }, TRACK_MUTED_TIMEOUT_MS)
+    }, graceMs)
   }
 
   private stopTimers(): void {
@@ -912,6 +985,11 @@ export class ClassroomRecorderEngine {
       return
     }
 
+    if (document.visibilityState === 'visible' && this.externalPickerActive) {
+      this.externalPickerActive = false
+      this.externalPickerGuardUntil = Date.now() + PICKER_MUTED_GRACE_MS
+    }
+
     if (this.state === 'recording' || this.state === 'paused') {
       const tracks = this.stream?.getAudioTracks() ?? []
       const health = evaluateForegroundStreamHealth(
@@ -996,6 +1074,9 @@ export class ClassroomRecorderEngine {
   }
 
   private detachLifecycleListeners(): void {
+    this.detachPickerFocusListener()
+    this.externalPickerActive = false
+    this.externalPickerGuardUntil = 0
     if (!this.listenersAttached) return
     this.listenersAttached = false
     document.removeEventListener('visibilitychange', this.handleVisibilityChange)
@@ -1065,9 +1146,11 @@ export class ClassroomRecorderEngine {
     this.stopTimers()
 
     const durLabel = formatInterruptDuration(interruptedMs)
-    const message = durLabel
-      ? `录音在后台被系统中断${durLabel}，点「继续录制」接着录`
-      : '录音在后台被系统中断，点「继续录制」接着录'
+    const message = this.isInPickerGrace()
+      ? '打开相册或相机时系统暂停了麦克风，前面录音已安全保存，点「继续录制」接着录'
+      : durLabel
+        ? `录音在后台被系统中断${durLabel}，点「继续录制」接着录`
+        : '录音在后台被系统中断，点「继续录制」接着录'
 
     this.state = 'interrupted'
     this.warning = { code: 'interrupted', message }
@@ -1263,6 +1346,7 @@ export class ClassroomRecorderEngine {
         track.onmute = () => {
           if (
             !this.disposed &&
+            !this.externalPickerActive &&
             document.visibilityState !== 'hidden' &&
             (this.state === 'recording' || this.state === 'paused')
           ) {

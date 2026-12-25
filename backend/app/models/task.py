@@ -29,6 +29,7 @@ class Task(Base):
     )
     ppt_context: Mapped[str | None] = mapped_column(Text, nullable=True)
     image_context: Mapped[str | None] = mapped_column(Text, nullable=True)
+    materials_meta: Mapped[str | None] = mapped_column(Text, nullable=True)
     transcribed_text: Mapped[str | None] = mapped_column(Text, nullable=True)
     asr_chunks: Mapped[str | None] = mapped_column(Text, nullable=True)
     storyboard: Mapped[str | None] = mapped_column(Text, nullable=True)

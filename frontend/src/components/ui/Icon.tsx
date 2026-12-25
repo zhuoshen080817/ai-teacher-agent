@@ -20,6 +20,7 @@ export type IconName =
   | 'upload'
   | 'file'
   | 'image'
+  | 'camera'
   | 'close'
   | 'alert'
   | 'refresh'
@@ -142,6 +143,13 @@ export function Icon({ name, className = '', ...rest }: IconProps) {
             <rect x="3.5" y="4.5" width="17" height="15" rx="2" />
             <circle cx="8.5" cy="9.5" r="1.25" />
             <path strokeLinecap="round" strokeLinejoin="round" d="m5.5 17 4.25-4.25a1.5 1.5 0 0 1 2.12 0L14.5 15.5l1.75-1.75a1.5 1.5 0 0 1 2.12 0L20.5 16" />
+          </>
+        )
+      case 'camera':
+        return (
+          <>
+            <path strokeLinecap="round" strokeLinejoin="round" d="M4.5 8.5h2.25l1.5-2.25h7.5l1.5 2.25h2.25a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18v-8a1.5 1.5 0 0 1 1.5-1.5Z" />
+            <circle cx="12" cy="13.5" r="3.25" />
           </>
         )
       case 'close':

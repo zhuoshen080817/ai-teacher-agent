@@ -1,6 +1,7 @@
 import { memo, useEffect, useRef, useState } from 'react'
 import { Icon, IconButton, Kbd } from '../../components/ui'
 import {
+  prefetchCourseMaterials,
   prefetchExamCenter,
   prefetchFavorites,
   prefetchMindmap,
@@ -27,6 +28,9 @@ export interface TopBarProps {
   notesDrawerOpen?: boolean
   onOpenMindmap?: () => void
   canOpenMindmap?: boolean
+  onOpenMaterials?: () => void
+  canOpenMaterials?: boolean
+  materialsCount?: number
   isFocusDimmed?: boolean
   authRequired?: boolean
   onLock?: () => void
@@ -73,6 +77,9 @@ function TopBar({
   notesDrawerOpen = false,
   onOpenMindmap,
   canOpenMindmap = false,
+  onOpenMaterials,
+  canOpenMaterials = false,
+  materialsCount = 0,
   isFocusDimmed = false,
   authRequired = false,
   onLock,
@@ -189,15 +196,50 @@ function TopBar({
             />
           </div>
         ) : (
-          <IconButton
-            icon="notes"
-            label="复习笔记"
-            tooltip="复习笔记"
-            active={notesDrawerOpen}
-            onMouseEnter={prefetchNotesDrawer}
-            onFocus={prefetchNotesDrawer}
-            onClick={() => onToggleNotesDrawer?.()}
-          />
+          <>
+            {canOpenMaterials && onOpenMaterials && (
+              <>
+                <button
+                  type="button"
+                  data-testid="open-course-materials-btn"
+                  aria-label="补充课件/图片"
+                  title="补充课件 PPT/PDF 或板书图片"
+                  onMouseEnter={prefetchCourseMaterials}
+                  onFocus={prefetchCourseMaterials}
+                  onClick={onOpenMaterials}
+                  className="hidden min-h-touch min-w-touch shrink-0 cursor-pointer items-center gap-1.5 rounded-sm border border-line-subtle bg-surface-2 px-3 text-meta font-medium text-fg-2 transition-colors hover:border-line hover:bg-surface-3 hover:text-fg-1 active:bg-surface-3 focus-visible:outline-2 focus-visible:outline-accent/60 focus-visible:outline-offset-2 lg:inline-flex"
+                >
+                  <Icon name="image" className="h-3.5 w-3.5 text-accent" />
+                  <span>补充课件/图片</span>
+                  {materialsCount > 0 && (
+                    <span className="rounded-xs bg-accent-soft px-1.5 py-0.5 text-meta tabular-nums text-accent">
+                      {materialsCount}
+                    </span>
+                  )}
+                </button>
+                <div className="lg:hidden">
+                  <IconButton
+                    icon="image"
+                    label="补充课件/图片"
+                    data-testid="open-course-materials-btn-mobile"
+                    active={materialsCount > 0}
+                    onMouseEnter={prefetchCourseMaterials}
+                    onFocus={prefetchCourseMaterials}
+                    onClick={onOpenMaterials}
+                  />
+                </div>
+              </>
+            )}
+            <IconButton
+              icon="notes"
+              label="复习笔记"
+              tooltip="复习笔记"
+              active={notesDrawerOpen}
+              onMouseEnter={prefetchNotesDrawer}
+              onFocus={prefetchNotesDrawer}
+              onClick={() => onToggleNotesDrawer?.()}
+            />
+          </>
         )}
 
         <div className="hidden lg:contents">
@@ -318,6 +360,30 @@ function TopBar({
 
                 <div className="my-1 h-px bg-line-subtle" />
               </div>
+
+              {phase === 'completed' && canOpenMaterials && onOpenMaterials && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onMouseEnter={prefetchCourseMaterials}
+                  onFocus={prefetchCourseMaterials}
+                  onClick={() => {
+                    setMoreOpen(false)
+                    onOpenMaterials()
+                  }}
+                  className={`${MENU_ITEM_CLS} text-fg-1`}
+                >
+                  <span className="flex items-center gap-2">
+                    <Icon name="image" className="text-accent" />
+                    补充课件/图片
+                  </span>
+                  {materialsCount > 0 && (
+                    <span className="text-meta tabular-nums text-fg-3">
+                      {materialsCount}
+                    </span>
+                  )}
+                </button>
+              )}
 
               {phase === 'completed' && (
                 <button

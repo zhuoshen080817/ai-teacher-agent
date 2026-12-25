@@ -1,6 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import { Button, Icon } from '../../components/ui'
 import {
+  COURSEWARE_ACCEPT,
+  IMAGE_ACCEPT,
+  consumeFileInputChange,
+  type SelectedImageItem,
+} from '../../lib/courseMaterials'
+import {
   BLACKOUT_POST_UNLOCK_GUARD_MS,
   shouldAutoExitBlackout,
 } from '../../lib/recorder/blackoutLogic'
@@ -20,6 +26,11 @@ export interface ClassroomRecorderProps {
   resumeSession: RecordingSession | null
   pptName: string | null
   imageCount: number
+  selectedImages?: readonly SelectedImageItem[]
+  onSelectPpt?: (file: File | null) => string | null
+  onRemovePpt?: () => void
+  onSelectImages?: (files: File[]) => string | null
+  onRemoveImage?: (key: string) => void
   onClose(): void
   onFinish(files: File[], sessionId: string): void
 }
@@ -67,6 +78,11 @@ export default function ClassroomRecorder({
   resumeSession,
   pptName,
   imageCount,
+  selectedImages = [],
+  onSelectPpt,
+  onRemovePpt,
+  onSelectImages,
+  onRemoveImage,
   onClose,
   onFinish,
 }: ClassroomRecorderProps) {
@@ -100,6 +116,7 @@ export default function ClassroomRecorder({
   const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false)
   const [finishing, setFinishing] = useState(false)
   const [blackoutActive, setBlackoutActive] = useState(false)
+  const [attachError, setAttachError] = useState<string | null>(null)
 
   const effectiveBlackout =
     blackoutActive && !shouldAutoExitBlackout(snapshot.state, finishing)
@@ -352,6 +369,31 @@ export default function ClassroomRecorder({
     }, 0)
   }
 
+  const handleRecorderPptChange = (
+    event: React.ChangeEvent<HTMLInputElement>,
+  ) => {
+    engineRef.current?.endExternalPicker()
+    const files = consumeFileInputChange(event.target)
+    if (!files.length) return
+    const err = onSelectPpt?.(files[0]) ?? null
+    setAttachError(err)
+  }
+
+  const handleRecorderImagesChange = (
+    event: React.ChangeEvent<HTMLInputElement>,
+  ) => {
+    engineRef.current?.endExternalPicker()
+    const files = consumeFileInputChange(event.target)
+    if (!files.length) return
+    const err = onSelectImages?.(files) ?? null
+    setAttachError(err)
+  }
+
+  const handleOpenExternalPicker = () => {
+    setAttachError(null)
+    engineRef.current?.beginExternalPicker()
+  }
+
   const statusText = isRecording
     ? '录制中'
     : isPaused
@@ -507,7 +549,8 @@ export default function ClassroomRecorder({
           </div>
         ) : (
           <>
-            <div className="flex flex-1 flex-col items-center justify-center px-6 lg:px-0 lg:py-6">
+            <div className="dark-scroll flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-6 py-2 lg:px-0 lg:py-6">
+              <div className="my-auto flex w-full flex-col items-center">
               {isRequesting ? (
                 <div className="flex flex-col items-center justify-center py-2">
                   <RecorderBreathingDots label="正在请求麦克风" />
@@ -572,24 +615,144 @@ export default function ClassroomRecorder({
                 </div>
               )}
 
-              <div className="mt-6 grid w-full grid-cols-2 gap-2">
-                <label
-                  htmlFor="ppt-upload"
-                  className="flex min-h-touch cursor-pointer items-center justify-center gap-2 truncate rounded-sm bg-surface-2 px-3 text-ui text-fg-2 transition-colors hover:bg-surface-3 active:bg-surface-3"
-                >
-                  <span className="truncate">
-                    {pptName ? pptName : '＋ 课件 PPT/PDF'}
-                  </span>
-                </label>
+              <div className="mt-6 w-full space-y-2.5">
+                {/* 专属永不卸载的文件选择 input：sr-only 而非 display:none，保障 Web / PWA / Android WebView 稳定唤起 */}
+                <input
+                  id="recorder-ppt-upload"
+                  data-testid="recorder-ppt-input"
+                  type="file"
+                  accept={COURSEWARE_ACCEPT}
+                  className="sr-only"
+                  onClick={handleOpenExternalPicker}
+                  onChange={handleRecorderPptChange}
+                />
+                <input
+                  id="recorder-image-upload"
+                  data-testid="recorder-image-input"
+                  type="file"
+                  multiple
+                  accept={IMAGE_ACCEPT}
+                  className="sr-only"
+                  onClick={handleOpenExternalPicker}
+                  onChange={handleRecorderImagesChange}
+                />
+                <input
+                  id="recorder-camera-upload"
+                  data-testid="recorder-camera-input"
+                  type="file"
+                  accept={IMAGE_ACCEPT}
+                  capture="environment"
+                  className="sr-only"
+                  onClick={handleOpenExternalPicker}
+                  onChange={handleRecorderImagesChange}
+                />
 
-                <label
-                  htmlFor="image-upload"
-                  className="flex min-h-touch cursor-pointer items-center justify-center gap-2 truncate rounded-sm bg-surface-2 px-3 text-ui text-fg-2 transition-colors hover:bg-surface-3 active:bg-surface-3"
-                >
-                  <span className="truncate">
-                    {imageCount > 0 ? `已选 ${imageCount} 张` : '＋ 板书图片'}
-                  </span>
-                </label>
+                <div className="flex items-stretch gap-2">
+                  <label
+                    htmlFor="recorder-ppt-upload"
+                    data-testid="recorder-ppt-trigger"
+                    className="flex min-h-touch min-w-0 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-sm bg-surface-2 px-3 text-ui text-fg-2 transition-colors hover:bg-surface-3 hover:text-fg-1 active:bg-surface-3"
+                  >
+                    <Icon name="file" className="h-4 w-4 shrink-0" />
+                    <span className="truncate">
+                      {pptName ? pptName : '＋ 课件 PPT/PDF'}
+                    </span>
+                  </label>
+
+                  <label
+                    htmlFor="recorder-image-upload"
+                    data-testid="recorder-image-trigger"
+                    className="flex min-h-touch min-w-0 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-sm bg-surface-2 px-3 text-ui text-fg-2 transition-colors hover:bg-surface-3 hover:text-fg-1 active:bg-surface-3"
+                  >
+                    <Icon name="image" className="h-4 w-4 shrink-0" />
+                    <span className="truncate">
+                      {imageCount > 0 ? `已选 ${imageCount} 张` : '＋ 板书图片'}
+                    </span>
+                  </label>
+
+                  <label
+                    htmlFor="recorder-camera-upload"
+                    data-testid="recorder-camera-trigger"
+                    aria-label="拍照补充板书"
+                    title="直接拍黑板"
+                    className="flex min-h-touch min-w-touch shrink-0 cursor-pointer items-center justify-center rounded-sm bg-surface-2 px-2.5 text-fg-2 transition-colors hover:bg-surface-3 hover:text-fg-1 active:bg-surface-3"
+                  >
+                    <Icon name="camera" className="h-4 w-4" />
+                  </label>
+                </div>
+
+                {attachError && (
+                  <div
+                    role="alert"
+                    data-testid="recorder-attach-error"
+                    className="rounded-sm bg-danger-soft px-3 py-2 text-center text-meta text-danger"
+                  >
+                    {attachError}
+                  </div>
+                )}
+
+                {pptName && (
+                  <div
+                    data-testid="recorder-ppt-chip"
+                    className="flex items-center justify-between gap-2 rounded-sm border border-line-subtle bg-surface-2 px-3 py-1.5 text-meta text-fg-2"
+                  >
+                    <span className="truncate">课件：{pptName}</span>
+                    {onRemovePpt && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAttachError(null)
+                          onRemovePpt()
+                        }}
+                        aria-label={`移除课件 ${pptName}`}
+                        className="inline-flex min-h-touch min-w-touch shrink-0 cursor-pointer items-center justify-center rounded-xs px-2 text-meta text-fg-3 transition-colors hover:text-danger lg:min-h-0 lg:min-w-0 lg:px-1"
+                      >
+                        移除
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {selectedImages.length > 0 && (
+                  <div
+                    data-testid="recorder-image-strip"
+                    className="rounded-sm border border-line-subtle bg-surface-2 p-2"
+                  >
+                    <div className="mb-1.5 flex items-center justify-between text-meta text-fg-3">
+                      <span>已附加板书 {selectedImages.length} 张</span>
+                      <span>录完自动一并解析</span>
+                    </div>
+                    <div className="dark-scroll flex gap-2 overflow-x-auto pb-0.5">
+                      {selectedImages.map((item) => (
+                        <div
+                          key={item.key}
+                          className="relative h-14 w-14 shrink-0 overflow-hidden rounded-xs border border-line-subtle bg-surface-1"
+                          title={item.file.name}
+                        >
+                          <img
+                            src={item.url}
+                            alt={item.file.name}
+                            className="h-full w-full object-cover"
+                          />
+                          {onRemoveImage && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setAttachError(null)
+                                onRemoveImage(item.key)
+                              }}
+                              aria-label={`移除图片 ${item.file.name}`}
+                              className="absolute right-0.5 top-0.5 flex h-5 w-5 cursor-pointer items-center justify-center rounded-full bg-surface-1/90 text-meta text-fg-1 transition-colors hover:bg-danger hover:text-on-accent"
+                            >
+                              ×
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
               </div>
             </div>
 

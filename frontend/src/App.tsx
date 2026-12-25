@@ -31,6 +31,7 @@ import type {
 import MarkdownView from './components/MarkdownView'
 import {
   loadClassroomRecorder,
+  loadCourseMaterials,
   loadExamCenter,
   loadFavoriteConfirm,
   loadFavorites,
@@ -45,6 +46,20 @@ import {
   prefetchMindmap,
   prefetchStage,
 } from './lib/lazyModules'
+import {
+  COURSEWARE_ACCEPT,
+  IMAGE_ACCEPT,
+  MAX_IMAGE_COUNT,
+  consumeFileInputChange,
+  isSupportedCoursewareName,
+  mergeSelectedImages,
+  removeSelectedImageByKey,
+  validateCoursewareFile,
+  type CourseMaterialItem,
+  type CourseMaterialsResponse,
+  type CourseMaterialsSummary,
+  type SelectedImageItem,
+} from './lib/courseMaterials'
 import type { RecordingSession } from './lib/recorder/recordingStore'
 import { useStableCallback } from './lib/useStableCallback'
 
@@ -54,6 +69,7 @@ const FavoriteConfirmModal = lazy(loadFavoriteConfirm)
 const FavoritesModal = lazy(loadFavorites)
 const MindmapModal = lazy(loadMindmap)
 const ExamCenterModal = lazy(loadExamCenter)
+const CourseMaterialsModal = lazy(loadCourseMaterials)
 const ClassroomRecorder = lazy(loadClassroomRecorder)
 const RecoveryBanner = lazy(loadRecoveryBanner)
 import { audioBus } from './lib/audioBus'
@@ -145,15 +161,9 @@ const ALLOWED_AUDIO_EXTENSIONS = [
   'ape',
   'm4b',
 ]
-const ALLOWED_COURSEWARE_EXTENSIONS = ['pptx', 'pdf']
-const ALLOWED_IMAGE_EXTENSIONS = ['jpg', 'jpeg', 'png', 'webp', 'bmp', 'gif']
-
 function isSupportedCourseware(filename: string): boolean {
-  const ext = filename.split('.').pop()?.toLowerCase() ?? ''
-  return ALLOWED_COURSEWARE_EXTENSIONS.includes(ext)
+  return isSupportedCoursewareName(filename)
 }
-const MAX_IMAGE_SIZE = 20 * 1024 * 1024
-const MAX_IMAGE_COUNT = 12
 const POLL_INTERVAL = 2000
 const RECOGNITION_TIMEOUT = 18000
 
@@ -170,11 +180,7 @@ interface ChatMessage {
   content: string
 }
 
-interface SelectedImage {
-  key: string
-  file: File
-  url: string
-}
+type SelectedImage = SelectedImageItem
 
 interface StoryboardStep {
   board_highlight: string
@@ -326,6 +332,9 @@ interface TaskDetail {
   storyboard?: StoryboardSegment[]
   mindmap_data?: string | null
   mindmap_status?: string
+  materials?: CourseMaterialItem[]
+  materials_summary?: CourseMaterialsSummary | null
+  materials_context?: string
   created_at?: string
   detail?: string
 }
@@ -968,6 +977,11 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
     title: string
   }>({ open: false, taskId: null, title: '' })
   const [examCenterOpen, setExamCenterOpen] = useState(false)
+  const [materialsModalOpen, setMaterialsModalOpen] = useState(false)
+  const [courseMaterials, setCourseMaterials] = useState<CourseMaterialItem[]>([])
+  const [materialsSummary, setMaterialsSummary] =
+    useState<CourseMaterialsSummary | null>(null)
+  const [materialsContext, setMaterialsContext] = useState('')
   const [examCenterTab, setExamCenterTab] = useState<
     'create' | 'mistakes' | 'analysis' | 'exams'
   >('create')
@@ -1313,6 +1327,7 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
   const favoriteConfirmOpenRef = useRef(favoriteConfirmTarget !== null)
   const mindmapOpenRef = useRef(mindmapModal.open)
   const examCenterOpenRef = useRef(examCenterOpen)
+  const materialsModalOpenRef = useRef(materialsModalOpen)
   const recorderOpenRef = useRef(recorderOpen)
 
   useEffect(() => {
@@ -1340,6 +1355,7 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
         favoriteConfirmOpenRef.current ||
         mindmapOpenRef.current ||
         examCenterOpenRef.current ||
+        materialsModalOpenRef.current ||
         recorderOpenRef.current ||
         hasVisibleModalDialog()
       ) {
@@ -1517,6 +1533,9 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
             setSubject(data.subject.trim())
           }
           setCourseName(data.course_name?.trim() || '')
+          setCourseMaterials(Array.isArray(data.materials) ? data.materials : [])
+          setMaterialsSummary(data.materials_summary ?? null)
+          setMaterialsContext(data.materials_context ?? '')
           const segments = normalizeStoryboard(data.storyboard)
           setStoryboard(
             segments.length > 0
@@ -2120,7 +2139,8 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
           focus,
           subject: subject.trim() || '通用课程',
           lecture_context: buildLectureContext(),
-          note_context: result || null,
+          note_context: buildNoteContextWithMaterials(),
+          task_id: taskId && taskId > 0 ? taskId : null,
         }),
       })
 
@@ -2965,6 +2985,50 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
     })
   }
 
+  function buildNoteContextWithMaterials(): string | null {
+    const baseNote = result.trim()
+    const extra = materialsContext.trim()
+    if (!baseNote && !extra) return null
+    if (!extra) return baseNote
+    if (!baseNote) return extra
+    return `${baseNote}\n\n## 课程补充课件与板书资料\n${extra}`
+  }
+
+  function applyCourseMaterialsUpdate(payload: CourseMaterialsResponse) {
+    setCourseMaterials(Array.isArray(payload.materials) ? payload.materials : [])
+    setMaterialsSummary(payload.materials_summary ?? null)
+    setMaterialsContext(payload.materials_context ?? '')
+
+    if (payload.reorganized) {
+      const nextResult =
+        typeof payload.result === 'string' ? payload.result : result
+      const nextSegments = normalizeStoryboard(payload.storyboard)
+      setResult(nextResult)
+      if (nextSegments.length > 0) {
+        setStoryboard(nextSegments)
+        resetLiveSession(0)
+      }
+      appendMessage(
+        'assistant',
+        '已结合补充课件与板书图片更新本课讲义和动态板书，随时可重新点击「开始上课」体验新版讲解。',
+        'system',
+      )
+    } else {
+      appendMessage(
+        'assistant',
+        '已将补充课件/板书图片写入本课资料，现在可以直接在伴读区提问、举手答疑或去题库出题。',
+        'system',
+      )
+    }
+    showToast(
+      payload.message ||
+        (payload.reorganized
+          ? '已融合更新课程讲义与板书'
+          : '已补充进本课资料，立即可用于提问与出题'),
+    )
+    void loadHistory()
+  }
+
   async function requestTeacherAnswer(question: string, context: string) {
     const response = await apiFetch(`${API_BASE_URL}/api/ask_teacher`, {
       method: 'POST',
@@ -2975,6 +3039,7 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
         user_question: question,
         context,
         subject: subject.trim() || '通用课程',
+        task_id: taskId && taskId > 0 ? taskId : null,
       }),
     })
 
@@ -3225,6 +3290,7 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
     favoriteConfirmOpenRef.current = favoriteConfirmTarget !== null
     mindmapOpenRef.current = mindmapModal.open
     examCenterOpenRef.current = examCenterOpen
+    materialsModalOpenRef.current = materialsModalOpen
     recorderOpenRef.current = recorderOpen
   })
 
@@ -3645,73 +3711,45 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
 
   function handleImageFiles(
     fileList: FileList | File[] | null | undefined,
-  ) {
-    if (!fileList || phase === 'uploading') return
+    options?: { silentPhaseError?: boolean; allowSameName?: boolean },
+  ): string | null {
+    if (!fileList || phase === 'uploading') return null
 
-    const incoming = Array.from(fileList)
-    if (!incoming.length) return
-
-    if (selectedImages.length + incoming.length > MAX_IMAGE_COUNT) {
-      setPhase('error')
-      setUploadMessage(
-        `一次最多上传 ${MAX_IMAGE_COUNT} 张图片，请分批补充`,
-      )
-      return
-    }
-
-    const invalid = incoming.find((file) => {
-      const extension = file.name.split('.').pop()?.toLowerCase() ?? ''
-      return (
-        !ALLOWED_IMAGE_EXTENSIONS.includes(extension) ||
-        file.size > MAX_IMAGE_SIZE
-      )
+    const merged = mergeSelectedImages(selectedImages, fileList, {
+      maxCount: MAX_IMAGE_COUNT,
+      allowSameName: options?.allowSameName ?? true,
     })
 
-    if (invalid) {
-      setPhase('error')
-      setUploadMessage(
-        invalid.size > MAX_IMAGE_SIZE
-          ? `图片「${invalid.name}」大小不能超过 20MB`
-          : `图片「${invalid.name}」格式不支持，请使用 JPG、PNG、WEBP 等常见格式`,
-      )
-      return
+    if (merged.error) {
+      if (!options?.silentPhaseError) {
+        setPhase('error')
+        setUploadMessage(merged.error)
+      }
+      return merged.error
     }
 
-    const keys = new Set(
-      selectedImages.map((item) => `${item.file.name}::${item.file.size}`),
-    )
-    const nextItems: SelectedImage[] = []
-    for (const file of incoming) {
-      const key = `${file.name}::${file.size}`
-      if (keys.has(key)) continue
-      keys.add(key)
-      const url = URL.createObjectURL(file)
-      imageUrlsRef.current.push(url)
-      nextItems.push({
-        key: `${key}::${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        file,
-        url,
-      })
+    if (merged.added.length === 0) return null
+    for (const item of merged.added) {
+      if (item.url) imageUrlsRef.current.push(item.url)
     }
-
-    if (nextItems.length === 0) return
-    setSelectedImages((previous) => [...previous, ...nextItems])
-    setPhase('idle')
-    setUploadMessage('')
+    setSelectedImages(merged.items)
+    if (!options?.silentPhaseError) {
+      setPhase('idle')
+      setUploadMessage('')
+    }
     setUploadStage(null)
     setUploadProgress(null)
+    return null
   }
 
   function removeImage(key: string) {
-    const target = selectedImages.find((item) => item.key === key)
-    if (target) {
-      URL.revokeObjectURL(target.url)
+    const { items, removed } = removeSelectedImageByKey(selectedImages, key)
+    if (removed?.url) {
       imageUrlsRef.current = imageUrlsRef.current.filter(
-        (url) => url !== target.url,
+        (url) => url !== removed.url,
       )
     }
-    const next = selectedImages.filter((item) => item.key !== key)
-    setSelectedImages(next)
+    setSelectedImages(items)
     setUploadStage(null)
     setUploadProgress(null)
     if (phase === 'error') {
@@ -3726,33 +3764,36 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
     setSelectedImages([])
   }
 
-  function handlePptFile(file: File | null | undefined) {
-    if (!file || phase === 'uploading') return
+  function handlePptFile(
+    file: File | null | undefined,
+    options?: { silentPhaseError?: boolean },
+  ): string | null {
+    if (!file || phase === 'uploading') return null
 
-    if (!isSupportedCourseware(file.name)) {
-      setSelectedPpt(null)
-      setPptTaskId(null)
-      setPhase('error')
-      setUploadMessage('课件仅支持 .pptx 或 .pdf 格式')
-      return
-    }
-
-    if (file.size > MAX_UPLOAD_SIZE) {
-      setSelectedPpt(null)
-      setPptTaskId(null)
-      setPhase('error')
-      setUploadMessage(
-        `课件文件大小不能超过 ${MAX_UPLOAD_SIZE_LABEL}`,
-      )
-      return
+    const validationError = validateCoursewareFile(
+      file,
+      MAX_UPLOAD_SIZE,
+      MAX_UPLOAD_SIZE_LABEL,
+    )
+    if (validationError) {
+      if (!options?.silentPhaseError) {
+        setSelectedPpt(null)
+        setPptTaskId(null)
+        setPhase('error')
+        setUploadMessage(validationError)
+      }
+      return validationError
     }
 
     setSelectedPpt(file)
     setPptTaskId(null)
-    setUploadMessage('')
     setUploadStage(null)
     setUploadProgress(null)
-    setPhase('idle')
+    if (!options?.silentPhaseError) {
+      setUploadMessage('')
+      setPhase('idle')
+    }
+    return null
   }
 
   /** 从拖拽事件里取文件；微信等客户端偶尔只写 items，不写 files。 */
@@ -3821,7 +3862,7 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
     }
 
     if (target === 'image') {
-      handleImageFiles(files)
+      handleImageFiles(files, { allowSameName: false })
       return
     }
 
@@ -3838,6 +3879,10 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
     setBatchCount(0)
     setTaskId(null)
     setAsrSummary(null)
+    setMaterialsModalOpen(false)
+    setCourseMaterials([])
+    setMaterialsSummary(null)
+    setMaterialsContext('')
     setResult('')
     setUploadMessage('')
     setCopyState('idle')
@@ -3928,6 +3973,10 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
     setBatchCount(0)
     setStoryboard([])
     setAsrSummary(null)
+    setMaterialsModalOpen(false)
+    setCourseMaterials([])
+    setMaterialsSummary(null)
+    setMaterialsContext('')
 
     try {
       const response = await apiFetch(`${API_BASE_URL}/api/task/${id}`)
@@ -3939,6 +3988,9 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
 
       setTaskId(id)
       setAsrSummary(data.asr_summary ?? null)
+      setCourseMaterials(Array.isArray(data.materials) ? data.materials : [])
+      setMaterialsSummary(data.materials_summary ?? null)
+      setMaterialsContext(data.materials_context ?? '')
       if (data.subject?.trim()) {
         setSubject(data.subject.trim())
       }
@@ -4017,6 +4069,10 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
       setCourseName(data.course_name?.trim() || '')
       setResult(data.result ?? '')
       setStoryboard(segments)
+      setMaterialsModalOpen(false)
+      setCourseMaterials(Array.isArray(data.materials) ? data.materials : [])
+      setMaterialsSummary(data.materials_summary ?? null)
+      setMaterialsContext(data.materials_context ?? '')
       setSelectedFiles([])
       setSelectedPpt(null)
       clearSelectedImages()
@@ -4108,10 +4164,11 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
         body: JSON.stringify({
           message: text,
           subject: subject.trim() || '通用课程',
-          note_context: result || null,
+          note_context: buildNoteContextWithMaterials(),
           lecture_context: buildLectureContext() || null,
           history,
           escalate_enabled: escalateEnabled,
+          task_id: taskId && taskId > 0 ? taskId : null,
         }),
       })
 
@@ -4258,6 +4315,9 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
     setExamCenterTab('create')
     setExamCenterOpen(true)
   }, [])
+  const handleOpenMaterials = useCallback(() => {
+    setMaterialsModalOpen(true)
+  }, [])
   const handleStopCompanionSpeaking = useCallback(
     () => audioBus.stopAll('companion'),
     [],
@@ -4361,6 +4421,9 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
         notesDrawerOpen={notesDrawerOpen}
         onOpenMindmap={stableOpenCurrentMindmap}
         canOpenMindmap={taskId !== null}
+        onOpenMaterials={handleOpenMaterials}
+        canOpenMaterials={phase === 'completed' && taskId !== null && taskId > 0}
+        materialsCount={materialsSummary?.total_count ?? courseMaterials.length}
         isFocusDimmed={isFocusDimmed}
         authRequired={authRequired}
         onLock={onLock}
@@ -4578,11 +4641,11 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
                         <input
                           id="ppt-upload"
                           type="file"
-                          accept=".pptx,.pdf,application/pdf,application/vnd.openxmlformats-officedocument.presentationml.presentation"
-                          className="hidden"
+                          accept={COURSEWARE_ACCEPT}
+                          className="sr-only"
                           onChange={(event) => {
-                            handlePptFile(event.target.files?.[0])
-                            event.target.value = ''
+                            const files = consumeFileInputChange(event.target)
+                            if (files[0]) handlePptFile(files[0])
                           }}
                         />
                         <Icon name="file" className="h-5 w-5 text-fg-2" />
@@ -4631,11 +4694,11 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
                           id="image-upload"
                           type="file"
                           multiple
-                          accept=".jpg,.jpeg,.png,.webp,.bmp,.gif,image/*"
-                          className="hidden"
+                          accept={IMAGE_ACCEPT}
+                          className="sr-only"
                           onChange={(event) => {
-                            handleImageFiles(event.target.files)
-                            event.target.value = ''
+                            const files = consumeFileInputChange(event.target)
+                            if (files.length) handleImageFiles(files)
                           }}
                         />
                         <Icon name="image" className="h-5 w-5 text-fg-2" />
@@ -5382,12 +5445,45 @@ function WorkspaceApp({ authRequired, onLock }: WorkspaceAppProps) {
         </Suspense>
       )}
 
+      {materialsModalOpen && taskId !== null && taskId > 0 && (
+        <Suspense
+          fallback={<ModalSuspenseFallback label="正在打开补充课件与板书窗口…" />}
+        >
+          <CourseMaterialsModal
+            open={materialsModalOpen}
+            taskId={taskId}
+            courseTitle={courseName.trim() || subject.trim() || '当前课程'}
+            materials={courseMaterials}
+            materialsSummary={materialsSummary}
+            maxUploadSize={MAX_UPLOAD_SIZE}
+            maxUploadSizeLabel={MAX_UPLOAD_SIZE_LABEL}
+            onClose={() => setMaterialsModalOpen(false)}
+            onUpdated={applyCourseMaterialsUpdate}
+          />
+        </Suspense>
+      )}
+
       {recorderOpen && (
         <Suspense fallback={null}>
           <ClassroomRecorder
             resumeSession={recorderResumeSession}
             pptName={selectedPpt?.name ?? null}
             imageCount={selectedImages.length}
+            selectedImages={selectedImages}
+            onSelectPpt={(file) =>
+              handlePptFile(file, { silentPhaseError: true })
+            }
+            onRemovePpt={() => {
+              setSelectedPpt(null)
+              setPptTaskId(null)
+            }}
+            onSelectImages={(files) =>
+              handleImageFiles(files, {
+                silentPhaseError: true,
+                allowSameName: true,
+              })
+            }
+            onRemoveImage={removeImage}
             onClose={handleCloseRecorder}
             onFinish={handleFinishRecording}
           />

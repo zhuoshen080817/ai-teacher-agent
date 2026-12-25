@@ -50,6 +50,9 @@ const recoveryBannerLoader = createCachedLoader(
 const recordingStoreLoader = createCachedLoader(
   () => import('./recorder/recordingStore'),
 )
+const courseMaterialsLoader = createCachedLoader(
+  () => import('../components/CourseMaterialsModal'),
+)
 
 export const loadExamCenter = examCenterLoader.load
 export const prefetchExamCenter = examCenterLoader.prefetch
@@ -80,3 +83,6 @@ export const prefetchRecoveryBanner = recoveryBannerLoader.prefetch
 
 export const loadRecordingStore = recordingStoreLoader.load
 export const prefetchRecordingStore = recordingStoreLoader.prefetch
+
+export const loadCourseMaterials = courseMaterialsLoader.load
+export const prefetchCourseMaterials = courseMaterialsLoader.prefetch

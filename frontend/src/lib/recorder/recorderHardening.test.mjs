@@ -2150,6 +2150,139 @@ describe('录音引擎与弱网分片上传极端边界加固', () => {
       delete globalThis.window.Capacitor
     })
   })
+
+  describe('9. 录音中途打开系统相册/相机防误判中断保护', () => {
+    it('Web 录音模式拉起相册/相机时先刷盘、启用更长宽限期 PICKER_MUTED_GRACE_MS 且返回后不误中断', async () => {
+      const stream = createFakeStream()
+      env.setGetUserMedia(async () => stream)
+
+      const engine = new ClassroomRecorderEngine()
+      await engine.start()
+      await flushAsyncWork()
+
+      const recorder = env.mediaRecorderInstances[0]
+      const beforeFlush = recorder.requestDataCalls
+
+      // 打开相册/相机前调用 beginExternalPicker：立刻刷盘并阻止 picker 期间的 muted 误杀
+      engine.beginExternalPicker()
+      assert.ok(
+        recorder.requestDataCalls > beforeFlush,
+        '打开相册/相机前应先调用 requestData() 持久化已录分片',
+      )
+
+      env.emitVisibility('hidden')
+      stream.track.setMuted(true)
+      await new Promise((resolve) => setTimeout(resolve, 35))
+      assert.equal(engine.getSnapshot().state, 'recording')
+
+      // 返回前台且系统短暂保持 muted：必须使用更长的 PICKER_MUTED_GRACE_MS 宽限期
+      env.emitVisibility('visible')
+      assert.equal(engine.getSnapshot().state, 'recording')
+      assert.ok(
+        env.recordedTimeoutDelays.includes(classroomRecorder.PICKER_MUTED_GRACE_MS),
+        '相册/相机返回前台应使用扩展宽限期 PICKER_MUTED_GRACE_MS',
+      )
+
+      // 选完照片回到网页，系统归还音频焦点并 onunmute，无缝继续录制
+      stream.track.setMuted(false)
+      engine.endExternalPicker()
+      await new Promise((resolve) => setTimeout(resolve, 35))
+      assert.equal(engine.getSnapshot().state, 'recording')
+      assert.equal(engine.getSnapshot().warning, null)
+
+      engine.dispose()
+    })
+
+    it('Android 原生保活模式打开系统相机/相册往返 hidden/visible 时零中断并同步原生状态', async () => {
+      installEnv()
+      let getStatusCalls = 0
+      globalThis.window.Capacitor = {
+        Plugins: {
+          ClassroomNativeRecorder: {
+            async isAvailable() {
+              return { available: true, platform: 'android', apiLevel: 35, recordingActive: false }
+            },
+            async startRecording() {
+              return {
+                sessionId: 'native-picker-1',
+                fileName: 'class.m4a',
+                mimeType: 'audio/mp4',
+                createdAt: Date.now(),
+              }
+            },
+            async pauseRecording() {
+              return { state: 'paused', elapsedMs: 12500, bytesWritten: 65536 }
+            },
+            async resumeRecording() {
+              return { state: 'recording', elapsedMs: 12500, bytesWritten: 65536 }
+            },
+            async readRecordingChunk() {
+              return {
+                sessionId: 'native-picker-1',
+                offset: 0,
+                bytesRead: 0,
+                totalBytes: 0,
+                eof: true,
+                data: '',
+              }
+            },
+            async getStatus() {
+              getStatusCalls += 1
+              return {
+                state: 'recording',
+                sessionId: 'native-picker-1',
+                elapsedMs: 12500,
+                bytesWritten: 65536,
+                level: 0.4,
+              }
+            },
+            async stopRecording() {
+              return {
+                sessionId: 'native-picker-1',
+                fileName: 'class.m4a',
+                mimeType: 'audio/mp4',
+                sizeBytes: 65536,
+                durationMs: 12500,
+                createdAt: Date.now(),
+              }
+            },
+            async discardRecording() {
+              return { deleted: true }
+            },
+            async getPendingRecordings() {
+              return { recordings: [] }
+            },
+          },
+        },
+      }
+
+      const engine = new ClassroomRecorderEngine()
+      await engine.start()
+      await flushAsyncWork()
+
+      assert.equal(engine.getSnapshot().state, 'recording')
+      assert.equal(engine.getSnapshot().nativeKeepAlive, true)
+
+      const statusCallsBefore = getStatusCalls
+      engine.beginExternalPicker()
+      env.emitVisibility('hidden')
+      await new Promise((resolve) => setTimeout(resolve, 30))
+      assert.equal(engine.getSnapshot().state, 'recording')
+
+      env.emitVisibility('visible')
+      engine.endExternalPicker()
+      await flushAsyncWork()
+
+      const snap = engine.getSnapshot()
+      assert.equal(snap.state, 'recording')
+      assert.equal(snap.nativeKeepAlive, true)
+      assert.equal(snap.warning, null)
+      assert.ok(getStatusCalls > statusCallsBefore)
+
+      engine.dispose()
+      delete globalThis.window.Capacitor
+    })
+  })
 })
 
 process.on('exit', () => {

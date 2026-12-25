@@ -276,9 +276,14 @@ def collect_course_notes(
         {
             row.id: row
             for row in db.execute(
-                select(Task.id, Task.subject, Task.filename, Task.result).where(
-                    Task.id.in_(real_ids)
-                )
+                select(
+                    Task.id,
+                    Task.subject,
+                    Task.filename,
+                    Task.result,
+                    Task.ppt_context,
+                    Task.image_context,
+                ).where(Task.id.in_(real_ids))
             ).all()
         }
         if real_ids
@@ -306,11 +311,21 @@ def collect_course_notes(
         if task_row is None:
             continue
         notes_text = (task_row.result or "").strip()
-        if not notes_text:
+        ppt_extra = (task_row.ppt_context or "").strip()
+        img_extra = (task_row.image_context or "").strip()
+        if not notes_text and not ppt_extra and not img_extra:
             continue
         task_subj = (task_row.subject or "通用课程").strip()
+        parts: list[str] = []
+        if notes_text:
+            parts.append(notes_text)
+        if ppt_extra:
+            parts.append(f"【补充课件资料】\n{ppt_extra[:4000]}")
+        if img_extra:
+            parts.append(f"【补充板书图片】\n{img_extra[:3000]}")
         note_sections.append(
-            f"【课程 #{task_row.id} · {task_subj} · {task_row.filename}】\n{notes_text}"
+            f"【课程 #{task_row.id} · {task_subj} · {task_row.filename}】\n"
+            + "\n\n".join(parts)
         )
         if task_subj and task_subj != "通用课程":
             subjects.append(task_subj)

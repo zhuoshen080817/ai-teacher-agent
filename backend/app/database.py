@@ -134,6 +134,7 @@ def ensure_task_columns(target_engine: Engine | None = None) -> None:
         "wrong_questions": "TEXT",
         "mindmap_data": "TEXT",
         "image_context": "TEXT",
+        "materials_meta": "TEXT",
         "transcribed_text": "TEXT",
         "asr_chunks": "TEXT",
     }
