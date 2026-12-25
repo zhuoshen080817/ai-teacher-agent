@@ -659,7 +659,7 @@ function normalizeStoryboard(value: unknown): StoryboardSegment[] {
         step_by_step: [],
         quiz: normalizeQuiz(record.quiz),
       })
-      if (segments.length >= 30) break
+      if (segments.length >= 40) break
       continue
     }
 
@@ -706,7 +706,7 @@ function normalizeStoryboard(value: unknown): StoryboardSegment[] {
       })
     }
 
-    if (segments.length >= 30) break
+    if (segments.length >= 40) break
   }
 
   return segments
@@ -716,7 +716,7 @@ function buildFallbackStoryboard(markdown: string): StoryboardSegment[] {
   const segments: StoryboardSegment[] = []
 
   splitNoteSegments(markdown)
-    .slice(0, 10)
+    .slice(0, 36)
     .forEach((segment) => {
       const speech = toSpeechText(segment)
       if (!speech) return

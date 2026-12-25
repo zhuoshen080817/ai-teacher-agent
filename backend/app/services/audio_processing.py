@@ -29,6 +29,20 @@ from app.services.folder_service import (
 )
 from app.services.llm_service import llm_complete
 from app.services.persona import TEACHER_AUTHOR, TEACHER_PROFILE
+from app.services.storyboard_planner import (
+    LONG_TRANSCRIPT_THRESHOLD,
+    SHORT_TRANSCRIPT_MAX_CHARS,
+    STORYBOARD_CHUNK_OVERLAP_CHARS,
+    STORYBOARD_CHUNK_TARGET_CHARS,
+    STORYBOARD_MAX_CHUNKS,
+    STORYBOARD_MAX_TOTAL_SEGMENTS,
+    TranscriptChunk,
+    merge_chunk_storyboards,
+    plan_transcript_chunks,
+    recommend_segment_range,
+    slice_aux_text_for_chunk,
+    summarize_segment_topics,
+)
 from app.services.tts_service import clean_text_for_tts
 
 logger = logging.getLogger(__name__)
@@ -166,13 +180,10 @@ def _asr_error_detail(exc: Exception) -> str:
     if status_code:
         parts.append(f"http={status_code}")
     return "，".join(parts)
-STORYBOARD_SEGMENT_LIMIT = 5
-STORYBOARD_MIN_SEGMENTS = 3
-STORYBOARD_MAX_SEGMENTS = 5
-STORYBOARD_MIN_CHARS = 300
-STORYBOARD_TARGET_CHARS = (450, 1000)
 STORYBOARD_TIMEOUT = 180.0
-STORYBOARD_MAX_TOKENS = 4096
+STORYBOARD_SHORT_MAX_TOKENS = 4096
+STORYBOARD_STANDARD_MAX_TOKENS = 8192
+NOTE_CHUNK_MAX_TOKENS = 4096
 CODE_BLOCK_PATTERN = re.compile(r"```([A-Za-z0-9_+-]*)\n(.*?)```", re.DOTALL)
 SCRIPT_TAG_PATTERN = re.compile(
     r"<script\b[^>]*>[\s\S]*?</script>", re.IGNORECASE
@@ -266,26 +277,64 @@ def _build_prompt(
     ppt_context: str,
     transcribed_text: str,
     image_context: str = "",
+    *,
+    chunk: TranscriptChunk | None = None,
 ) -> str:
-    ppt_text = ppt_context.strip() if ppt_context else "（未提供 PPT 课件）"
-    image_text = (
-        image_context.strip()
-        if image_context
-        else "（未提供补充图片）"
-    )
+    if chunk is not None:
+        ppt_text = chunk.ppt_slice or "（未提供 PPT 课件）"
+        image_text = chunk.image_slice or "（未提供补充图片）"
+        transcript_body = chunk.text
+        tier = chunk.tier
+    else:
+        ppt_text = ppt_context.strip() if ppt_context else "（未提供 PPT 课件）"
+        image_text = (
+            image_context.strip()
+            if image_context
+            else "（未提供补充图片）"
+        )
+        transcript_body = transcribed_text.strip()
+        tier = "short" if len(transcript_body) < SHORT_TRANSCRIPT_MAX_CHARS else "medium"
+
+    if chunk is not None and chunk.is_chunked:
+        scope_line = (
+            f"当前正在整理超长课堂的第 {chunk.index}/{chunk.total_chunks} 个时间片段。"
+            "请完整、无损整理本片段逐字稿中讲到的全部真实概念、公式推导、代码、例题与易错点，"
+            "按讲解顺序输出，严禁压扁成笼统大标题。\n"
+        )
+        overlap_section = (
+            f"\n上一段末尾衔接（仅作上下文参考，切勿重复整理已写完的知识点）：\n{chunk.overlap_prefix}\n"
+            if chunk.overlap_prefix
+            else ""
+        )
+    elif tier == "short":
+        scope_line = (
+            "本次录音篇幅较短：只如实整理录音中真实讲到的核心内容，有多少知识点就写多少，"
+            "绝不为了凑篇幅扩写或硬拆分录音里没讲过的知识。\n"
+        )
+        overlap_section = ""
+    else:
+        scope_line = (
+            "请按录音真实讲解顺序完整覆盖本节课出现的全部核心知识点、推导步骤、公式、例题与易错点，"
+            "绝不强行删减压缩成固定条数。\n"
+        )
+        overlap_section = ""
+
     return (
         f"{TEACHER_AUTHOR}\n\n"
-        f"你是一位专业的 {subject} 讲师，正在整理自己的课堂笔记。\n"
-        f"这是 PPT/课件内容：{ppt_text}。\n"
-        f"这是学生上传的补充图片内容：{image_text}。\n"
-        f"这是老师上课的录音转写：{transcribed_text}。\n"
-        "请结合这些信息整理「重质不重量」的精华复习笔记（如果内容超出了标准大学课本范围，请如实针对该知识点整理，严禁强行套用课本框架，保持客观和真实）：\n"
-        "1. 自动丢弃录音中的闲聊、点名、喝水打岔、课堂纪律等无关段落；\n"
-        "2. 只提炼本节课最核心的 3 到 5 个知识点，推测“这里”“这个函数”等代词的真实含义；\n"
-        "3. 直接切入核心概念、关键公式、核心代码和易错点，禁止编写纯标题目录页、废话或过多比喻；\n"
-        f"4. 去除无意义语气词，以 Markdown 输出层级分明的 {subject} 干货笔记（保留学科专有名词）。\n"
+        f"你是一位专业的 {subject} 讲师，正在根据真实课堂材料整理结构化复习笔记。\n"
+        f"{scope_line}"
+        "【逐字稿事实锚定红线（严格遵守）】\n"
+        "1. 严格依据下方录音逐字稿、PPT 课件与补充图片中的真实内容整理；如果内容超出了标准大学课本范围，请如实针对该知识点整理，保持客观真实；\n"
+        "2. 严禁脱离录音逐字稿凭大标题自行编造课本套话、虚构未讲过的定理或强行套用教材框架；录音未展开的细节绝不脑补；\n"
+        "3. 自动丢弃录音中的闲聊、点名、喝水打岔、课堂纪律等无关口水话，结合上下文还原“这里”“这个函数”等代词的真实指代；\n"
+        "4. 直接切入核心概念、关键公式、推导步骤、例题与易错点，禁止编写纯标题封面或空洞废话；\n"
+        f"5. 去除无意义语气词，以 Markdown 输出层级分明的 {subject} 干货笔记（保留学科专有名词与符号）。\n"
         "排版要求：尽量使用有序或无序列表代替复杂表格，保持版面简洁；"
-        "如果确实需要表格，请使用标准 GFM 表格语法，确保表头与分隔行完整。"
+        "如果确实需要表格，请使用标准 GFM 表格语法，确保表头与分隔行完整。\n\n"
+        f"## PPT/课件内容\n{ppt_text}\n\n"
+        f"## 学生上传的补充图片内容\n{image_text}\n"
+        f"{overlap_section}\n"
+        f"## 老师上课的录音逐字稿\n{transcript_body}\n"
     )
 
 
@@ -1423,30 +1472,91 @@ def _call_llm(
     subject: str,
     ppt_context: str,
     image_context: str = "",
+    *,
+    on_progress: Callable[[int, str], None] | None = None,
+    check_cancelled: Callable[[], None] | None = None,
 ) -> str:
+    chunks = plan_transcript_chunks(
+        transcribed_text,
+        ppt_text=ppt_context,
+        image_notes=image_context,
+    )
     print(
         f"[LLM] 开始生成知识框架：subject={subject}, "
         f"ppt_chars={len(ppt_context)}, "
-        f"transcript_chars={len(transcribed_text)}"
+        f"transcript_chars={len(transcribed_text)}, "
+        f"chunks={len(chunks)}"
     )
 
-    content = llm_complete(
-        prompt=_build_prompt(
-            subject,
-            ppt_context,
-            transcribed_text,
-            image_context,
-        ),
-        temperature=0.3,
-        timeout=settings.LLM_TIMEOUT,
-        scene="generate_note",
+    if len(chunks) == 1:
+        chunk = chunks[0]
+        content = llm_complete(
+            prompt=_build_prompt(
+                subject,
+                ppt_context,
+                transcribed_text,
+                image_context,
+                chunk=chunk,
+            ),
+            temperature=0.3,
+            max_tokens=STORYBOARD_STANDARD_MAX_TOKENS,
+            timeout=settings.LLM_TIMEOUT,
+            scene="generate_note",
+        )
+        if not content.strip():
+            raise RuntimeError("大模型返回内容为空")
+        print(f"[LLM] 知识框架生成完成：{len(content)} 个字符")
+        return content
+
+    # 超长课堂：按自然句界顺序分批整理，零静默截断，单批失败不毁掉整节课笔记
+    note_sections: list[str] = []
+    failed_chunks: list[int] = []
+    for chunk in chunks:
+        if check_cancelled is not None:
+            check_cancelled()
+        if on_progress is not None:
+            pct = 62 + int(((chunk.index - 1) / chunk.total_chunks) * 16)
+            on_progress(
+                pct,
+                f"AI 正在分批深度备课（第 {chunk.index}/{chunk.total_chunks} 段）…",
+            )
+        try:
+            piece = llm_complete(
+                prompt=_build_prompt(
+                    subject,
+                    ppt_context,
+                    chunk.text,
+                    image_context,
+                    chunk=chunk,
+                ),
+                temperature=0.3,
+                max_tokens=NOTE_CHUNK_MAX_TOKENS,
+                timeout=settings.LLM_TIMEOUT,
+                scene=f"generate_note_chunk_{chunk.index}",
+            ).strip()
+            if not piece:
+                raise RuntimeError("大模型返回分块笔记为空")
+            note_sections.append(piece)
+        except TaskCancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 单批失败记录告警并保留其余分块
+            failed_chunks.append(chunk.index)
+            logger.warning(
+                "[LLM] 长课笔记第 %d/%d 分块生成失败，已跳过并保留其余分块：%s",
+                chunk.index,
+                chunk.total_chunks,
+                exc,
+            )
+
+    if not note_sections:
+        raise RuntimeError("长课笔记全部分块均生成失败")
+
+    merged_content = "\n\n---\n\n".join(note_sections)
+    print(
+        f"[LLM] 超长课知识框架分批完成：{len(note_sections)}/{len(chunks)} 块成功"
+        f"（失败={failed_chunks}），共 {len(merged_content)} 个字符"
     )
-
-    if not content.strip():
-        raise RuntimeError("大模型返回内容为空")
-
-    print(f"[LLM] 知识框架生成完成：{len(content)} 个字符")
-    return content
+    return merged_content
 
 
 def _strip_markdown(markdown: str) -> str:
@@ -1524,7 +1634,11 @@ def _is_meaningful_speech(text: str) -> bool:
     return True
 
 
-def _fallback_storyboard(note_markdown: str) -> list[dict[str, object]]:
+def _fallback_storyboard(
+    note_markdown: str,
+    *,
+    max_segments: int = STORYBOARD_MAX_TOTAL_SEGMENTS,
+) -> list[dict[str, object]]:
     """分镜生成失败时，按笔记自然段切分兜底并附带关键字节拍，保证直播仍可播放。"""
     raw_segments = [
         segment.strip()
@@ -1556,7 +1670,7 @@ def _fallback_storyboard(note_markdown: str) -> list[dict[str, object]]:
                 "quiz": None,
             }
         )
-        if len(storyboard) >= STORYBOARD_SEGMENT_LIMIT:
+        if len(storyboard) >= max_segments:
             break
     return storyboard
 
@@ -1569,19 +1683,58 @@ def _build_storyboard_prompt(
     retry_note: str = "",
     weak_points: list[dict[str, object]] | None = None,
     image_context: str = "",
+    *,
+    chunk: TranscriptChunk | None = None,
+    previous_topics: list[str] | None = None,
 ) -> str:
-    ppt_text = (ppt_context or "（未提供 PPT 课件）").strip()[:2500]
-    transcript_text = transcribed_text.strip()[:6000]
-    note_text = note_markdown.strip()[:10000]
-    image_text = (
-        image_context.strip()[:8000]
-        if image_context
-        else "（未提供补充图片）"
-    )
+    if chunk is not None:
+        min_segments = chunk.min_segments
+        max_segments = chunk.max_segments
+        target_chars = chunk.target_speech_chars
+        tier = chunk.tier
+        ppt_text = chunk.ppt_slice or "（未提供 PPT 课件）"
+        image_text = chunk.image_slice or "（未提供补充图片）"
+        transcript_text = chunk.text
+        note_text = slice_aux_text_for_chunk(
+            note_markdown,
+            chunk.index - 1,
+            chunk.total_chunks,
+            single_limit=12000,
+            full_repeat_limit=3000,
+            chunk_limit=5000,
+        ) or "（以本段录音逐字稿为准）"
+    else:
+        clean_transcript = transcribed_text.strip()
+        effective_len = (
+            len(clean_transcript)
+            if clean_transcript
+            else len((ppt_context or "").strip()) + len((image_context or "").strip())
+        )
+        min_segments, max_segments = recommend_segment_range(effective_len)
+        tier = (
+            "short"
+            if effective_len < SHORT_TRANSCRIPT_MAX_CHARS
+            else ("medium" if effective_len <= LONG_TRANSCRIPT_THRESHOLD else "long")
+        )
+        target_chars = (
+            (max(60, min_segments * 70), max(220, max_segments * 170))
+            if tier == "short"
+            else (max(240, min_segments * 95), max(600, max_segments * 190))
+        )
+        ppt_text = (ppt_context or "（未提供 PPT 课件）").strip()[:12000]
+        image_text = (
+            image_context.strip()[:10000]
+            if image_context
+            else "（未提供补充图片）"
+        )
+        transcript_text = clean_transcript
+        note_text = note_markdown.strip()[:12000] or "（以本段录音逐字稿为准）"
+
     retry_part = f"\n{retry_note}\n" if retry_note else ""
 
     weak_text = ""
-    if weak_points:
+    allow_weak_points = chunk is None or chunk.index == 1
+    if weak_points and allow_weak_points:
         lines = []
         for index, item in enumerate(weak_points[:6], start=1):
             question = str(item.get("question") or "").strip()
@@ -1601,32 +1754,77 @@ def _build_storyboard_prompt(
                 "如果完全不相关，不要强行提及。\n\n"
             )
 
+    if chunk is not None and chunk.is_chunked:
+        scope_guidance = (
+            f"当前正在处理超长课堂的第 {chunk.index}/{chunk.total_chunks} 个时间片段。"
+            f"请按本片段真实知识点边界动态拆分并输出 {min_segments} 到 {max_segments} 个分镜"
+            f"（本批总口播参考 {target_chars[0]} 到 {target_chars[1]} 字），"
+            "完整保留本片段里的每一个核心定义、公式推导、例题与易错细节，绝不可压扁成空洞大标题。"
+        )
+        quiz_guidance = (
+            "可选，本片段最多配 0 到 1 道紧扣本片段真实考点的单选题（无明确考点可全填 null）。"
+        )
+    elif tier == "short":
+        scope_guidance = (
+            f"本次录音篇幅较短，请严格按录音中真实讲到的知识点拆分为 {min_segments} 到 {max_segments} 个分镜"
+            f"（总口播参考 {target_chars[0]} 到 {target_chars[1]} 字）。"
+            "信息不足宁少勿凑：若录音只讲透了 1 个核心点，就只输出 1 页分镜，严禁为了凑页数强行拆分或扩写录音未讲过的内容。"
+        )
+        quiz_guidance = (
+            "可选，短录音配 0 到 1 道紧扣录音原话考点的单选题（若无适合出题的实操点则全部填 null，切勿硬凑）。"
+        )
+    else:
+        scope_guidance = (
+            f"请按本节课逐字稿真实知识点边界动态输出 {min_segments} 到 {max_segments} 个分镜"
+            f"（所有 speech_intro 合计参考 {target_chars[0]} 到 {target_chars[1]} 字），"
+            "既不漏掉任何公式、代码、例题或推导环节，也不拆分空洞废话凑页数。"
+        )
+        quiz_guidance = (
+            "可选，全课共配 1 到 2 道紧扣真实考点的单选题（其余分镜填 null）。"
+        )
+
+    continuity_section = ""
+    if chunk is not None and chunk.is_chunked:
+        parts: list[str] = []
+        if chunk.overlap_prefix:
+            parts.append(
+                "## 上一段末尾衔接（仅作上下文参考，切勿重复生成已讲分镜）\n"
+                f"{chunk.overlap_prefix}"
+            )
+        if previous_topics:
+            topic_lines = "\n".join(f"- {topic}" for topic in previous_topics)
+            parts.append(
+                "## 前序分块已生成分镜主题（仅作上下文参考，严禁重复制作相同页）\n"
+                f"{topic_lines}"
+            )
+        if parts:
+            continuity_section = "\n\n".join(parts) + "\n\n"
+
     return (
         f"{TEACHER_AUTHOR}\n\n"
-        "你是高效率、直击本质的李老师。坚持「重质不重量」，"
-        "只讲本节课最核心的 3 到 5 个知识点，宁缺毋滥，速度优先。\n"
-        f"现在为 {subject} 准备 1v1 精华教学分镜（用于边讲边凭关键词瞬间出板书）。\n"
+        "你是逻辑严谨、忠实还原课堂干货的李老师。"
+        f"现在为 {subject} 准备 1v1 互动教学分镜（用于边讲边凭关键词瞬间出板书）。\n"
+        f"{scope_guidance}\n"
         f"{retry_part}"
-        "【硬性过滤与质量红线（违反即废稿）】\n"
-        "1. 绝对禁止生成纯标题页或章节封面页（如「第一章」「函数与递归」「本节大纲」「今日主题」），第 1 个分镜必须直接切入第一个核心知识点！\n"
-        "2. 绝对禁止在板书里写废话、寒暄、闲聊或过多比喻！板书只能写干货公式、核心代码与精准定义（如「指针 = 内存地址」「int *p = &a;」）。\n"
-        "3. 长录音切片后自动丢弃闲聊、喝水打岔、点名寒暄等无关段落，只提炼最关键的 3 到 5 个核心知识点。\n"
-        "4. 若学生补充图片里有黑板题、练习题或图表，优先围绕题目已知条件和关键公式设计分镜。\n\n"
+        "【逐字稿事实锚定与质量红线（Transcript-Grounded，违反即废稿）】\n"
+        "1. 严格依据下方录音逐字稿（以及用户上传的 PPT 课件、板书/习题图片）中的真实内容整理：每一页讲稿与板书都必须直接整合老师原话中的观点、定义、推导步骤、公式、代码、例题与易错提醒。\n"
+        "2. 严禁脱离录音逐字稿凭大标题自行编造课本套话、虚构未讲过的定理/例题或强行套用标准教材框架；信息不足宁少勿凑，信息密集绝不漏点。\n"
+        "3. 自动过滤录音中的闲聊、喝水打岔、点名寒暄、设备调试等无关口水话，但绝不可为了图省事删减真实的例题演算、推导过程或关键细节。\n"
+        "4. 绝对禁止生成纯标题页或章节封面页（如「第一章」「函数与递归」「本节大纲」「今日主题」），第 1 个分镜必须直接切入第一个实质知识点。\n"
+        "5. 板书只能写干货定义、公式、核心代码与关键步骤（如「指针 = 内存地址」「int *p = &a;」），严禁在板书里写寒暄或废话；若补充图片里有黑板题、练习题或图表，优先围绕题目已知条件和关键公式设计分镜。\n\n"
         "【输出 JSON 格式（不需要手写大段 CSS，系统会自动渲染板书）】\n"
         "1. 只输出一个 JSON 数组，不要输出解释文字，不要使用 ```json 代码围栏。\n"
-        f"2. 数组严格包含 {STORYBOARD_MIN_SEGMENTS} 到 "
-        f"{STORYBOARD_MAX_SEGMENTS} 个核心分镜；所有 speech_intro 合计控制在 "
-        f"{STORYBOARD_TARGET_CHARS[0]} 到 {STORYBOARD_TARGET_CHARS[1]} 个中文字符，简练直接不拖泥带水。\n"
+        f"2. 数组包含 {min_segments} 到 {max_segments} 个分镜（随本段真实知识点数量弹性浮动，宁少勿凑、密不漏点）。\n"
         "3. 每个分镜只包含以下字段：\n"
         '   - "segment_id"：整数，从 1 开始递增；\n'
-        '   - "speech_intro"：本分镜精炼口播（80 到 200 字），直接讲定义、公式、代码推导或易错点，禁止念章节标题，禁止重复「这个问题问得不错」，无 Markdown/LaTeX/括号；\n'
+        '   - "speech_intro"：本分镜精炼口播（80 到 220 字），直接讲录音里的定义、公式、代码推导、例题或易错点，禁止念章节标题，禁止重复「这个问题问得不错」，无 Markdown/LaTeX/括号；\n'
         '   - "beats"：【核心必填·关键字触发板书数组】把本分镜拆成 2 到 4 个干货节拍（口播说到某个词，对应干货板书瞬间写到黑板上），每条对象含：\n'
         '       · "speech_text"：该节拍口播原话（18 到 55 字纯口语，无 Markdown）；\n'
         '       · "board_html"：极简干货板书 HTML 片段（只放定义/公式/核心代码，可用 <mark>、<code>、<strong>，可选给元素加 data-fx="draw|flow|focus|underline|count"，严禁废话、严禁纯标题、严禁 <style>），例如 "<div class=\'board-item\'>指针 = <mark>内存地址</mark></div>"；\n'
         '       · "trigger_keywords"：2 到 4 个触发关键词或同义词数组（至少 1 个词必须在上面 speech_text 中原样出现！），例如 ["指针", "内存地址", "本质"]。同一分镜内不同 beat 的 trigger_keywords 必须互不重叠；\n'
         '       · "kind"：只能是 "concept"、"formula"、"code"、"warning"、"step" 之一；\n'
         '   - "ppt_page"：可选整数，对应 PPT「## 第 N 页」则填页码，否则填 null；\n'
-        '   - "quiz"：可选，全课共配 1 到 2 道紧扣核心考点的单选题（其余分镜填 null）。请基于提供的内容出题。如果内容超出了标准大学课本范围，请如实针对该知识点出题，严禁强行套用课本框架。保持客观和真实。格式为：\n'
+        f'   - "quiz"：{quiz_guidance}请基于提供的内容出题。如果内容超出了标准大学课本范围，请如实针对该知识点出题，严禁强行套用课本框架。保持客观和真实。格式为：\n'
         '       · "question"：题干，25 到 100 字（保留 *、& 等代码符号）；\n'
         '       · "options"：4 个纯文本选项数组（不带 A/B/C/D 前缀，保留 *、& 等代码符号）；\n'
         '       · "correct_answer"："A"、"B"、"C"、"D" 之一；\n'
@@ -1634,28 +1832,71 @@ def _build_storyboard_prompt(
         '       · "explanation_wrong"：答错大白话点破错因，50 到 85 字；\n'
         '       · "explanation_guess"：蒙对幽默简评，40 到 80 字。\n\n'
         f"{weak_text}"
-        f"## 课堂笔记\n{note_text}\n\n"
-        f"## PPT 大纲\n{ppt_text}\n\n"
-        f"## 学生补充图片内容\n{image_text}\n\n"
-        f"## 录音转写节选\n{transcript_text}\n"
+        f"{continuity_section}"
+        f"## 录音逐字稿（核心事实依据）\n{transcript_text}\n\n"
+        f"## 对应课堂笔记参考\n{note_text}\n\n"
+        f"## PPT 课件对应页\n{ppt_text}\n\n"
+        f"## 学生补充图片内容\n{image_text}\n"
     )
 
 
+def _recover_truncated_json_objects(text: str) -> list[object]:
+    """当长分镜 JSON 数组被截断缺少结尾 ] 时，抢救所有已完整闭合的顶层对象。"""
+    decoder = json.JSONDecoder()
+    recovered: list[object] = []
+    idx = text.find("[")
+    if idx == -1:
+        return []
+    pos = idx + 1
+    length = len(text)
+    while pos < length:
+        while pos < length and text[pos] in " \t\r\n,":
+            pos += 1
+        if pos >= length or text[pos] == "]":
+            break
+        if text[pos] != "{":
+            next_brace = text.find("{", pos)
+            if next_brace == -1:
+                break
+            pos = next_brace
+        try:
+            obj, end_pos = decoder.raw_decode(text, pos)
+        except json.JSONDecodeError:
+            break
+        if isinstance(obj, dict):
+            recovered.append(obj)
+        pos = end_pos
+    return recovered
+
+
 def _extract_json_array(raw: str) -> list[object]:
-    """从模型输出中提取 JSON 数组，兼容代码围栏和前后解释文字。"""
+    """从模型输出中提取 JSON 数组，兼容代码围栏、前后文字及半截输出抢救。"""
     text = raw.strip()
     text = re.sub(r"^```(?:json)?\s*", "", text, flags=re.IGNORECASE)
     text = re.sub(r"\s*```$", "", text)
 
     start = text.find("[")
-    end = text.rfind("]")
-    if start == -1 or end <= start:
+    if start == -1:
         raise ValueError("模型输出中未找到 JSON 数组")
 
-    data = json.loads(text[start : end + 1])
-    if not isinstance(data, list):
-        raise ValueError("分镜脚本不是 JSON 数组")
-    return data
+    end = text.rfind("]")
+    if end > start:
+        try:
+            data = json.loads(text[start : end + 1])
+            if isinstance(data, list):
+                return data
+        except json.JSONDecodeError:
+            pass
+
+    recovered = _recover_truncated_json_objects(text[start:])
+    if recovered:
+        logger.warning(
+            "[STORYBOARD] 检测到模型 JSON 数组截断或语法异常，已抢救 %d 个完整分镜对象",
+            len(recovered),
+        )
+        return recovered
+
+    raise ValueError("分镜脚本 JSON 解析失败且无可抢救对象")
 
 
 def _parse_highlight_lines(raw: object) -> list[int]:
@@ -2156,7 +2397,11 @@ def _normalize_trigger(raw: object, html_code: str) -> str:
     return trigger
 
 
-def _normalize_storyboard(items: list[object]) -> list[dict[str, object]]:
+def _normalize_storyboard(
+    items: list[object],
+    *,
+    max_segments: int = STORYBOARD_MAX_TOTAL_SEGMENTS,
+) -> list[dict[str, object]]:
     """清洗分镜字段：优先解析 speech_intro + html_code 新结构，并兼容旧结构。"""
     storyboard: list[dict[str, object]] = []
 
@@ -2212,7 +2457,7 @@ def _normalize_storyboard(items: list[object]) -> list[dict[str, object]]:
                     "quiz": _normalize_quiz(item.get("quiz")),
                 }
             )
-            if len(storyboard) >= STORYBOARD_SEGMENT_LIMIT:
+            if len(storyboard) >= max_segments:
                 break
             continue
 
@@ -2290,7 +2535,7 @@ def _normalize_storyboard(items: list[object]) -> list[dict[str, object]]:
                     "quiz": _normalize_quiz(item.get("quiz")),
                 }
             )
-        if len(storyboard) >= STORYBOARD_SEGMENT_LIMIT:
+        if len(storyboard) >= max_segments:
             break
 
     if not storyboard:
@@ -2379,6 +2624,99 @@ def _load_recent_weak_points(
     return points
 
 
+def _generate_single_storyboard_batch(
+    *,
+    subject: str,
+    ppt_context: str,
+    note_markdown: str,
+    chunk: TranscriptChunk,
+    weak_points: list[dict[str, object]] | None = None,
+    image_context: str = "",
+    previous_topics: list[str] | None = None,
+    scene: str = "generate_storyboard",
+) -> list[dict[str, object]]:
+    """执行单批分镜生成：短课单次直出不凑字数，中课欠覆盖时最多补试一次。"""
+    base_prompt = _build_storyboard_prompt(
+        subject,
+        ppt_context,
+        chunk.text,
+        note_markdown,
+        weak_points=weak_points,
+        image_context=image_context,
+        chunk=chunk,
+        previous_topics=previous_topics,
+    )
+    max_tokens = (
+        STORYBOARD_SHORT_MAX_TOKENS
+        if chunk.tier == "short"
+        else STORYBOARD_STANDARD_MAX_TOKENS
+    )
+    normalize_limit = min(
+        STORYBOARD_MAX_TOTAL_SEGMENTS,
+        max(chunk.max_segments + 3, 12 if chunk.tier != "short" else 4),
+    )
+    max_attempts = 1 if chunk.is_chunked or chunk.tier == "short" else 2
+    retry_note = ""
+    last_storyboard: list[dict[str, object]] | None = None
+
+    for attempt in range(1, max_attempts + 1):
+        prompt = base_prompt if not retry_note else f"{base_prompt}\n\n{retry_note}\n"
+        print(
+            f"[STORYBOARD] 批次 {chunk.index}/{chunk.total_chunks} "
+            f"第 {attempt}/{max_attempts} 次生成（tier={chunk.tier}, "
+            f"建议 {chunk.min_segments}-{chunk.max_segments} 页）"
+        )
+
+        raw = llm_complete(
+            prompt=prompt,
+            temperature=0.55,
+            max_tokens=max_tokens,
+            timeout=max(STORYBOARD_TIMEOUT, settings.LLM_STORYBOARD_TIMEOUT),
+            expect_json=True,
+            json_root="array",
+            scene=scene,
+        )
+        if not raw.strip():
+            raise RuntimeError("大模型未返回分镜脚本")
+
+        storyboard = _normalize_storyboard(
+            _extract_json_array(raw),
+            max_segments=normalize_limit,
+        )
+        total_chars = sum(
+            _storyboard_speech_chars(segment) for segment in storyboard
+        )
+        print(
+            f"[STORYBOARD] 批次 {chunk.index}/{chunk.total_chunks} 生成 "
+            f"{len(storyboard)} 页，口播共 {total_chars} 字"
+        )
+
+        # 短课与长课单分块一律单次直出；仅中等课堂明显严重欠覆盖时重试一次
+        under_covered = (
+            not chunk.is_chunked
+            and chunk.tier == "medium"
+            and len(storyboard) < max(2, chunk.min_segments - 1)
+            and total_chars < chunk.target_speech_chars[0]
+        )
+        if not under_covered:
+            return storyboard
+
+        last_storyboard = storyboard
+        retry_note = (
+            f"注意：上一次仅输出了 {len(storyboard)} 页（共 {total_chars} 字），"
+            "遗漏了逐字稿中的多个真实知识点。"
+            f"请忠实依据上方录音逐字稿，补全遗漏的核心定义、公式与例题，"
+            f"按真实知识点边界输出 {chunk.min_segments} 到 {chunk.max_segments} 个分镜，"
+            "严禁编造录音未讲过的内容，也禁止生成纯标题页。"
+        )
+
+    if last_storyboard is not None:
+        logger.warning("中等课堂分镜重排后仍略精简，返回最后一次有效生成结果")
+        return last_storyboard
+
+    raise RuntimeError("分镜脚本生成失败")
+
+
 def _generate_storyboard(
     subject: str,
     ppt_context: str,
@@ -2386,78 +2724,93 @@ def _generate_storyboard(
     note_markdown: str,
     weak_points: list[dict[str, object]] | None = None,
     image_context: str = "",
+    *,
+    on_progress: Callable[[int, str], None] | None = None,
+    check_cancelled: Callable[[], None] | None = None,
 ) -> list[dict[str, object]]:
-    """调用大模型生成结构化分镜脚本，字数不足时自动重试一次。"""
-    print(f"[STORYBOARD] 开始生成分镜脚本：subject={subject}")
-
-    base_prompt = _build_storyboard_prompt(
-        subject,
-        ppt_context,
+    """按录音真实信息量动态生成分镜：短/中课单次直出，超长课无损分批 Map-Reduce 合并。"""
+    chunks = plan_transcript_chunks(
         transcribed_text,
-        note_markdown,
-        weak_points=weak_points,
-        image_context=image_context,
+        ppt_text=ppt_context,
+        image_notes=image_context,
     )
-    retry_note = ""
-    last_storyboard: list[dict[str, object]] | None = None
+    print(
+        f"[STORYBOARD] 开始动态分镜编排：subject={subject}, "
+        f"transcript_chars={len(transcribed_text.strip())}, "
+        f"chunks={len(chunks)}, tier={chunks[0].tier}"
+    )
 
-    for attempt in range(1, 3):
-        prompt = base_prompt
-        if retry_note:
-            prompt = f"{prompt}\n\n{retry_note}\n"
-
-        print(
-            f"[STORYBOARD] 第 {attempt}/2 次生成，目标 "
-            f"{STORYBOARD_TARGET_CHARS[0]}-{STORYBOARD_TARGET_CHARS[1]} 字"
-        )
-
-        raw = llm_complete(
-            prompt=prompt,
-            temperature=0.65,
-            max_tokens=STORYBOARD_MAX_TOKENS,
-            timeout=max(STORYBOARD_TIMEOUT, settings.LLM_STORYBOARD_TIMEOUT),
-            expect_json=True,
-            json_root="array",
+    if len(chunks) == 1:
+        single = _generate_single_storyboard_batch(
+            subject=subject,
+            ppt_context=ppt_context,
+            note_markdown=note_markdown,
+            chunk=chunks[0],
+            weak_points=weak_points,
+            image_context=image_context,
             scene="generate_storyboard",
         )
-        if not raw.strip():
-            raise RuntimeError("大模型未返回分镜脚本")
-
-        storyboard = _normalize_storyboard(_extract_json_array(raw))
-        total_chars = sum(
-            _storyboard_speech_chars(segment) for segment in storyboard
-        )
-        total_steps = sum(
-            1
-            if segment.get("html_code")
-            else len(segment.get("step_by_step") or [])
-            for segment in storyboard
+        return merge_chunk_storyboards(
+            [single],
+            max_total_segments=STORYBOARD_MAX_TOTAL_SEGMENTS,
         )
 
-        print(
-            f"[STORYBOARD] 本次生成 {len(storyboard)} 段 / "
-            f"{total_steps} 个讲解步骤，口播共 {total_chars} 字"
+    # 超长课堂：顺序分批生成（512 MB 内存与速率友好）+ 滚动主题衔接 + 单块异常隔离
+    succeeded_batches: list[list[dict[str, object]]] = []
+    previous_topics: list[str] = []
+    failed_indices: list[int] = []
+
+    for chunk in chunks:
+        if check_cancelled is not None:
+            check_cancelled()
+        if on_progress is not None:
+            pct = 80 + int(((chunk.index - 1) / chunk.total_chunks) * 15)
+            on_progress(
+                pct,
+                f"正在分批编排板书分镜（第 {chunk.index}/{chunk.total_chunks} 批）…",
+            )
+        try:
+            batch_segments = _generate_single_storyboard_batch(
+                subject=subject,
+                ppt_context=ppt_context,
+                note_markdown=note_markdown,
+                chunk=chunk,
+                weak_points=weak_points if chunk.index == 1 else None,
+                image_context=image_context,
+                previous_topics=previous_topics or None,
+                scene=f"generate_storyboard_chunk_{chunk.index}",
+            )
+            if batch_segments:
+                succeeded_batches.append(batch_segments)
+                previous_topics = summarize_segment_topics(batch_segments)
+        except TaskCancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 单批异常不拖垮整节长课
+            failed_indices.append(chunk.index)
+            logger.warning(
+                "[STORYBOARD] 超长课第 %d/%d 分块生成失败，已降级跳过并保留其余分块：%s",
+                chunk.index,
+                chunk.total_chunks,
+                exc,
+            )
+
+    if not succeeded_batches:
+        raise RuntimeError(
+            f"超长课全部 {len(chunks)} 个分块分镜均生成失败"
         )
 
-        if total_chars >= STORYBOARD_MIN_CHARS:
-            return storyboard
+    merged = merge_chunk_storyboards(
+        succeeded_batches,
+        max_total_segments=STORYBOARD_MAX_TOTAL_SEGMENTS,
+    )
+    if not merged:
+        raise RuntimeError("分块分镜合并结果为空")
 
-        last_storyboard = storyboard
-        retry_note = (
-            f"注意：上一次只生成了 {total_chars} 个中文字符，低于要求的 "
-            f"{STORYBOARD_TARGET_CHARS[0]}-{STORYBOARD_TARGET_CHARS[1]} 字。"
-            f"请保持只输出 {STORYBOARD_MIN_SEGMENTS} 到 "
-            f"{STORYBOARD_MAX_SEGMENTS} 个核心分镜，每个分镜都包含 "
-            "speech_intro 和带 trigger_keywords 的 beats，"
-            "严禁凑数或输出标题页，确保总口播达到 "
-            f"{STORYBOARD_TARGET_CHARS[0]} 字以上。"
-        )
-
-    if last_storyboard is not None:
-        logger.warning("分镜脚本字数仍不足，返回最后一次生成结果")
-        return last_storyboard
-
-    raise RuntimeError("分镜脚本生成失败")
+    print(
+        f"[STORYBOARD] 超长课分批合并完成：{len(succeeded_batches)}/{len(chunks)} 批成功"
+        f"（跳过失败批次={failed_indices}），最终输出 {len(merged)} 页板书"
+    )
+    return merged
 
 
 def _extract_json_object(raw: str) -> dict[str, object]:
@@ -2705,8 +3058,10 @@ def process_audio_task(task_id: int) -> None:
                 task_subject,
                 task_ppt_context,
                 task_image_context,
+                on_progress=lambda pct, msg: _update_task_progress(task_id, pct, msg),
+                check_cancelled=lambda: _check_task_cancelled(task_id),
             )
-        except RuntimeError:
+        except (TaskCancelledError, RuntimeError):
             raise
         except Exception as exc:
             raise RuntimeError(f"知识框架生成失败：{exc}") from exc
@@ -2754,10 +3109,14 @@ def process_audio_task(task_id: int) -> None:
                 result,
                 weak_points=weak_points,
                 image_context=task_image_context,
+                on_progress=lambda pct, msg: _update_task_progress(task_id, pct, msg),
+                check_cancelled=lambda: _check_task_cancelled(task_id),
             )
             print(
                 f"[STORYBOARD] 分镜脚本生成完成：{len(storyboard)} 个片段"
             )
+        except TaskCancelledError:
+            raise
         except Exception as exc:  # noqa: BLE001 兜底保证直播可播放
             logger.exception("任务 %s 分镜脚本生成失败，使用兜底分镜", task_id)
             print(f"[STORYBOARD] 分镜生成失败，改用兜底方案：{exc}")

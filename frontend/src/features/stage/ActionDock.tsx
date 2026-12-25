@@ -1,10 +1,19 @@
-import { memo, useEffect, useRef, useState } from 'react'
+import {
+  memo,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+  useEffect,
+  useRef,
+  useState,
+} from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { Button, Icon, IconButton } from '../../components/ui'
 import { prefetchFavoriteConfirm } from '../../lib/lazyModules'
 import type { LiveState, RemedialMode } from '../../lib/liveReducer'
 import { EXIT_TRANSITION, SPRINGS } from '../../styles/tokens'
 import type { QuickFeedbackState, StoryboardSegment, TtsInfo } from '../types'
+
+const COMPACT_PROGRESS_THRESHOLD = 12
 
 export interface ActionDockProps {
   liveState: LiveState
@@ -232,6 +241,52 @@ function ActionDock({
 
   const primaryActionButton = renderPrimaryButton()
   const isNavLocked = isLiveBusy || isEscalating
+  const totalSegments = liveStoryboard.length
+  const useCompactProgress = totalSegments > COMPACT_PROGRESS_THRESHOLD
+  const overallProgressScale =
+    totalSegments > 0
+      ? Math.max(0.02, Math.min(1, (liveIndex + activeFillScale) / totalSegments))
+      : 0
+  const compactPageText = `${String(liveIndex + 1).padStart(2, '0')}/${String(
+    totalSegments,
+  ).padStart(2, '0')}`
+
+  const handleCompactTrackClick = (
+    event: ReactMouseEvent<HTMLDivElement>,
+    closeMobileSheet = false,
+  ) => {
+    if (isNavLocked || totalSegments <= 1) return
+    const rect = event.currentTarget.getBoundingClientRect()
+    if (rect.width <= 0) return
+    const ratio = Math.max(
+      0,
+      Math.min(0.9999, (event.clientX - rect.left) / rect.width),
+    )
+    const targetIndex = Math.min(
+      totalSegments - 1,
+      Math.floor(ratio * totalSegments),
+    )
+    onGoToSegment(targetIndex)
+    if (closeMobileSheet) {
+      setMobileDockOpen(false)
+    }
+  }
+
+  const handleCompactTrackKeyDown = (
+    event: ReactKeyboardEvent<HTMLDivElement>,
+  ) => {
+    if (isNavLocked || totalSegments <= 1) return
+    if (event.key === 'ArrowLeft' && liveIndex > 0) {
+      event.preventDefault()
+      event.stopPropagation()
+      onGoToSegment(liveIndex - 1)
+    } else if (event.key === 'ArrowRight' && liveIndex < totalSegments - 1) {
+      event.preventDefault()
+      event.stopPropagation()
+      onGoToSegment(liveIndex + 1)
+    }
+  }
+
   const showHandRaise =
     liveState === 'playing' ||
     liveState === 'explaining' ||
@@ -244,31 +299,42 @@ function ActionDock({
         ref={mobileDockRef}
         className="relative z-dock flex flex-col border-t border-line-subtle bg-stage lg:hidden"
       >
-        {liveStoryboard.length > 0 && (
-          <div
-            className="flex h-0.75 w-full gap-0.5 bg-surface-2"
-            aria-hidden="true"
-          >
-            {liveStoryboard.map((segment, index) => {
-              const isPast = index < liveIndex
-              const isCurrent = index === liveIndex
-              return (
-                <div
-                  key={`m-top-seg-${segment.segment_id}-${index}`}
-                  className="relative h-full flex-1 overflow-hidden bg-line-subtle"
-                >
-                  {isPast && <div className="absolute inset-0 bg-fg-3" />}
-                  {isCurrent && (
-                    <div
-                      className="absolute inset-0 origin-left bg-accent transition-transform duration-150 will-change-transform"
-                      style={{ transform: `scaleX(${activeFillScale})` }}
-                    />
-                  )}
-                </div>
-              )
-            })}
-          </div>
-        )}
+        {totalSegments > 0 &&
+          (useCompactProgress ? (
+            <div
+              className="relative h-0.75 w-full overflow-hidden bg-line-subtle"
+              aria-hidden="true"
+            >
+              <div
+                className="absolute inset-0 origin-left bg-accent transition-transform duration-150 will-change-transform"
+                style={{ transform: `scaleX(${overallProgressScale})` }}
+              />
+            </div>
+          ) : (
+            <div
+              className="flex h-0.75 w-full gap-0.5 bg-surface-2"
+              aria-hidden="true"
+            >
+              {liveStoryboard.map((segment, index) => {
+                const isPast = index < liveIndex
+                const isCurrent = index === liveIndex
+                return (
+                  <div
+                    key={`m-top-seg-${segment.segment_id}-${index}`}
+                    className="relative h-full flex-1 overflow-hidden bg-line-subtle"
+                  >
+                    {isPast && <div className="absolute inset-0 bg-fg-3" />}
+                    {isCurrent && (
+                      <div
+                        className="absolute inset-0 origin-left bg-accent transition-transform duration-150 will-change-transform"
+                        style={{ transform: `scaleX(${activeFillScale})` }}
+                      />
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+          ))}
 
         <AnimatePresence>
           {mobileDockOpen && (
@@ -308,43 +374,71 @@ function ActionDock({
                         disabled={isNavLocked || liveIndex <= 0}
                         onClick={() => onGoToSegment(liveIndex - 1)}
                       />
-                      <div
-                        className="flex min-w-0 flex-1 items-center gap-1"
-                        role="navigation"
-                        aria-label="移动端分段进度"
-                      >
-                        {liveStoryboard.map((segment, index) => {
-                          const isPast = index < liveIndex
-                          const isCurrent = index === liveIndex
-                          return (
-                            <button
-                              key={`m-seg-${segment.segment_id}-${index}`}
-                              type="button"
-                              onClick={() => {
-                                onGoToSegment(index)
-                                setMobileDockOpen(false)
+                      {useCompactProgress ? (
+                        <div
+                          role="slider"
+                          tabIndex={isNavLocked ? -1 : 0}
+                          aria-label="移动端分段进度"
+                          aria-valuemin={1}
+                          aria-valuemax={totalSegments}
+                          aria-valuenow={liveIndex + 1}
+                          aria-valuetext={`第 ${liveIndex + 1} 段，共 ${totalSegments} 段`}
+                          onClick={(event) => handleCompactTrackClick(event, true)}
+                          onKeyDown={handleCompactTrackKeyDown}
+                          className={`flex min-h-touch min-w-0 flex-1 items-center ${
+                            isNavLocked
+                              ? 'cursor-not-allowed opacity-60'
+                              : 'cursor-pointer'
+                          }`}
+                        >
+                          <span className="relative h-1.5 w-full overflow-hidden rounded-full bg-line">
+                            <span
+                              className="absolute inset-0 origin-left bg-accent transition-transform duration-150 will-change-transform"
+                              style={{
+                                transform: `scaleX(${overallProgressScale})`,
                               }}
-                              disabled={isNavLocked}
-                              aria-label={`跳至第 ${index + 1} 段`}
-                              className="flex min-h-touch flex-1 cursor-pointer items-center disabled:cursor-not-allowed"
-                            >
-                              <span className="relative h-1 w-full overflow-hidden rounded-full bg-line">
-                                {isPast && (
-                                  <span className="absolute inset-0 bg-fg-3" />
-                                )}
-                                {isCurrent && (
-                                  <span
-                                    className="absolute inset-0 origin-left bg-accent transition-transform duration-150 will-change-transform"
-                                    style={{
-                                      transform: `scaleX(${activeFillScale})`,
-                                    }}
-                                  />
-                                )}
-                              </span>
-                            </button>
-                          )
-                        })}
-                      </div>
+                            />
+                          </span>
+                        </div>
+                      ) : (
+                        <div
+                          className="flex min-w-0 flex-1 items-center gap-1"
+                          role="navigation"
+                          aria-label="移动端分段进度"
+                        >
+                          {liveStoryboard.map((segment, index) => {
+                            const isPast = index < liveIndex
+                            const isCurrent = index === liveIndex
+                            return (
+                              <button
+                                key={`m-seg-${segment.segment_id}-${index}`}
+                                type="button"
+                                onClick={() => {
+                                  onGoToSegment(index)
+                                  setMobileDockOpen(false)
+                                }}
+                                disabled={isNavLocked}
+                                aria-label={`跳至第 ${index + 1} 段`}
+                                className="flex min-h-touch flex-1 cursor-pointer items-center disabled:cursor-not-allowed"
+                              >
+                                <span className="relative h-1 w-full overflow-hidden rounded-full bg-line">
+                                  {isPast && (
+                                    <span className="absolute inset-0 bg-fg-3" />
+                                  )}
+                                  {isCurrent && (
+                                    <span
+                                      className="absolute inset-0 origin-left bg-accent transition-transform duration-150 will-change-transform"
+                                      style={{
+                                        transform: `scaleX(${activeFillScale})`,
+                                      }}
+                                    />
+                                  )}
+                                </span>
+                              </button>
+                            )
+                          })}
+                        </div>
+                      )}
                       <IconButton
                         size="sm"
                         icon="chevron-right"
@@ -709,41 +803,89 @@ function ActionDock({
           </AnimatePresence>
         </div>
 
-        {liveStoryboard.length > 0 && (
-          <div
-            className="flex min-w-0 flex-1 items-center gap-1"
-            role="navigation"
-            aria-label="课程分段进度"
-          >
-            {liveStoryboard.map((segment, index) => {
-              const isPast = index < liveIndex
-              const isCurrent = index === liveIndex
-              return (
-                <button
-                  key={`seg-bar-${segment.segment_id}-${index}`}
-                  type="button"
-                  onClick={() => onGoToSegment(index)}
-                  disabled={isNavLocked}
-                  aria-label={`跳至第 ${index + 1} 段`}
-                  title={`第 ${index + 1} 段`}
-                  className="group relative flex h-5 flex-1 cursor-pointer items-center disabled:cursor-not-allowed"
-                >
-                  <span className="relative h-0.75 w-full overflow-hidden rounded-full bg-line">
-                    {isPast && (
-                      <span className="absolute inset-0 bg-fg-3 transition-colors group-hover:bg-fg-2" />
-                    )}
-                    {isCurrent && (
-                      <span
-                        className="absolute inset-0 origin-left bg-accent transition-transform duration-150 will-change-transform"
-                        style={{ transform: `scaleX(${activeFillScale})` }}
-                      />
-                    )}
-                  </span>
-                </button>
-              )
-            })}
-          </div>
-        )}
+        {totalSegments > 0 &&
+          (useCompactProgress ? (
+            <div
+              className="flex min-w-0 flex-1 items-center gap-2"
+              role="navigation"
+              aria-label="课程分段进度"
+            >
+              <IconButton
+                size="sm"
+                icon="chevron-left"
+                label="上一段"
+                disabled={isNavLocked || liveIndex <= 0}
+                onClick={() => onGoToSegment(liveIndex - 1)}
+              />
+              <div
+                role="slider"
+                tabIndex={isNavLocked ? -1 : 0}
+                aria-label="课程分段进度"
+                aria-valuemin={1}
+                aria-valuemax={totalSegments}
+                aria-valuenow={liveIndex + 1}
+                aria-valuetext={`第 ${liveIndex + 1} 段，共 ${totalSegments} 段`}
+                onClick={(event) => handleCompactTrackClick(event)}
+                onKeyDown={handleCompactTrackKeyDown}
+                className={`flex h-5 min-w-0 flex-1 items-center ${
+                  isNavLocked
+                    ? 'cursor-not-allowed opacity-60'
+                    : 'cursor-pointer'
+                }`}
+              >
+                <span className="relative h-1.5 w-full overflow-hidden rounded-full bg-line">
+                  <span
+                    className="absolute inset-0 origin-left bg-accent transition-transform duration-150 will-change-transform"
+                    style={{ transform: `scaleX(${overallProgressScale})` }}
+                  />
+                </span>
+              </div>
+              <IconButton
+                size="sm"
+                icon="chevron-right"
+                label="下一段"
+                disabled={isNavLocked || liveIndex >= totalSegments - 1}
+                onClick={() => onGoToSegment(liveIndex + 1)}
+              />
+              <span className="shrink-0 text-meta tabular-nums text-fg-3">
+                {compactPageText}
+              </span>
+            </div>
+          ) : (
+            <div
+              className="flex min-w-0 flex-1 items-center gap-1"
+              role="navigation"
+              aria-label="课程分段进度"
+            >
+              {liveStoryboard.map((segment, index) => {
+                const isPast = index < liveIndex
+                const isCurrent = index === liveIndex
+                return (
+                  <button
+                    key={`seg-bar-${segment.segment_id}-${index}`}
+                    type="button"
+                    onClick={() => onGoToSegment(index)}
+                    disabled={isNavLocked}
+                    aria-label={`跳至第 ${index + 1} 段`}
+                    title={`第 ${index + 1} 段`}
+                    className="group relative flex h-5 flex-1 cursor-pointer items-center disabled:cursor-not-allowed"
+                  >
+                    <span className="relative h-0.75 w-full overflow-hidden rounded-full bg-line">
+                      {isPast && (
+                        <span className="absolute inset-0 bg-fg-3 transition-colors group-hover:bg-fg-2" />
+                      )}
+                      {isCurrent && (
+                        <span
+                          className="absolute inset-0 origin-left bg-accent transition-transform duration-150 will-change-transform"
+                          style={{ transform: `scaleX(${activeFillScale})` }}
+                        />
+                      )}
+                    </span>
+                  </button>
+                )
+              })}
+            </div>
+          ))}
       </div>
 
       <motion.div
