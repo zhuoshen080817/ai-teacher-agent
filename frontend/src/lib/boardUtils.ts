@@ -12,31 +12,31 @@ export const BEAT_KIND_META: Record<BeatKind, BeatKindMeta> = {
   concept: {
     label: '概念',
     prefix: '◆',
-    textClass: 'text-fg-3',
+    textClass: 'text-chalk-gold',
     mono: false,
   },
   formula: {
     label: '公式',
     prefix: '∑',
-    textClass: 'text-fg-3',
+    textClass: 'text-chalk-mint',
     mono: true,
   },
   code: {
     label: '代码',
     prefix: '</>',
-    textClass: 'text-fg-3',
+    textClass: 'text-chalk-mint',
     mono: true,
   },
   warning: {
     label: '易错',
     prefix: '!',
-    textClass: 'text-danger',
+    textClass: 'text-chalk-coral',
     mono: false,
   },
   step: {
     label: '推导',
     prefix: '→',
-    textClass: 'text-fg-3',
+    textClass: 'text-chalk-sky',
     mono: false,
   },
 }
@@ -62,7 +62,7 @@ export function beatsToStaticHtml(
       const borderColor = idx === 0 ? COLORS.accent : COLORS.lineSubtle
       return (
         `<div class="${trigger}" style="--i:${idx};opacity:0;border-left:2px solid ${borderColor};` +
-        `background:${COLORS.surface2};padding:16px 20px;border-radius:10px;">` +
+        `background:rgba(11,24,20,0.48);padding:16px 20px;border-radius:10px;">` +
         `<div style="font-size:12px;color:${labelColor};margin-bottom:6px;font-weight:500;">` +
         `${escape(meta.label)}</div>` +
         `<div style="font-size:16px;line-height:1.75;color:${COLORS.fg1};font-variant-ligatures:none;font-feature-settings:'liga' 0,'calt' 0;font-family:${

@@ -9,9 +9,11 @@ import {
   useRef,
   useState,
 } from 'react'
+import { audioBus } from '../lib/audioBus'
 import { validateBoardHtml } from '../lib/boardUtils'
 import { buildFxRuntimeSnippet, buildFxStyle, FX_LIMITS } from '../lib/dynamicBoardFx'
-import { COLORS, FONTS } from '../styles/tokens'
+import { CHALKBOARD_COLORS } from '../lib/classroomPalette'
+import { FONTS } from '../styles/tokens'
 
 export interface BoardTrigger {
   key: number
@@ -51,14 +53,30 @@ const BASE_STYLE = `
     word-break: break-word;
     overflow-wrap: break-word;
     background: transparent;
-    color: ${COLORS.fg1};
+    color: ${CHALKBOARD_COLORS.chalkWhite};
     font-family: ${FONTS.sans};
     -webkit-font-smoothing: antialiased;
   }
   *, *::before, *::after { box-sizing: border-box; }
-  body { padding: 32px 40px; overflow-y: auto; }
+  body { padding: 28px 36px 56px; overflow-y: auto; }
   @media (max-width: 640px) {
-    body { padding: 14px 16px; }
+    body { padding: 14px 16px 40px; }
+  }
+  h1, h2, h3 {
+    color: ${CHALKBOARD_COLORS.chalkGold};
+    letter-spacing: -0.01em;
+  }
+  strong, b {
+    color: ${CHALKBOARD_COLORS.chalkGold};
+  }
+  mark {
+    background: ${CHALKBOARD_COLORS.chalkGoldSoft};
+    color: ${CHALKBOARD_COLORS.chalkGold};
+    padding: 1px 6px;
+    border-radius: 5px;
+  }
+  .warning, [data-kind="warning"], [class*="warn"], [class*="pitfall"], [class*="danger"] {
+    color: ${CHALKBOARD_COLORS.chalkCoral};
   }
   img, svg, canvas, video, iframe {
     max-width: 100%;
@@ -78,8 +96,15 @@ const BASE_STYLE = `
     overflow-y: hidden;
     -webkit-overflow-scrolling: touch;
   }
-  .katex {
+  .katex, .katex-display, .math-display {
+    color: ${CHALKBOARD_COLORS.chalkMint};
     max-width: 100%;
+  }
+  .katex-display, .math-display {
+    padding: 8px 12px;
+    border-left: 2px solid ${CHALKBOARD_COLORS.chalkMint};
+    background: rgba(9, 20, 17, 0.42);
+    border-radius: 6px;
   }
   table {
     border-collapse: collapse;
@@ -95,16 +120,30 @@ const BASE_STYLE = `
   }
   pre, code {
     font-family: ${FONTS.mono};
+    color: ${CHALKBOARD_COLORS.chalkMint};
+  }
+  pre {
+    background: rgba(9, 20, 17, 0.56);
+    border: 1px solid rgba(124, 229, 197, 0.22);
+    border-radius: 8px;
+    padding: 12px 14px;
+  }
+  :not(pre) > code {
+    background: rgba(9, 20, 17, 0.52);
+    border: 1px solid rgba(124, 229, 197, 0.22);
+    padding: 1px 6px;
+    border-radius: 5px;
+    font-size: 0.92em;
   }
   .board-code-line-highlight {
-    background: ${COLORS.accentSoft} !important;
+    background: ${CHALKBOARD_COLORS.chalkGoldSoft} !important;
     border-radius: 6px;
     transition: background 150ms cubic-bezier(0.2, 0.9, 0.3, 1);
   }
-  ::selection { background: ${COLORS.accentSoft}; }
+  ::selection { background: ${CHALKBOARD_COLORS.chalkGoldSoft}; }
   ::-webkit-scrollbar { width: 8px; height: 8px; }
   ::-webkit-scrollbar-thumb {
-    background: ${COLORS.lineStrong};
+    background: rgba(243, 245, 238, 0.24);
     border-radius: 999px;
   }
 ${buildFxStyle()}
@@ -114,6 +153,7 @@ const GUARDRAIL_STYLE = `
   html, body {
     max-width: 100% !important;
     min-width: 0 !important;
+    background: transparent !important;
     overflow-x: hidden !important;
     word-break: break-word;
     overflow-wrap: break-word;
@@ -277,6 +317,8 @@ function buildRuntime(boardId: string, defaultTrigger = 'reveal-1'): string {
 
     function reveal(node) {
       if (!node || !node.style) return;
+      if (node.getAttribute && node.getAttribute('data-fx-chibi') === '1') return;
+      if (node.closest && node.closest('[data-fx-chibi="1"]')) return;
       var tag = (node.tagName || '').toUpperCase();
       if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'DEFS' || tag === 'MARKER' || tag === 'TITLE') {
         return;
@@ -711,6 +753,10 @@ ${buildFxRuntimeSnippet()}
         } else {
           play(data.trigger, data.triggerKey, data.highlightLines);
         }
+      } else if (data.type === 'board:progress') {
+        fxApplyLiveProgress(data.progress, data.speaking, data.speed);
+      } else if (data.type === 'board:settle-all') {
+        fxSettleAllByUser();
       }
     });
 
@@ -864,6 +910,9 @@ function DynamicBoard({
     reason: string
   } | null>(null)
   const [retrySeed, setRetrySeed] = useState(0)
+  const [writingKey, setWritingKey] = useState('')
+  const lastPostedProgressAtRef = useRef(0)
+  const lastPostedSpeakingRef = useRef(false)
 
   const validation = useMemo(
     () => validateBoardHtml(htmlCode, fallbackText),
@@ -923,6 +972,8 @@ function DynamicBoard({
 
       if (data.type === 'board:ready') {
         setReadyKey(instanceKey)
+      } else if (data.type === 'board:writing-state') {
+        setWritingKey((data as { writing?: boolean }).writing ? instanceKey : '')
       } else if (data.type === 'board:done') {
         if (typeof data.triggerKey === 'number' && data.triggerKey > 0) {
           onAnimationComplete?.(data.triggerKey)
@@ -973,6 +1024,55 @@ function DynamicBoard({
     onAnimationComplete,
   ])
 
+  // 订阅 audioBus 高频进度（ref + 节流直发 iframe，零 React 重渲染）
+  useEffect(() => {
+    if (!ready || effectiveFallbackReason || !isActive) return
+    const frame = iframeRef.current
+    if (!frame?.contentWindow) return
+    lastPostedProgressAtRef.current = 0
+    lastPostedSpeakingRef.current = false
+
+    const unsubscribe = audioBus.subscribeProgress((payload) => {
+      const targetWindow = iframeRef.current?.contentWindow
+      if (!targetWindow) return
+      const isTeacher = payload.channel === 'teacher' && payload.speaking
+      const now = Date.now()
+      if (
+        isTeacher === lastPostedSpeakingRef.current &&
+        isTeacher &&
+        now - lastPostedProgressAtRef.current < 32 &&
+        payload.segmentProgress < 0.995
+      ) {
+        return
+      }
+      if (!isTeacher && !lastPostedSpeakingRef.current) {
+        return
+      }
+      lastPostedProgressAtRef.current = now
+      lastPostedSpeakingRef.current = isTeacher
+      targetWindow.postMessage(
+        {
+          type: 'board:progress',
+          progress: isTeacher ? payload.segmentProgress : 1,
+          speaking: isTeacher,
+          speed: payload.speed,
+        },
+        '*',
+      )
+    })
+
+    return () => {
+      unsubscribe()
+    }
+  }, [ready, effectiveFallbackReason, isActive, instanceKey])
+
+  const isLiveWriting = writingKey === instanceKey && isActive
+
+  const handleSettleAll = () => {
+    setWritingKey('')
+    iframeRef.current?.contentWindow?.postMessage({ type: 'board:settle-all' }, '*')
+  }
+
   const heightClass = fill
     ? 'h-full w-full'
     : tall
@@ -983,49 +1083,59 @@ function DynamicBoard({
     <div
       className={
         headless
-          ? `lecture-board ${fill ? 'h-full w-full' : ''}`
-          : `lecture-board overflow-hidden rounded-md border transition-colors duration-300 ${
-              isActive ? 'border-line-strong' : 'border-line-subtle'
-            } ${fill ? 'h-full w-full' : ''}`
+          ? `lecture-board relative ${fill ? 'h-full w-full' : ''}`
+          : `classroom-wood-frame lecture-board relative overflow-hidden rounded-md transition-colors duration-300 ${
+              fill ? 'flex h-full w-full flex-col' : ''
+            }`
       }
     >
       {!headless && (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line-subtle bg-surface-2 px-4 py-2">
-          <div className="flex items-center gap-2 text-meta text-fg-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-chalk-line bg-chalkboard-well/80 px-4 py-2">
+          <div className="flex items-center gap-2 text-meta text-chalk-muted">
             <span
               className={`h-1.5 w-1.5 rounded-full ${
-                isActive ? 'bg-accent' : 'bg-fg-3'
+                isActive ? 'bg-chalk-gold' : 'bg-chalk-muted'
               }`}
             />
-            动态板书
+            黑板板书
           </div>
           <div className="flex flex-wrap items-center gap-2">
             {typeof pptPage === 'number' && pptPage > 0 && (
-              <span className="rounded-xs bg-accent-soft px-2 py-0.5 text-meta text-accent">
+              <span className="rounded-xs bg-chalk-gold-soft px-2 py-0.5 text-meta text-chalk-gold">
                 PPT p.{pptPage}
               </span>
             )}
             {activeHighlightLines.length > 0 && (
-              <span className="rounded-xs bg-surface-3 px-2 py-0.5 text-meta text-fg-2">
+              <span className="rounded-xs bg-chalkboard-base px-2 py-0.5 text-meta text-chalk-mint">
                 高亮第 {activeHighlightLines.join(', ')} 行
               </span>
             )}
             {focusLabel && (
-              <span className="max-w-55 truncate rounded-xs bg-surface-3 px-2 py-0.5 text-meta text-fg-2">
+              <span className="max-w-55 truncate rounded-xs bg-chalkboard-base px-2 py-0.5 text-meta text-chalk-white">
                 {focusLabel}
               </span>
             )}
-            <span className="text-meta text-fg-3">
+            <span className="text-meta text-chalk-muted">
               {label ?? `第 ${segmentIndex + 1} 段`}
             </span>
           </div>
         </div>
       )}
 
+      {isLiveWriting && (
+        <button
+          type="button"
+          onClick={handleSettleAll}
+          className="absolute top-2.5 right-3 z-dock inline-flex min-h-touch cursor-pointer items-center gap-1.5 rounded-full border border-chalk-gold/45 bg-chalkboard-well/90 px-3 py-1 text-meta font-medium text-chalk-gold shadow-e1 transition-colors duration-150 hover:border-chalk-gold hover:text-chalk-white lg:min-h-0 lg:py-1"
+        >
+          立即显示全部板书
+        </button>
+      )}
+
       <BoardErrorBoundary plainLines={validation.plainLines}>
         {effectiveFallbackReason ? (
-          <div className={`dark-scroll overflow-y-auto bg-transparent p-4 lg:p-8 ${heightClass}`}>
-            <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-sm bg-surface-2 px-4 py-2 text-meta text-fg-2">
+          <div className={`classroom-slate-surface dark-scroll overflow-y-auto p-4 lg:p-8 ${heightClass}`}>
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-sm border border-chalk-line bg-chalkboard-well/80 px-4 py-2 text-meta text-chalk-muted">
               <span>
                 板书 HTML 渲染容错触发（{effectiveFallbackReason}
                 ），已自动降级为纯文本板书
@@ -1037,19 +1147,19 @@ function DynamicBoard({
                     setFallbackState(null)
                     setRetrySeed((prev) => prev + 1)
                   }}
-                  className="inline-flex min-h-touch min-w-touch cursor-pointer items-center justify-center rounded-xs bg-surface-3 px-3 py-1 text-meta text-accent transition hover:text-fg-1 lg:min-h-0 lg:min-w-0 lg:px-2.5 lg:py-0.5"
+                  className="inline-flex min-h-touch min-w-touch cursor-pointer items-center justify-center rounded-xs bg-chalkboard-base px-3 py-1 text-meta text-chalk-gold transition hover:text-chalk-white lg:min-h-0 lg:min-w-0 lg:px-2.5 lg:py-0.5"
                 >
                   重试渲染
                 </button>
               )}
             </div>
-            <div className="space-y-3 text-read text-fg-1">
+            <div className="space-y-3 text-read text-chalk-white">
               {validation.plainLines.map((line, index) => (
                 <p
                   key={`fallback-line-${index}`}
                   className={`whitespace-pre-wrap rounded-xs px-2 py-0.5 ${
                     activeHighlightLines.includes(index + 1)
-                      ? 'bg-accent-soft'
+                      ? 'bg-chalk-gold-soft text-chalk-gold'
                       : ''
                   }`}
                 >
@@ -1067,10 +1177,14 @@ function DynamicBoard({
             referrerPolicy="no-referrer"
             srcDoc={srcDoc}
             onLoad={() => setReadyKey(instanceKey)}
-            className={`w-full border-0 bg-stage ${heightClass}`}
+            className={`w-full border-0 ${
+              headless ? 'bg-transparent' : 'classroom-slate-surface'
+            } ${heightClass}`}
           />
         )}
       </BoardErrorBoundary>
+
+      {!headless && <div className="classroom-chalk-tray" aria-hidden="true" />}
     </div>
   )
 }

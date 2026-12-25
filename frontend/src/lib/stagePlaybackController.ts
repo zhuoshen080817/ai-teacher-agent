@@ -134,6 +134,7 @@ export class StagePlaybackController {
     const sentences = splitSentences(segmentSpeech)
     if (sentences.length === 0) {
       if (this.session !== session) return
+      this.deps.audioBus.publishSegmentProgress(1, false, this.deps.getSpeed())
       this.deps.dispatch({ type: 'SET_TTS_STATUS', status: 'idle' })
       this.deps.dispatch({
         type: 'SET_STATE',
@@ -142,6 +143,17 @@ export class StagePlaybackController {
       return
     }
 
+    const totalChars = Math.max(
+      1,
+      sentences.reduce((n, s) => n + Math.max(1, s.trim().length), 0),
+    )
+    let doneChars = 0
+    const emitSeg = (ratio: number, len: number, speaking: boolean) =>
+      this.deps.audioBus.publishSegmentProgress(
+        (doneChars + len * Math.max(0, Math.min(1, ratio))) / totalChars,
+        speaking,
+        this.deps.getSpeed(),
+      )
     const prefetchFn = this.deps.prefetchNextSentence ?? prefetchTts
 
     try {
@@ -150,6 +162,7 @@ export class StagePlaybackController {
         const sentence = sentences[i].trim()
         if (!sentence) continue
 
+        const sentenceLen = Math.max(1, sentence.length)
         const sentenceBase = this.pageSpokenText
         let revealed = false
 
@@ -178,6 +191,7 @@ export class StagePlaybackController {
             progress: 0.02,
             resetKeywords: true,
           })
+          emitSeg(0.02, sentenceLen, true)
           syncKeywords(0.02)
           if (i + 1 < sentences.length && this.session === session) {
             prefetchFn(sentences[i + 1], this.deps.getSpeed())
@@ -201,6 +215,7 @@ export class StagePlaybackController {
               sentence,
               progress: ratio,
             })
+            emitSeg(ratio, sentenceLen, true)
             syncKeywords(ratio)
           },
         })
@@ -208,6 +223,8 @@ export class StagePlaybackController {
         if (this.session !== session || !result.completed) return
 
         if (!revealed) handleStart()
+        emitSeg(1, sentenceLen, i < sentences.length - 1)
+        doneChars += sentenceLen
         this.deps.dispatch({
           type: 'SET_CAPTION_SYNC',
           sentence,
@@ -218,6 +235,7 @@ export class StagePlaybackController {
       }
     } catch (error) {
       if (this.session !== session) return
+      this.deps.audioBus.publishSegmentProgress(1, false, this.deps.getSpeed())
       const friendly = formatTtsErrorMessage(error)
       if (!friendly) return
       this.deps.dispatch({
@@ -234,6 +252,7 @@ export class StagePlaybackController {
     if (this.session !== session) return
     if (!options.isRemedial && this.deps.getState().liveIndex !== index) return
 
+    this.deps.audioBus.publishSegmentProgress(1, false, this.deps.getSpeed())
     this.deps.dispatch({ type: 'SET_TTS_STATUS', status: 'idle' })
     this.deps.dispatch({
       type: 'SET_STATE',

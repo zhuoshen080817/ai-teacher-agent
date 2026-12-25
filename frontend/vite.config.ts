@@ -51,8 +51,9 @@ export default defineConfig({
         ],
       },
       workbox: {
-        globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
+        globPatterns: ['**/*.{js,css,html,ico,png,webp,svg,woff2}'],
         globIgnores: [
+          '**/tutor/*.png',
           '**/elk-*.js',
           '**/cytoscape*.js',
           '**/*Diagram-*.js',

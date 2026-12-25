@@ -405,6 +405,8 @@ export interface PlayTtsOptions {
   maxRetries?: number
   bypassCache?: boolean
   onProgress?: (progress: TtsProgress) => void
+  /** 仅在音频真正启动/结束时回调底层 HTMLAudioElement，用于口型振幅分析（绝不阻塞或干扰播放） */
+  onAudioElement?: (audio: HTMLAudioElement | null) => void
 }
 
 function classifyPlayRejection(error: unknown): TtsError {
@@ -514,6 +516,7 @@ export function playTts(text: string, options: PlayTtsOptions = {}): TtsPlayback
       rafId = 0
     }
     if (audio) {
+      options.onAudioElement?.(null)
       audio.onended = null
       audio.onerror = null
       audio.ontimeupdate = null
@@ -631,6 +634,7 @@ export function playTts(text: string, options: PlayTtsOptions = {}): TtsPlayback
         cleanup()
         return
       }
+      options.onAudioElement?.(element)
       resolveStarted(true)
       emitProgress(0.02)
       if (

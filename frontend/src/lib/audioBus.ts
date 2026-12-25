@@ -27,7 +27,16 @@ export interface AudioBusPlayOptions {
   onProgress?: (progress: TtsProgress) => void
 }
 
+export interface AudioProgressPayload {
+  speaking: boolean
+  channel: AudioChannel | null
+  sentenceProgress: number
+  segmentProgress: number
+  speed: number
+}
+
 type AudioBusListener = (snapshot: AudioBusSnapshot) => void
+type AudioProgressListener = (payload: AudioProgressPayload) => void
 
 /**
  * 全局单一音频总线（AudioBus）：
@@ -40,6 +49,8 @@ export class AudioBus {
   private activeChannel: AudioChannel | null = null
   private speakingMessageId: string | null = null
   private listeners = new Set<AudioBusListener>()
+  private pl = new Set<AudioProgressListener>()
+  private p = { s: false, r: 0, g: 0, v: 1, el: null as HTMLAudioElement | null }
 
   getSnapshot(): AudioBusSnapshot {
     return {
@@ -63,6 +74,41 @@ export class AudioBus {
     this.listeners.forEach((listener) => listener(snapshot))
   }
 
+  getProgressSnapshot(): AudioProgressPayload {
+    const p = this.p
+    return {
+      speaking: p.s && this.currentPlayback !== null,
+      channel: this.activeChannel,
+      sentenceProgress: p.r,
+      segmentProgress: p.g,
+      speed: p.v,
+    }
+  }
+
+  getActiveAudioElement(): HTMLAudioElement | null {
+    return this.p.s && this.currentPlayback ? this.p.el : null
+  }
+
+  subscribeProgress(listener: AudioProgressListener): () => void {
+    this.pl.add(listener)
+    listener(this.getProgressSnapshot())
+    return () => this.pl.delete(listener)
+  }
+
+  private emitP() {
+    if (!this.pl.size) return
+    const snap = this.getProgressSnapshot()
+    this.pl.forEach((fn) => fn(snap))
+  }
+
+  publishSegmentProgress(progress: number, speaking: boolean, speed?: number) {
+    const p = this.p
+    p.g = Number.isFinite(progress) ? Math.max(0, Math.min(1, progress)) : 0
+    p.s = speaking
+    if (speed && speed > 0) p.v = speed
+    this.emitP()
+  }
+
   isChannelPlaying(channel: AudioChannel): boolean {
     return this.currentPlayback !== null && this.activeChannel === channel
   }
@@ -77,6 +123,7 @@ export class AudioBus {
     this.currentPlayback = null
     this.activeChannel = null
     this.speakingMessageId = null
+    this.p = { s: false, r: 0, g: 0, v: this.p.v, el: null }
     if (playback) {
       try {
         playback.stop()
@@ -88,6 +135,7 @@ export class AudioBus {
       cancelPrefetchTts()
     }
     this.emit()
+    this.emitP()
     return this.generation
   }
 
@@ -102,18 +150,23 @@ export class AudioBus {
     }
 
     const token = this.stopAll()
+    this.p.v = options.speed && Number.isFinite(options.speed) ? options.speed : 1
     const playback = playTts(trimmed, {
       speed: options.speed,
       fetchTimeoutMs: options.fetchTimeoutMs,
       playStartTimeoutMs: options.playStartTimeoutMs,
       maxRetries: options.maxRetries,
       bypassCache: options.bypassCache,
-      onProgress: options.onProgress
-        ? (progress) => {
-            if (this.generation !== token) return
-            options.onProgress?.(progress)
-          }
-        : undefined,
+      onAudioElement: (el) => {
+        if (this.generation === token) this.p.el = el
+      },
+      onProgress: (progress) => {
+        if (this.generation !== token) return
+        this.p.r = progress.ratio
+        this.p.s = true
+        options.onProgress?.(progress)
+        this.emitP()
+      },
     })
 
     // 二次校验：防止同步阶段被更高优先级中断抢占
@@ -133,6 +186,8 @@ export class AudioBus {
         return
       }
       if (!didStart) return
+      this.p.s = true
+      this.emitP()
       options.onStarted?.()
     })
 
@@ -154,7 +209,10 @@ export class AudioBus {
         this.currentPlayback = null
         this.activeChannel = null
         this.speakingMessageId = null
+        this.p.s = false
+        this.p.el = null
         this.emit()
+        this.emitP()
       }
     }
   }

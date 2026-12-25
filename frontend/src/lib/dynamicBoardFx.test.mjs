@@ -288,5 +288,64 @@ describe('DynamicBoard FX 编舞纯算法与注意力护栏契约', () => {
     assert.ok(boardSrc.includes("notify('board:done'"), '必须保留 board:done')
     assert.ok(boardSrc.includes("notify('board:error'"), '必须保留 board:error')
     assert.ok(boardSrc.includes('autoFx(refs.root)'), '必须在 play 前执行 autoFx(root)')
+    assert.ok(boardSrc.includes("data.type === 'board:progress'"), '必须支持 board:progress 语速同步协议')
+    assert.ok(boardSrc.includes("data.type === 'board:settle-all'"), '必须支持 board:settle-all 立即显示全部板书')
+  })
+
+  it('7. 口速进度逐句揭示算法：0 -> 0.5 -> 1.0 单调推进，静音或完成时立刻全显落定', () => {
+    const startPlan = fx.calcProgressRevealPlan(10, 0, true)
+    assert.equal(startPlan.settled, false)
+    assert.equal(startPlan.activeUnitIndex, 0)
+    assert.ok(startPlan.activeUnitProgress > 0 && startPlan.activeUnitProgress <= 1)
+
+    const midPlan = fx.calcProgressRevealPlan(10, 0.5, true)
+    assert.equal(midPlan.settled, false)
+    assert.equal(midPlan.activeUnitIndex, 5)
+    assert.equal(midPlan.revealedUnits, 5)
+
+    const latePlan = fx.calcProgressRevealPlan(10, 0.85, true)
+    assert.equal(latePlan.settled, false)
+    assert.ok(latePlan.activeUnitIndex > midPlan.activeUnitIndex)
+
+    // 播放完成或静默态必须无条件落定全显
+    const donePlan = fx.calcProgressRevealPlan(10, 1.0, true)
+    assert.equal(donePlan.settled, true)
+    assert.equal(donePlan.revealedUnits, 10)
+
+    const silentPlan = fx.calcProgressRevealPlan(10, 0.2, false)
+    assert.equal(silentPlan.settled, true)
+    assert.equal(silentPlan.revealedUnits, 10)
+
+    const emptyPlan = fx.calcProgressRevealPlan(0, 0.5, true)
+    assert.equal(emptyPlan.settled, true)
+  })
+
+  it('8. Q 版执笔老师小人坐标边界保护、纯矢量 SVG 完整性与中文/英文分词护栏', () => {
+    // 移动端 390×420 越界钳位
+    const topLeft = fx.clampChibiPosition(-80, -30, { width: 390, height: 420 })
+    assert.equal(topLeft.x, 6)
+    assert.equal(topLeft.y, 6)
+
+    const bottomRight = fx.clampChibiPosition(999, 999, { width: 390, height: 420 })
+    assert.equal(bottomRight.x, 390 - 40 - 6)
+    assert.equal(bottomRight.y, 420 - 44 - 6)
+
+    const nanSafe = fx.clampChibiPosition(Number.NaN, Number.POSITIVE_INFINITY, {
+      width: 1440,
+      height: 700,
+    })
+    assert.ok(Number.isFinite(nanSafe.x) && nanSafe.x >= 6 && nanSafe.x <= 1440 - 46)
+    assert.ok(Number.isFinite(nanSafe.y) && nanSafe.y >= 6 && nanSafe.y <= 700 - 50)
+
+    // 中英文混合切分：不劈开英文标识符，标点紧跟前词
+    const segs = fx.splitChalkSegments('指针 p 保存的是内存地址，如 0x100。')
+    assert.equal(segs.join(''), '指针 p 保存的是内存地址，如 0x100。')
+    assert.ok(segs.some((s) => s.includes('0x100')))
+    assert.ok(segs.length >= 4)
+
+    // 纯矢量 Q 版小人 SVG 完整且具备眼镜、白衬衫与粉笔尖
+    const svg = fx.buildChibiTeacherSvg()
+    assert.ok(svg.startsWith('<svg') && svg.endsWith('</svg>'))
+    assert.ok(svg.includes('fx-chibi-dust'))
   })
 })

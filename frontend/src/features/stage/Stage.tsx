@@ -19,6 +19,10 @@ import type {
   RemedialSegment,
   TtsStatus,
 } from '../../lib/liveReducer'
+import {
+  CHALKBOARD_COLORS,
+  CHIBI_TEACHER_COLORS,
+} from '../../lib/classroomPalette'
 import { SPRINGS, STAGE_EXIT_TRANSITION } from '../../styles/tokens'
 import type {
   QuickFeedbackState,
@@ -34,6 +38,104 @@ import StageMeta from './StageMeta'
 import VoiceLine from './VoiceLine'
 
 const LectureBoard = lazy(loadLectureBoard)
+const TutorAvatar = lazy(() => import('./TutorAvatar'))
+
+/** 极细精致黑板粉笔槽装饰（纯装饰 aria-hidden，绝不遮挡或挤压核心教学区） */
+function ClassroomChalkTrayProps() {
+  const c = CHIBI_TEACHER_COLORS
+  return (
+    <div
+      className="classroom-chalk-tray relative flex shrink-0 items-center overflow-visible"
+      data-classroom-chalk-tray="1"
+      aria-hidden="true"
+    >
+      <svg
+        viewBox="0 0 220 18"
+        className="pointer-events-none absolute bottom-0.5 left-4 h-3.5 w-44 lg:left-8 lg:h-4 lg:w-52"
+        fill="none"
+      >
+        {/* 彩色微缩粉笔：白、暖金、薄荷青、珊瑚粉 */}
+        <rect
+          x="6"
+          y="10.5"
+          width="26"
+          height="4.2"
+          rx="1.6"
+          transform="rotate(-2 6 10.5)"
+          fill={CHALKBOARD_COLORS.chalkWhite}
+          fillOpacity="0.92"
+        />
+        <rect
+          x="36"
+          y="11"
+          width="22"
+          height="4"
+          rx="1.6"
+          transform="rotate(1.5 36 11)"
+          fill={CHALKBOARD_COLORS.chalkGold}
+          fillOpacity="0.92"
+        />
+        <rect
+          x="62"
+          y="10.8"
+          width="20"
+          height="3.8"
+          rx="1.5"
+          transform="rotate(-1.5 62 10.8)"
+          fill={CHALKBOARD_COLORS.chalkMint}
+          fillOpacity="0.9"
+        />
+        <rect
+          x="86"
+          y="11.2"
+          width="17"
+          height="3.8"
+          rx="1.5"
+          transform="rotate(2 86 11.2)"
+          fill={CHALKBOARD_COLORS.chalkCoral}
+          fillOpacity="0.88"
+        />
+        {/* 微缩木柄毛毡黑板擦 */}
+        <g transform="translate(122, 5)">
+          <rect
+            x="0"
+            y="5.5"
+            width="40"
+            height="5.5"
+            rx="1.2"
+            fill={c.eraserFelt}
+          />
+          <rect
+            x="1"
+            y="10"
+            width="38"
+            height="1.4"
+            rx="0.6"
+            fill={CHALKBOARD_COLORS.chalkWhite}
+            fillOpacity="0.45"
+          />
+          <rect
+            x="2"
+            y="0.5"
+            width="36"
+            height="5.5"
+            rx="1.8"
+            fill={c.eraserWood}
+          />
+          <line
+            x1="5"
+            y1="2.2"
+            x2="35"
+            y2="2.2"
+            stroke={CHALKBOARD_COLORS.chalkGold}
+            strokeOpacity="0.28"
+            strokeWidth="0.9"
+          />
+        </g>
+      </svg>
+    </div>
+  )
+}
 
 export interface StageProps {
   subject: string
@@ -437,160 +539,183 @@ function Stage({
           onSaveBoard={onSaveBoard}
         />
 
-        <div className="relative min-h-0 flex-1 overflow-hidden lg:min-h-90">
-          <motion.div
-            animate={{
-              opacity: boardDimmed ? 0.4 : 1,
-              scale: boardDimmed ? 0.98 : 1,
-            }}
-            transition={SPRINGS.ui}
-            className="relative h-full w-full overflow-hidden"
+        <div className="flex min-h-0 flex-1 flex-col lg:px-4 lg:pt-1.5">
+          <div
+            data-classroom-board="1"
+            className="classroom-wood-frame flex min-h-0 flex-1 flex-col overflow-hidden"
           >
-            {exitingBoard && (
+            <div className="classroom-slate-surface relative min-h-0 flex-1 overflow-hidden lg:min-h-90">
               <motion.div
-                key={`exit-${exitingBoard.key}`}
-                initial={{ x: 0, opacity: 1 }}
-                animate={
-                  currentIsReady ? { x: -24, opacity: 0 } : { x: 0, opacity: 1 }
-                }
-                transition={STAGE_EXIT_TRANSITION}
-                className="pointer-events-none absolute inset-0"
+                animate={{
+                  opacity: boardDimmed ? 0.4 : 1,
+                  scale: boardDimmed ? 0.98 : 1,
+                }}
+                transition={SPRINGS.ui}
+                className="relative h-full w-full overflow-hidden"
               >
-                {renderExitingBoard(exitingBoard)}
+                {exitingBoard && (
+                  <motion.div
+                    key={`exit-${exitingBoard.key}`}
+                    initial={{ x: 0, opacity: 1 }}
+                    animate={
+                      currentIsReady
+                        ? { x: -24, opacity: 0 }
+                        : { x: 0, opacity: 1 }
+                    }
+                    transition={STAGE_EXIT_TRANSITION}
+                    className="pointer-events-none absolute inset-0"
+                  >
+                    {renderExitingBoard(exitingBoard)}
+                  </motion.div>
+                )}
+
+                <motion.div
+                  key={`enter-${currentBoardKey}`}
+                  initial={
+                    exitingBoard
+                      ? { x: 24, scale: 0.985, opacity: 0 }
+                      : { x: 0, scale: 1, opacity: 1 }
+                  }
+                  animate={
+                    currentIsReady
+                      ? { x: 0, scale: 1, opacity: 1 }
+                      : { x: 24, scale: 0.985, opacity: 0 }
+                  }
+                  transition={SPRINGS.stage}
+                  className="relative h-full w-full"
+                >
+                  {remedialActive && remedialBoard ? (
+                    remedialBoard.beats && remedialBoard.beats.length > 0 ? (
+                      <ChalkBoard
+                        beats={remedialBoard.beats}
+                        triggeredIds={triggeredBeatIds}
+                        triggeredKeywordMap={triggeredKeywordMap}
+                        activeBeatId={activeBeatId}
+                        segmentIndex={liveIndex}
+                        isActive={boardIsActive}
+                        fill
+                        headless
+                      />
+                    ) : (
+                      <DynamicBoard
+                        htmlCode={remedialBoard.html_code}
+                        trigger={boardTrigger}
+                        defaultTrigger={
+                          remedialBoard.animation_trigger || 'reveal-remedial'
+                        }
+                        segmentIndex={liveIndex}
+                        fallbackText={remedialBoard.speech_intro}
+                        onReady={handleCurrentDynamicReady}
+                        onAnimationComplete={onBoardAnimationComplete}
+                        isActive={boardIsActive}
+                        fill
+                        headless
+                      />
+                    )
+                  ) : activeLiveSegment?.beats &&
+                    activeLiveSegment.beats.length > 0 ? (
+                    <ChalkBoard
+                      beats={activeLiveSegment.beats}
+                      triggeredIds={triggeredBeatIds}
+                      triggeredKeywordMap={triggeredKeywordMap}
+                      activeBeatId={activeBeatId}
+                      segmentIndex={liveIndex}
+                      pptPage={activeLiveSegment.ppt_page}
+                      isActive={boardIsActive}
+                      fill
+                      headless
+                    />
+                  ) : activeLiveSegment?.html_code ? (
+                    <DynamicBoard
+                      htmlCode={activeLiveSegment.html_code}
+                      trigger={boardTrigger}
+                      defaultTrigger={
+                        activeLiveSegment.animation_trigger || 'reveal-1'
+                      }
+                      segmentIndex={liveIndex}
+                      pptPage={activeLiveSegment.ppt_page}
+                      highlightLines={activeLiveSegment.highlight_lines}
+                      fallbackText={activeLiveSegment.speech_intro}
+                      onReady={handleCurrentDynamicReady}
+                      onAnimationComplete={onBoardAnimationComplete}
+                      isActive={boardIsActive}
+                      fill
+                      headless
+                    />
+                  ) : (
+                    <Suspense fallback={<BoardSuspenseFallback />}>
+                      <LectureBoard
+                        content={activeLiveSegment?.board_content ?? ''}
+                        segmentIndex={liveIndex}
+                        highlightLines={liveHighlightLines}
+                        isActive={boardIsActive}
+                        fill
+                        headless
+                      />
+                    </Suspense>
+                  )}
+                </motion.div>
+
+                {isPreparing && (
+                  <div className="classroom-slate-surface absolute inset-0 z-10 flex flex-col justify-center gap-4 px-10">
+                    <div className="chalk-skeleton-bar w-[55%]" />
+                    <div className="chalk-skeleton-bar w-[80%]" />
+                    <div className="chalk-skeleton-bar w-[72%]" />
+                    <div className="chalk-skeleton-bar w-[45%]" />
+                  </div>
+                )}
               </motion.div>
-            )}
 
-            <motion.div
-              key={`enter-${currentBoardKey}`}
-              initial={
-                exitingBoard
-                  ? { x: 24, scale: 0.985, opacity: 0 }
-                  : { x: 0, scale: 1, opacity: 1 }
-              }
-              animate={
-                currentIsReady
-                  ? { x: 0, scale: 1, opacity: 1 }
-                  : { x: 24, scale: 0.985, opacity: 0 }
-              }
-              transition={SPRINGS.stage}
-              className="relative h-full w-full"
-            >
-              {remedialActive && remedialBoard ? (
-                remedialBoard.beats && remedialBoard.beats.length > 0 ? (
-                  <ChalkBoard
-                    beats={remedialBoard.beats}
-                    triggeredIds={triggeredBeatIds}
-                    triggeredKeywordMap={triggeredKeywordMap}
-                    activeBeatId={activeBeatId}
-                    segmentIndex={liveIndex}
-                    isActive={boardIsActive}
-                    fill
-                    headless
-                  />
-                ) : (
-                  <DynamicBoard
-                    htmlCode={remedialBoard.html_code}
-                    trigger={boardTrigger}
-                    defaultTrigger={remedialBoard.animation_trigger || 'reveal-remedial'}
-                    segmentIndex={liveIndex}
-                    fallbackText={remedialBoard.speech_intro}
-                    onReady={handleCurrentDynamicReady}
-                    onAnimationComplete={onBoardAnimationComplete}
-                    isActive={boardIsActive}
-                    fill
-                    headless
-                  />
-                )
-              ) : activeLiveSegment?.beats &&
-                activeLiveSegment.beats.length > 0 ? (
-                <ChalkBoard
-                  beats={activeLiveSegment.beats}
-                  triggeredIds={triggeredBeatIds}
-                  triggeredKeywordMap={triggeredKeywordMap}
-                  activeBeatId={activeBeatId}
-                  segmentIndex={liveIndex}
-                  pptPage={activeLiveSegment.ppt_page}
-                  isActive={boardIsActive}
-                  fill
-                  headless
-                />
-              ) : activeLiveSegment?.html_code ? (
-                <DynamicBoard
-                  htmlCode={activeLiveSegment.html_code}
-                  trigger={boardTrigger}
-                  defaultTrigger={activeLiveSegment.animation_trigger || 'reveal-1'}
-                  segmentIndex={liveIndex}
-                  pptPage={activeLiveSegment.ppt_page}
-                  highlightLines={activeLiveSegment.highlight_lines}
-                  fallbackText={activeLiveSegment.speech_intro}
-                  onReady={handleCurrentDynamicReady}
-                  onAnimationComplete={onBoardAnimationComplete}
-                  isActive={boardIsActive}
-                  fill
-                  headless
-                />
-              ) : (
-                <Suspense fallback={<BoardSuspenseFallback />}>
-                  <LectureBoard
-                    content={activeLiveSegment?.board_content ?? ''}
-                    segmentIndex={liveIndex}
-                    highlightLines={liveHighlightLines}
-                    isActive={boardIsActive}
-                    fill
-                    headless
-                  />
-                </Suspense>
+              {/* 左右边缘 48px 隐形翻页热区（桌面端，置于老师小窗下方避免遮挡其收起热区） */}
+              {!isQuizOverlayVisible && liveIndex > 0 && (
+                <button
+                  type="button"
+                  disabled={isNavLocked}
+                  onClick={() => onGoToSegment(liveIndex - 1)}
+                  aria-label="上一页分镜"
+                  className="group absolute top-4 bottom-4 left-0 z-dock hidden w-12 cursor-pointer items-center justify-center bg-transparent text-chalk-muted opacity-0 transition-opacity duration-150 hover:opacity-100 disabled:pointer-events-none lg:flex"
+                >
+                  <span className="flex h-8 w-8 items-center justify-center rounded-full bg-chalkboard-well/85">
+                    <Icon name="chevron-left" />
+                  </span>
+                </button>
               )}
-            </motion.div>
 
-            {isPreparing && (
-              <div className="stage-canvas-surface absolute inset-0 z-10 flex flex-col justify-center gap-4 px-10">
-                <div className="chalk-skeleton-bar w-[55%]" />
-                <div className="chalk-skeleton-bar w-[80%]" />
-                <div className="chalk-skeleton-bar w-[72%]" />
-                <div className="chalk-skeleton-bar w-[45%]" />
-              </div>
-            )}
-          </motion.div>
+              {!isQuizOverlayVisible && liveIndex < liveStoryboard.length - 1 && (
+                <button
+                  type="button"
+                  disabled={isNavLocked}
+                  onClick={() => onGoToSegment(liveIndex + 1)}
+                  aria-label="下一页分镜"
+                  className="group absolute top-4 bottom-48 right-0 z-dock hidden w-12 cursor-pointer items-center justify-center bg-transparent text-chalk-muted opacity-0 transition-opacity duration-150 hover:opacity-100 disabled:pointer-events-none lg:flex"
+                >
+                  <span className="flex h-8 w-8 items-center justify-center rounded-full bg-chalkboard-well/85">
+                    <Icon name="chevron-right" />
+                  </span>
+                </button>
+              )}
 
-          {/* 左右边缘 48px 隐形翻页热区（桌面端） */}
-          {!isQuizOverlayVisible && liveIndex > 0 && (
-            <button
-              type="button"
-              disabled={isNavLocked}
-              onClick={() => onGoToSegment(liveIndex - 1)}
-              aria-label="上一页分镜"
-              className="group absolute inset-y-0 left-0 z-dock hidden w-12 cursor-pointer items-center justify-center bg-transparent text-fg-3 opacity-0 transition-opacity duration-150 hover:opacity-100 disabled:pointer-events-none lg:flex"
-            >
-              <span className="flex h-8 w-8 items-center justify-center rounded-full bg-surface-3/80">
-                <Icon name="chevron-left" />
-              </span>
-            </button>
-          )}
+              {/* 形态 A：精美写实御姐老师实时动嘴讲课小窗（懒加载，零首屏 JS 膨胀） */}
+              <Suspense fallback={null}>
+                <TutorAvatar
+                  isStageActive={boardIsActive}
+                  hidden={isQuizOverlayVisible}
+                />
+              </Suspense>
 
-          {!isQuizOverlayVisible && liveIndex < liveStoryboard.length - 1 && (
-            <button
-              type="button"
-              disabled={isNavLocked}
-              onClick={() => onGoToSegment(liveIndex + 1)}
-              aria-label="下一页分镜"
-              className="group absolute inset-y-0 right-0 z-dock hidden w-12 cursor-pointer items-center justify-center bg-transparent text-fg-3 opacity-0 transition-opacity duration-150 hover:opacity-100 disabled:pointer-events-none lg:flex"
-            >
-              <span className="flex h-8 w-8 items-center justify-center rounded-full bg-surface-3/80">
-                <Icon name="chevron-right" />
-              </span>
-            </button>
-          )}
+              <QuizSheet
+                liveState={liveState}
+                activeQuiz={activeQuiz}
+                quizChoice={quizChoice}
+                quizVerdict={quizVerdict}
+                renderInlineText={renderQuizInlineText}
+                onSelect={onQuizSelect}
+                onPlayFeedback={onPlayQuizFeedback}
+              />
+            </div>
 
-          <QuizSheet
-            liveState={liveState}
-            activeQuiz={activeQuiz}
-            quizChoice={quizChoice}
-            quizVerdict={quizVerdict}
-            renderInlineText={renderQuizInlineText}
-            onSelect={onQuizSelect}
-            onPlayFeedback={onPlayQuizFeedback}
-          />
+            <ClassroomChalkTrayProps />
+          </div>
         </div>
 
         <VoiceLine
