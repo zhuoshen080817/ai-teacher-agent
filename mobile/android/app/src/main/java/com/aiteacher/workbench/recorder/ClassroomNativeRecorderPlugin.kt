@@ -107,6 +107,8 @@ class ClassroomNativeRecorderPlugin : Plugin() {
                     put("fileName", outcome.fileName ?: "")
                     put("mimeType", outcome.mimeType)
                     put("createdAt", outcome.createdAt)
+                    put("micRoute", outcome.micRoute)
+                    put("micLabel", outcome.micLabel)
                 }
                 call.resolve(ret)
             } else {
@@ -263,6 +265,8 @@ class ClassroomNativeRecorderPlugin : Plugin() {
             put("elapsedMs", snap.elapsedMs)
             put("bytesWritten", snap.bytesWritten)
             put("level", snap.level)
+            put("micRoute", snap.micRoute)
+            put("micLabel", snap.micLabel)
             if (snap.errorCode != null) put("errorCode", snap.errorCode)
             if (snap.errorMessage != null) put("errorMessage", snap.errorMessage)
         }

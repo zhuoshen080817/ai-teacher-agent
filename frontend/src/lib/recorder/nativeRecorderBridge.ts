@@ -13,6 +13,8 @@ export type NativeRecorderState =
   | 'stopped'
   | 'error'
 
+export type NativeMicRoute = 'builtin_mic' | 'default'
+
 export interface NativeAvailabilityInfo {
   available: boolean
   platform: string
@@ -25,12 +27,16 @@ export interface NativeStartResult {
   fileName: string
   mimeType: string
   createdAt?: number
+  micRoute?: NativeMicRoute | string
+  micLabel?: string
 }
 
 export interface NativeControlResult {
   state: NativeRecorderState | string
   elapsedMs?: number
   bytesWritten?: number
+  micRoute?: NativeMicRoute | string
+  micLabel?: string
 }
 
 export interface NativeRecordingStatus {
@@ -39,6 +45,8 @@ export interface NativeRecordingStatus {
   elapsedMs: number
   bytesWritten: number
   level: number
+  micRoute?: NativeMicRoute | string
+  micLabel?: string
   errorCode?: string | null
   errorMessage?: string | null
 }
@@ -180,6 +188,20 @@ export function decodeBase64ToBytes(base64: string): Uint8Array<ArrayBuffer> {
 export function normalizeNativeLevel(level: unknown): number {
   const value = typeof level === 'number' && Number.isFinite(level) ? level : 0
   return Math.max(0, Math.min(1, value))
+}
+
+export function normalizeNativeMicRoute(route: unknown): NativeMicRoute {
+  return route === 'builtin_mic' ? 'builtin_mic' : 'default'
+}
+
+export function normalizeNativeMicLabel(
+  label: unknown,
+  route: NativeMicRoute,
+): string {
+  if (typeof label === 'string' && label.trim().length > 0) {
+    return label.trim()
+  }
+  return route === 'builtin_mic' ? '手机机身麦克风' : '系统默认麦克风'
 }
 
 export function buildNativeFileName(

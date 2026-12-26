@@ -247,6 +247,7 @@ function createBrowserEnv() {
   let recorderFallbackOnOptions = false
   let recorderActualMimeType = ''
   let getUserMediaImpl = async () => createFakeStream()
+  let enumerateDevicesImpl = null
   let wakeLockRequestImpl = null
 
   function addListener(map, type, fn) {
@@ -428,6 +429,12 @@ function createBrowserEnv() {
       getUserMedia(constraints) {
         return getUserMediaImpl(constraints)
       },
+      enumerateDevices() {
+        if (enumerateDevicesImpl) {
+          return enumerateDevicesImpl()
+        }
+        return Promise.resolve([])
+      },
     },
     locks: {
       async request(_name, _opts, cb) {
@@ -501,6 +508,9 @@ function createBrowserEnv() {
     },
     setGetUserMedia(fn) {
       getUserMediaImpl = fn
+    },
+    setEnumerateDevices(fn) {
+      enumerateDevicesImpl = fn
     },
     setWakeLockRequest(fn) {
       wakeLockRequestImpl = fn
@@ -588,7 +598,7 @@ const recordingStore = await import('./recordingStore.ts')
 const classroomRecorder = await import('./classroomRecorder.ts')
 const uploadLib = await import('../upload.ts')
 
-const { pickRecorderFormat } = mediaSupport
+const { pickPreferredBuiltInMicDeviceId, pickRecorderFormat } = mediaSupport
 const { appendChunk, createSession, getSession, listChunks } = recordingStore
 const { ClassroomRecorderEngine } = classroomRecorder
 const { computeRetryDelayMs, isRetryableUploadError, uploadApiJson, uploadFilesInChunks } =
@@ -2278,6 +2288,276 @@ describe('录音引擎与弱网分片上传极端边界加固', () => {
       assert.equal(snap.nativeKeepAlive, true)
       assert.equal(snap.warning, null)
       assert.ok(getStatusCalls > statusCallsBefore)
+
+      engine.dispose()
+      delete globalThis.window.Capacitor
+    })
+  })
+
+  describe('10. 机身内置麦克风锁定与蓝牙耳机听音隔离', () => {
+    it('pickPreferredBuiltInMicDeviceId 正确避开 AirPods/FreeBuds/Bluetooth Hands-Free 选出 Built-in Mic，并在无内置麦或全空 label 时返回 null', () => {
+      assert.equal(
+        pickPreferredBuiltInMicDeviceId([
+          { kind: 'audioinput', deviceId: 'default', label: '默认 - AirPods Pro Hands-Free AG Audio' },
+          { kind: 'audioinput', deviceId: 'communications', label: 'Built-in Microphone' },
+          { kind: 'audioinput', deviceId: 'bt-1', label: 'HUAWEI FreeBuds Pro 3 Hands-Free' },
+          { kind: 'audioinput', deviceId: 'bt-2', label: 'Sony WH-1000XM5 Bluetooth Headset' },
+          { kind: 'audioinput', deviceId: 'wired-1', label: 'USB-C Headphone 耳机麦克风' },
+          { kind: 'audiooutput', deviceId: 'spk-1', label: 'Built-in Speaker' },
+          { kind: 'audioinput', deviceId: 'builtin-hw-1', label: 'Built-in Microphone' },
+        ]),
+        'builtin-hw-1',
+      )
+
+      // 同时存在 virtual default 与物理机身麦时，优先选物理 deviceId
+      assert.equal(
+        pickPreferredBuiltInMicDeviceId([
+          { kind: 'audioinput', deviceId: 'default', label: 'Default - Microphone Array (Intel Smart Sound)' },
+          { kind: 'audioinput', deviceId: 'arr-hw-2', label: 'Microphone Array (Intel Smart Sound)' },
+          { kind: 'audioinput', deviceId: 'earbuds-1', label: 'Galaxy Buds2 Pro' },
+        ]),
+        'arr-hw-2',
+      )
+
+      // 中文内置麦与非耳机默认麦均能准确识别
+      assert.equal(
+        pickPreferredBuiltInMicDeviceId([
+          { kind: 'audioinput', deviceId: 'bt-cn', label: '蓝牙耳机麦克风' },
+          { kind: 'audioinput', deviceId: 'cn-builtin', label: '内置麦克风 (Realtek)' },
+        ]),
+        'cn-builtin',
+      )
+      assert.equal(
+        pickPreferredBuiltInMicDeviceId([
+          { kind: 'audioinput', deviceId: 'default', label: '默认麦克风' },
+        ]),
+        'default',
+      )
+
+      // 权限授予前全空 label 必须安全返回 null
+      assert.equal(
+        pickPreferredBuiltInMicDeviceId([
+          { kind: 'audioinput', deviceId: '', label: '' },
+          { kind: 'audioinput', deviceId: 'dev-1', label: '   ' },
+        ]),
+        null,
+      )
+
+      // 仅有蓝牙/耳机麦或非内置外接麦时返回 null
+      assert.equal(
+        pickPreferredBuiltInMicDeviceId([
+          { kind: 'audioinput', deviceId: 'bt-a', label: 'AirPods Max' },
+          { kind: 'audioinput', deviceId: 'bt-b', label: 'FreeBuds 5i Earbuds' },
+          { kind: 'audioinput', deviceId: 'bt-c', label: 'Bluetooth Hands-Free' },
+        ]),
+        null,
+      )
+      assert.equal(
+        pickPreferredBuiltInMicDeviceId([
+          { kind: 'audioinput', deviceId: 'usb-condenser', label: 'Blue Yeti USB Studio Mic' },
+        ]),
+        null,
+      )
+      assert.equal(pickPreferredBuiltInMicDeviceId([]), null)
+      assert.equal(pickPreferredBuiltInMicDeviceId(null), null)
+    })
+
+    it('Web 录音探测到内置麦时使用 ideal deviceId 且关闭 AEC/NS/AGC；遇到 OverconstrainedError 时无缝回退不中断', async () => {
+      installEnv()
+      delete globalThis.window.Capacitor
+
+      env.setEnumerateDevices(async () => [
+        { kind: 'audioinput', deviceId: 'bt-airpods', label: 'AirPods Pro Hands-Free' },
+        { kind: 'audioinput', deviceId: 'mac-internal', label: 'MacBook Pro Internal Microphone' },
+      ])
+
+      const capturedConstraints = []
+      env.setGetUserMedia(async (constraints) => {
+        capturedConstraints.push(constraints)
+        return createFakeStream()
+      })
+
+      const engine = new ClassroomRecorderEngine()
+      await engine.start()
+      await flushAsyncWork()
+
+      assert.equal(capturedConstraints.length, 1)
+      assert.deepEqual(capturedConstraints[0].audio.deviceId, { ideal: 'mac-internal' })
+      assert.equal(capturedConstraints[0].audio.echoCancellation, false)
+      assert.equal(capturedConstraints[0].audio.noiseSuppression, false)
+      assert.equal(capturedConstraints[0].audio.autoGainControl, false)
+      assert.equal(engine.getSnapshot().micRoute, 'builtin_mic')
+      assert.equal(engine.getSnapshot().micLabel, '机身麦克风')
+
+      await engine.cancel()
+      assert.equal(engine.getSnapshot().micRoute, 'default')
+
+      // 验证 OverconstrainedError 安全回退到标准远场约束
+      const fallbackConstraints = []
+      env.setGetUserMedia(async (constraints) => {
+        fallbackConstraints.push(constraints)
+        if (constraints?.audio && typeof constraints.audio === 'object' && 'deviceId' in constraints.audio) {
+          const err = new Error('Overconstrained')
+          err.name = 'OverconstrainedError'
+          throw err
+        }
+        return createFakeStream()
+      })
+
+      await engine.start()
+      await flushAsyncWork()
+
+      assert.equal(fallbackConstraints.length, 2)
+      assert.deepEqual(fallbackConstraints[0].audio.deviceId, { ideal: 'mac-internal' })
+      assert.equal('deviceId' in fallbackConstraints[1].audio, false)
+      assert.equal(engine.getSnapshot().state, 'recording')
+      assert.equal(engine.getSnapshot().micRoute, 'default')
+
+      await engine.cancel()
+      engine.dispose()
+    })
+
+    it('Web 权限前设备 label 全空时保持原始远场约束无 deviceId 且 micRoute 为 default', async () => {
+      installEnv()
+      delete globalThis.window.Capacitor
+
+      env.setEnumerateDevices(async () => [
+        { kind: 'audioinput', deviceId: '', label: '' },
+        { kind: 'audioinput', deviceId: 'opaque-1', label: '' },
+      ])
+
+      const capturedConstraints = []
+      env.setGetUserMedia(async (constraints) => {
+        capturedConstraints.push(constraints)
+        return createFakeStream()
+      })
+
+      const engine = new ClassroomRecorderEngine()
+      await engine.start()
+      await flushAsyncWork()
+
+      assert.equal(capturedConstraints.length, 1)
+      assert.equal('deviceId' in capturedConstraints[0].audio, false)
+      assert.equal(engine.getSnapshot().state, 'recording')
+      assert.equal(engine.getSnapshot().micRoute, 'default')
+      assert.equal(engine.getSnapshot().micLabel, '系统默认麦克风')
+
+      await engine.cancel()
+      engine.dispose()
+    })
+
+    it('Android 原生桥接透传 startRecording 与 getStatus 的 micRoute="builtin_mic" 与 micLabel 状态', async () => {
+      installEnv()
+      let currentRoute = 'builtin_mic'
+      let currentLabel = '手机机身麦克风'
+
+      globalThis.window.Capacitor = {
+        Plugins: {
+          ClassroomNativeRecorder: {
+            async isAvailable() {
+              return { available: true, platform: 'android', apiLevel: 35, recordingActive: false }
+            },
+            async startRecording() {
+              return {
+                sessionId: 'native-mic-lock-1',
+                fileName: 'class-mic.m4a',
+                mimeType: 'audio/mp4',
+                createdAt: Date.now(),
+                micRoute: currentRoute,
+                micLabel: currentLabel,
+              }
+            },
+            async pauseRecording() {
+              return {
+                state: 'paused',
+                elapsedMs: 2000,
+                bytesWritten: 16384,
+                micRoute: currentRoute,
+                micLabel: currentLabel,
+              }
+            },
+            async resumeRecording() {
+              return {
+                state: 'recording',
+                elapsedMs: 2000,
+                bytesWritten: 16384,
+                micRoute: currentRoute,
+                micLabel: currentLabel,
+              }
+            },
+            async getStatus() {
+              return {
+                state: 'recording',
+                sessionId: 'native-mic-lock-1',
+                elapsedMs: 2500,
+                bytesWritten: 20480,
+                level: 0.45,
+                micRoute: currentRoute,
+                micLabel: currentLabel,
+              }
+            },
+            async stopRecording() {
+              return {
+                sessionId: 'native-mic-lock-1',
+                fileName: 'class-mic.m4a',
+                mimeType: 'audio/mp4',
+                sizeBytes: 20480,
+                durationMs: 2500,
+                createdAt: Date.now(),
+              }
+            },
+            async readRecordingChunk() {
+              return {
+                sessionId: 'native-mic-lock-1',
+                offset: 0,
+                bytesRead: 0,
+                totalBytes: 0,
+                eof: true,
+                data: '',
+              }
+            },
+            async discardRecording() {
+              return { deleted: true }
+            },
+            async getPendingRecordings() {
+              return { recordings: [] }
+            },
+          },
+        },
+      }
+
+      const engine = new ClassroomRecorderEngine()
+      await engine.start()
+      await flushAsyncWork()
+
+      let snap = engine.getSnapshot()
+      assert.equal(snap.state, 'recording')
+      assert.equal(snap.nativeKeepAlive, true)
+      assert.equal(snap.micRoute, 'builtin_mic')
+      assert.equal(snap.micLabel, '手机机身麦克风')
+
+      // 模拟录制中途原生状态回报变化并通过可见性回切触发 syncNativeStatus
+      currentRoute = 'default'
+      currentLabel = '系统默认麦克风'
+      env.emitVisibility('visible')
+      await flushAsyncWork()
+      snap = engine.getSnapshot()
+      assert.equal(snap.micRoute, 'default')
+      assert.equal(snap.micLabel, '系统默认麦克风')
+
+      // 再次通过 AudioDeviceCallback 重新锁定机身麦后同步更新
+      currentRoute = 'builtin_mic'
+      currentLabel = '手机机身麦克风'
+      env.emitVisibility('visible')
+      await flushAsyncWork()
+      snap = engine.getSnapshot()
+      assert.equal(snap.micRoute, 'builtin_mic')
+      assert.equal(snap.micLabel, '手机机身麦克风')
+
+      await engine.cancel()
+      snap = engine.getSnapshot()
+      assert.equal(snap.micRoute, 'default')
+      assert.equal(snap.micLabel, '系统默认麦克风')
 
       engine.dispose()
       delete globalThis.window.Capacitor

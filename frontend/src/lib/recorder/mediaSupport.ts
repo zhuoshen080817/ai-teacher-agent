@@ -1,5 +1,18 @@
 export type AudioExt = 'webm' | 'm4a' | 'ogg'
 
+export type MicRoute = 'builtin_mic' | 'default'
+
+export interface AudioInputDeviceLike {
+  kind?: string
+  deviceId?: string
+  label?: string
+}
+
+export interface ClassroomStreamResult {
+  stream: MediaStream
+  usedPreferredBuiltInMic: boolean
+}
+
 export interface RecorderFormat {
   mimeType: string
   ext: AudioExt
@@ -41,6 +54,117 @@ export const CLASSROOM_AUDIO_CONSTRAINTS: MediaStreamConstraints = {
     noiseSuppression: false,
     autoGainControl: false,
   },
+}
+
+const HEADSET_OR_BLUETOOTH_KEYWORDS: readonly string[] = [
+  'bluetooth',
+  'hands-free',
+  'handsfree',
+  'headset',
+  'airpods',
+  'freebuds',
+  'earbuds',
+  'buds',
+  'headphone',
+  'earphone',
+  '耳机',
+  '蓝牙',
+]
+
+const EXPLICIT_BUILTIN_MIC_KEYWORDS: readonly string[] = [
+  'built-in',
+  'built in',
+  'internal',
+  'microphone array',
+  '麦克风阵列',
+  '内置',
+]
+
+const DEFAULT_BUILTIN_MIC_KEYWORDS: readonly string[] = ['默认']
+
+function matchesAnyKeyword(
+  normalizedLabel: string,
+  keywords: readonly string[],
+): boolean {
+  return keywords.some((kw) => normalizedLabel.includes(kw))
+}
+
+function isHeadsetOrBluetoothLabel(label: string): boolean {
+  const normalized = label.trim().toLowerCase()
+  if (!normalized) return false
+  return matchesAnyKeyword(normalized, HEADSET_OR_BLUETOOTH_KEYWORDS)
+}
+
+/**
+ * 从浏览器枚举到的音频设备列表中挑选机身内置麦克风 deviceId：
+ * - 仅考虑 kind === 'audioinput' 且拥有非空 label 与 deviceId 的设备
+ * - 优先排除蓝牙/有线耳机麦与 Windows communications 虚拟通话设备
+ * - 按明确内置麦关键词（built-in / internal / microphone array / 内置，非 default 虚拟 ID 优先）
+ *   到非耳机默认麦关键词（默认）逐级匹配；全空 label 或无内置麦时安全返回 null
+ */
+export function pickPreferredBuiltInMicDeviceId(
+  devices: readonly AudioInputDeviceLike[] | null | undefined,
+): string | null {
+  if (!Array.isArray(devices) || devices.length === 0) return null
+
+  const candidates: Array<{ deviceId: string; lowerId: string; lowerLabel: string }> = []
+  for (const device of devices) {
+    if (!device || device.kind !== 'audioinput') continue
+    const deviceId = typeof device.deviceId === 'string' ? device.deviceId.trim() : ''
+    const label = typeof device.label === 'string' ? device.label.trim() : ''
+    if (!deviceId || !label) continue
+    const lowerId = deviceId.toLowerCase()
+    if (lowerId === 'communications') continue
+    const lowerLabel = label.toLowerCase()
+    if (matchesAnyKeyword(lowerLabel, HEADSET_OR_BLUETOOTH_KEYWORDS)) continue
+    candidates.push({ deviceId, lowerId, lowerLabel })
+  }
+
+  if (candidates.length === 0) return null
+
+  const concreteBuiltIn = candidates.find(
+    (item) =>
+      item.lowerId !== 'default' &&
+      matchesAnyKeyword(item.lowerLabel, EXPLICIT_BUILTIN_MIC_KEYWORDS),
+  )
+  if (concreteBuiltIn) return concreteBuiltIn.deviceId
+
+  const anyBuiltIn = candidates.find((item) =>
+    matchesAnyKeyword(item.lowerLabel, EXPLICIT_BUILTIN_MIC_KEYWORDS),
+  )
+  if (anyBuiltIn) return anyBuiltIn.deviceId
+
+  const defaultNonHeadset = candidates.find((item) =>
+    matchesAnyKeyword(item.lowerLabel, DEFAULT_BUILTIN_MIC_KEYWORDS),
+  )
+  if (defaultNonHeadset) return defaultNonHeadset.deviceId
+
+  return null
+}
+
+export async function resolvePreferredBuiltInMicDeviceId(): Promise<
+  string | null
+> {
+  if (
+    typeof navigator === 'undefined' ||
+    !navigator.mediaDevices ||
+    typeof navigator.mediaDevices.enumerateDevices !== 'function'
+  ) {
+    return null
+  }
+  try {
+    const devices = await navigator.mediaDevices.enumerateDevices()
+    return pickPreferredBuiltInMicDeviceId(devices)
+  } catch {
+    return null
+  }
+}
+
+function isStreamUsingHeadsetLabel(stream: MediaStream): boolean {
+  const track = stream.getAudioTracks?.()[0]
+  const label = typeof track?.label === 'string' ? track.label.trim() : ''
+  if (!label) return false
+  return isHeadsetOrBluetoothLabel(label)
 }
 
 const MIC_PERMISSION_GUIDES: string[] = [
@@ -125,7 +249,9 @@ export function pickRecorderFormat(): RecorderFormat {
   return { mimeType: '', ext: 'webm' }
 }
 
-export async function requestClassroomStream(): Promise<MediaStream> {
+export async function requestClassroomStreamWithMeta(
+  preferredDeviceId?: string | null,
+): Promise<ClassroomStreamResult> {
   if (!isSecureMediaContext()) {
     throw createRecorderNamedError(
       'InsecureContextError',
@@ -133,8 +259,45 @@ export async function requestClassroomStream(): Promise<MediaStream> {
     )
   }
 
+  const trimmedId =
+    typeof preferredDeviceId === 'string' ? preferredDeviceId.trim() : ''
+
+  if (trimmedId) {
+    const preferredConstraints: MediaStreamConstraints = {
+      audio: {
+        channelCount: { ideal: 1 },
+        deviceId: { ideal: trimmedId },
+        echoCancellation: false,
+        noiseSuppression: false,
+        autoGainControl: false,
+      },
+    }
+    try {
+      const stream =
+        await navigator.mediaDevices.getUserMedia(preferredConstraints)
+      return {
+        stream,
+        usedPreferredBuiltInMic: !isStreamUsingHeadsetLabel(stream),
+      }
+    } catch (error) {
+      const errName = error instanceof Error ? error.name : ''
+      if (
+        errName !== 'OverconstrainedError' &&
+        errName !== 'NotFoundError' &&
+        errName !== 'TypeError' &&
+        !(error instanceof TypeError)
+      ) {
+        throw error
+      }
+      // 指定 ideal 机身麦仍被个别内核拒绝时，无缝回退到标准远场约束
+    }
+  }
+
   try {
-    return await navigator.mediaDevices.getUserMedia(CLASSROOM_AUDIO_CONSTRAINTS)
+    const stream = await navigator.mediaDevices.getUserMedia(
+      CLASSROOM_AUDIO_CONSTRAINTS,
+    )
+    return { stream, usedPreferredBuiltInMic: false }
   } catch (error) {
     const errName = error instanceof Error ? error.name : ''
     if (
@@ -142,10 +305,18 @@ export async function requestClassroomStream(): Promise<MediaStream> {
       errName === 'TypeError' ||
       error instanceof TypeError
     ) {
-      return await navigator.mediaDevices.getUserMedia({ audio: true })
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      return { stream, usedPreferredBuiltInMic: false }
     }
     throw error
   }
+}
+
+export async function requestClassroomStream(
+  preferredDeviceId?: string | null,
+): Promise<MediaStream> {
+  const result = await requestClassroomStreamWithMeta(preferredDeviceId)
+  return result.stream
 }
 
 export function mapGetUserMediaError(error: unknown): RecorderErrorInfo {

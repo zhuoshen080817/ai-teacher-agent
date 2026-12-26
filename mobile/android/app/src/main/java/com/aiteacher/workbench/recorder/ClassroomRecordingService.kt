@@ -10,14 +10,20 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.media.MediaMetadataRetriever
 import android.media.MediaRecorder
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Base64
 import android.util.Log
+import androidx.annotation.RequiresApi
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
@@ -60,6 +66,8 @@ class ClassroomRecordingService : Service() {
         val fileName: String? = null,
         val mimeType: String = MIME_TYPE,
         val createdAt: Long = 0L,
+        val micRoute: String = MIC_ROUTE_DEFAULT,
+        val micLabel: String = MIC_LABEL_DEFAULT,
         val errorCode: String? = null,
         val errorMessage: String? = null,
     )
@@ -70,6 +78,8 @@ class ClassroomRecordingService : Service() {
         val elapsedMs: Long,
         val bytesWritten: Long,
         val level: Double,
+        val micRoute: String = MIC_ROUTE_DEFAULT,
+        val micLabel: String = MIC_LABEL_DEFAULT,
         val errorCode: String? = null,
         val errorMessage: String? = null,
     )
@@ -236,6 +246,10 @@ class ClassroomRecordingService : Service() {
         private const val AUDIO_BIT_RATE = 64000
         private const val AUDIO_CHANNELS = 1
         const val MIME_TYPE = "audio/mp4"
+        const val MIC_ROUTE_BUILTIN = "builtin_mic"
+        const val MIC_ROUTE_DEFAULT = "default"
+        const val MIC_LABEL_BUILTIN = "手机机身麦克风"
+        const val MIC_LABEL_DEFAULT = "系统默认麦克风"
 
         private const val MAX_WAKE_LOCK_MS = 4L * 60L * 60L * 1000L
         const val DEFAULT_CHUNK_READ_BYTES = 512 * 1024
@@ -252,6 +266,8 @@ class ClassroomRecordingService : Service() {
         private var state: RecordingState = RecordingState.IDLE
         private var mediaRecorder: MediaRecorder? = null
         private var wakeLock: PowerManager.WakeLock? = null
+        private var audioDeviceCallback: AudioDeviceCallback? = null
+        private var audioCallbackManager: AudioManager? = null
 
         private var activeSessionId: String? = null
         private var activeFileName: String? = null
@@ -259,8 +275,38 @@ class ClassroomRecordingService : Service() {
         private var activeCreatedAt: Long = 0L
         private var accumulatedMs: Long = 0L
         private var segmentStartRealtimeMs: Long = 0L
+        private var activeMicRoute: String = MIC_ROUTE_DEFAULT
+        private var activeMicLabel: String = MIC_LABEL_DEFAULT
         private var lastErrorCode: String? = null
         private var lastErrorMessage: String? = null
+
+        /**
+         * 探测手机机身内置麦克风（API 28+）：
+         * - 仅筛选 AudioDeviceInfo.TYPE_BUILTIN_MIC 输入源，绝不路由至蓝牙/有线耳机麦
+         * - 多麦机型优先选择底部主麦（address == "bottom"），否则取首个可用机身内置麦
+         * - 严禁切 MODE_IN_COMMUNICATION 或调用 startBluetoothSco()，保障蓝牙耳机维持 A2DP 高清听音
+         */
+        @RequiresApi(Build.VERSION_CODES.P)
+        fun findBuiltInMicDevice(audioManager: AudioManager): AudioDeviceInfo? {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return null
+            val inputDevices = try {
+                audioManager.getDevices(AudioManager.GET_DEVICES_INPUTS)
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to query audio input devices: ${e.message}")
+                return null
+            }
+            val builtInMics = inputDevices.filter { device ->
+                device.type == AudioDeviceInfo.TYPE_BUILTIN_MIC && device.isSource
+            }
+            if (builtInMics.isEmpty()) return null
+            return builtInMics.firstOrNull { device ->
+                try {
+                    device.address.equals("bottom", ignoreCase = true)
+                } catch (ignored: Exception) {
+                    false
+                }
+            } ?: builtInMics.first()
+        }
 
         fun hasRecordAudioPermission(context: Context): Boolean {
             return ContextCompat.checkSelfPermission(
@@ -292,6 +338,8 @@ class ClassroomRecordingService : Service() {
                             fileName = activeFileName ?: buildDefaultFileName(activeCreatedAt),
                             mimeType = MIME_TYPE,
                             createdAt = activeCreatedAt,
+                            micRoute = activeMicRoute,
+                            micLabel = activeMicLabel,
                         )
                     }
                 }
@@ -369,6 +417,9 @@ class ClassroomRecordingService : Service() {
             }
 
             mediaRecorder?.resume()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                reconfirmBuiltInMicForContextLocked(context.applicationContext, "resume")
+            }
             segmentStartRealtimeMs = SystemClock.elapsedRealtime()
             state = RecordingState.RECORDING
             writeActiveSidecarLocked(context.applicationContext, "recording")
@@ -588,6 +639,8 @@ class ClassroomRecordingService : Service() {
                         fileName = activeFileName ?: buildDefaultFileName(activeCreatedAt),
                         mimeType = MIME_TYPE,
                         createdAt = activeCreatedAt,
+                        micRoute = activeMicRoute,
+                        micLabel = activeMicLabel,
                     )
                 }
             }
@@ -598,8 +651,19 @@ class ClassroomRecordingService : Service() {
             val fileName = buildDefaultFileName(createdAt)
             val outputFile = resolveSafeFile(dir, "$sid.m4a")
 
+            val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            val preferredBuiltInMic = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && audioManager != null) {
+                findBuiltInMicDevice(audioManager)
+            } else {
+                null
+            }
+            var resolvedMicRoute = MIC_ROUTE_DEFAULT
+            var resolvedMicLabel = MIC_LABEL_DEFAULT
+
             val recorder = createMediaRecorder(appContext)
             try {
+                // 始终使用标准 AudioSource.MIC，严禁 VOICE_COMMUNICATION / startBluetoothSco / MODE_IN_COMMUNICATION，
+                // 避免触发蓝牙耳机切换 HFP/SCO 导致听音音质劣化。
                 recorder.setAudioSource(MediaRecorder.AudioSource.MIC)
                 recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
                 recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
@@ -618,10 +682,31 @@ class ClassroomRecordingService : Service() {
                     activeService?.stopForegroundAndSelf()
                 }
                 recorder.prepare()
+
+                var micLocked = false
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && preferredBuiltInMic != null) {
+                    micLocked = tryApplyPreferredBuiltInMic(recorder, preferredBuiltInMic, "pre-start")
+                }
+
                 acquireWakeLockLocked(appContext)
                 recorder.start()
+
+                // 兼容个别 ROM 仅在 start() 后才接受 setPreferredDevice 的情况
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && preferredBuiltInMic != null && !micLocked) {
+                    micLocked = tryApplyPreferredBuiltInMic(recorder, preferredBuiltInMic, "post-start")
+                }
+
+                if (micLocked) {
+                    resolvedMicRoute = MIC_ROUTE_BUILTIN
+                    resolvedMicLabel = MIC_LABEL_BUILTIN
+                } else if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+                    Log.i(TAG, "Android API ${Build.VERSION.SDK_INT} < 28, falling back to default mic routing")
+                } else {
+                    Log.w(TAG, "Built-in mic lock not active (device=${preferredBuiltInMic != null}), falling back to default mic")
+                }
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to prepare/start MediaRecorder", e)
+                unregisterAudioDeviceCallbackLocked()
                 safeReleaseRecorder(recorder)
                 releaseWakeLockLocked()
                 if (outputFile.exists() && outputFile.length() == 0L) {
@@ -652,9 +737,15 @@ class ClassroomRecordingService : Service() {
             activeCreatedAt = createdAt
             accumulatedMs = 0L
             segmentStartRealtimeMs = SystemClock.elapsedRealtime()
+            activeMicRoute = resolvedMicRoute
+            activeMicLabel = resolvedMicLabel
             lastErrorCode = null
             lastErrorMessage = null
             state = RecordingState.RECORDING
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && audioManager != null) {
+                registerAudioDeviceCallbackLocked(audioManager)
+            }
 
             writeMetadataSidecar(
                 dir = dir,
@@ -673,10 +764,120 @@ class ClassroomRecordingService : Service() {
                 fileName = fileName,
                 mimeType = MIME_TYPE,
                 createdAt = createdAt,
+                micRoute = resolvedMicRoute,
+                micLabel = resolvedMicLabel,
             )
         }
 
+        @RequiresApi(Build.VERSION_CODES.P)
+        private fun tryApplyPreferredBuiltInMic(
+            recorder: MediaRecorder,
+            builtInMic: AudioDeviceInfo,
+            stage: String,
+        ): Boolean {
+            return try {
+                val applied = recorder.setPreferredDevice(builtInMic)
+                val address = try {
+                    builtInMic.address
+                } catch (ignored: Exception) {
+                    ""
+                }
+                if (applied) {
+                    Log.i(
+                        TAG,
+                        "[$stage] Locked MediaRecorder to TYPE_BUILTIN_MIC (id=${builtInMic.id}, address=$address)",
+                    )
+                } else {
+                    Log.w(
+                        TAG,
+                        "[$stage] MediaRecorder.setPreferredDevice(TYPE_BUILTIN_MIC) returned false (id=${builtInMic.id}, address=$address)",
+                    )
+                }
+                applied
+            } catch (e: Exception) {
+                Log.w(
+                    TAG,
+                    "[$stage] setPreferredDevice(TYPE_BUILTIN_MIC) failed safely: ${e.javaClass.simpleName}: ${e.message}",
+                )
+                false
+            }
+        }
+
+        @RequiresApi(Build.VERSION_CODES.P)
+        private fun registerAudioDeviceCallbackLocked(audioManager: AudioManager) {
+            unregisterAudioDeviceCallbackLocked()
+            val callback = object : AudioDeviceCallback() {
+                override fun onAudioDevicesAdded(addedDevices: Array<AudioDeviceInfo>?) {
+                    if (addedDevices.isNullOrEmpty()) return
+                    synchronized(stateLock) {
+                        reconfirmBuiltInMicLocked(audioManager, "device-added")
+                    }
+                }
+
+                override fun onAudioDevicesRemoved(removedDevices: Array<AudioDeviceInfo>?) {
+                    if (removedDevices.isNullOrEmpty()) return
+                    synchronized(stateLock) {
+                        reconfirmBuiltInMicLocked(audioManager, "device-removed")
+                    }
+                }
+            }
+            try {
+                audioManager.registerAudioDeviceCallback(callback, Handler(Looper.getMainLooper()))
+                audioDeviceCallback = callback
+                audioCallbackManager = audioManager
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to register AudioDeviceCallback: ${e.message}")
+            }
+        }
+
+        private fun unregisterAudioDeviceCallbackLocked() {
+            val cb = audioDeviceCallback
+            val am = audioCallbackManager
+            audioDeviceCallback = null
+            audioCallbackManager = null
+            if (cb != null && am != null) {
+                try {
+                    am.unregisterAudioDeviceCallback(cb)
+                } catch (e: Exception) {
+                    Log.w(TAG, "unregisterAudioDeviceCallback warning: ${e.message}")
+                }
+            }
+        }
+
+        @RequiresApi(Build.VERSION_CODES.P)
+        private fun reconfirmBuiltInMicForContextLocked(context: Context, reason: String) {
+            val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+            reconfirmBuiltInMicLocked(audioManager, reason)
+        }
+
+        @RequiresApi(Build.VERSION_CODES.P)
+        private fun reconfirmBuiltInMicLocked(audioManager: AudioManager, reason: String) {
+            if (state != RecordingState.RECORDING && state != RecordingState.PAUSED) return
+            val recorder = mediaRecorder ?: return
+            val builtInMic = findBuiltInMicDevice(audioManager)
+            if (builtInMic == null) {
+                Log.w(TAG, "[$reason] Built-in mic unavailable on device change; keeping route=$activeMicRoute")
+                return
+            }
+            val applied = tryApplyPreferredBuiltInMic(recorder, builtInMic, reason)
+            if (applied) {
+                activeMicRoute = MIC_ROUTE_BUILTIN
+                activeMicLabel = MIC_LABEL_BUILTIN
+            } else {
+                val stillBuiltIn = try {
+                    recorder.routedDevice?.type == AudioDeviceInfo.TYPE_BUILTIN_MIC
+                } catch (ignored: Exception) {
+                    false
+                }
+                if (!stillBuiltIn) {
+                    activeMicRoute = MIC_ROUTE_DEFAULT
+                    activeMicLabel = MIC_LABEL_DEFAULT
+                }
+            }
+        }
+
         private fun finalizeActiveRecorderLocked(deleteFiles: Boolean): Long {
+            unregisterAudioDeviceCallbackLocked()
             freezeClockLocked()
             val durationMs = accumulatedMs
             val recorder = mediaRecorder
@@ -728,6 +929,8 @@ class ClassroomRecordingService : Service() {
             activeCreatedAt = 0L
             accumulatedMs = 0L
             segmentStartRealtimeMs = 0L
+            activeMicRoute = MIC_ROUTE_DEFAULT
+            activeMicLabel = MIC_LABEL_DEFAULT
         }
 
         private fun freezeClockLocked() {
@@ -759,6 +962,8 @@ class ClassroomRecordingService : Service() {
                 elapsedMs = currentElapsedMsLocked(),
                 bytesWritten = bytes,
                 level = level,
+                micRoute = activeMicRoute,
+                micLabel = activeMicLabel,
                 errorCode = lastErrorCode,
                 errorMessage = lastErrorMessage,
             )

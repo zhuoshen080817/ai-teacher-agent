@@ -112,6 +112,8 @@ export default function ClassroomRecorder({
     audioContextUnavailable: false,
     nativeKeepAlive: false,
     nativeLevel: null,
+    micRoute: 'default',
+    micLabel: '系统默认麦克风',
   })
   const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false)
   const [finishing, setFinishing] = useState(false)
@@ -430,6 +432,14 @@ export default function ClassroomRecorder({
         ? '继续'
         : '暂停'
 
+  const micRouteBadgeText = snapshot.nativeKeepAlive
+    ? snapshot.micRoute === 'builtin_mic'
+      ? '手机机身麦克风收音 · 耳机可正常听音'
+      : `${snapshot.micLabel || '系统默认麦克风'}收音`
+    : snapshot.micRoute === 'builtin_mic'
+      ? '已优先机身麦克风'
+      : '系统默认麦克风收音'
+
   return (
     <div className="fixed inset-0 z-modal flex flex-col lg:items-center lg:justify-center lg:p-6">
       <div
@@ -604,6 +614,27 @@ export default function ClassroomRecorder({
                     </p>
                   )}
                 </>
+              )}
+
+              {!isRequesting && (
+                <p
+                  data-testid="recorder-mic-route-badge"
+                  className={`mt-2 inline-flex items-center gap-1.5 rounded-full border border-line-subtle bg-surface-2 px-3 py-1 text-center text-meta ${
+                    snapshot.micRoute === 'builtin_mic'
+                      ? 'text-fg-1'
+                      : 'text-fg-3'
+                  }`}
+                >
+                  <Icon
+                    name="mic"
+                    className={`h-3.5 w-3.5 shrink-0 ${
+                      snapshot.micRoute === 'builtin_mic'
+                        ? 'text-accent'
+                        : 'text-fg-3'
+                    }`}
+                  />
+                  <span>{micRouteBadgeText}</span>
+                </p>
               )}
 
               {snapshot.warning && (

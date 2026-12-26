@@ -4,8 +4,11 @@ import {
   inferExtFromMimeType,
   isRecorderSupported,
   mapGetUserMediaError,
+  pickPreferredBuiltInMicDeviceId,
   pickRecorderFormat,
-  requestClassroomStream,
+  requestClassroomStreamWithMeta,
+  resolvePreferredBuiltInMicDeviceId,
+  type MicRoute,
   type RecorderErrorInfo,
 } from './mediaSupport'
 import {
@@ -14,8 +17,12 @@ import {
   mapNativeRecorderError,
   NATIVE_DEFAULT_MIME_TYPE,
   normalizeNativeLevel,
+  normalizeNativeMicLabel,
+  normalizeNativeMicRoute,
   probeNativeRecorder,
 } from './nativeRecorderBridge'
+
+export { pickPreferredBuiltInMicDeviceId, type MicRoute }
 import {
   appendChunk,
   createSession,
@@ -126,6 +133,8 @@ export interface RecorderSnapshot {
   audioContextUnavailable: boolean
   nativeKeepAlive: boolean
   nativeLevel: number | null
+  micRoute: MicRoute
+  micLabel: string
 }
 
 export interface StartRecordingOptions {
@@ -233,6 +242,8 @@ export class ClassroomRecorderEngine {
   private nativeLevel: number | null = null
   private nativePollTimer: number | null = null
   private nativePollInFlight = false
+  private micRoute: MicRoute = 'default'
+  private micLabel = '系统默认麦克风'
 
   private readonly subscribers = new Set<(snapshot: RecorderSnapshot) => void>()
   private readonly onHardLimitAutoStop?: (session: RecordingSession) => void
@@ -264,6 +275,8 @@ export class ClassroomRecorderEngine {
       audioContextUnavailable: this.audioContextUnavailable,
       nativeKeepAlive: this.nativeMode,
       nativeLevel: this.nativeLevel,
+      micRoute: this.micRoute,
+      micLabel: this.micLabel,
     }
   }
 
@@ -803,6 +816,16 @@ export class ClassroomRecorderEngine {
       this.bytes = totalBytes
       this.nativeLevel =
         status.state === 'recording' ? normalizeNativeLevel(status.level) : 0
+      if (typeof status.micRoute === 'string') {
+        const route = normalizeNativeMicRoute(status.micRoute)
+        this.micRoute = route
+        this.micLabel = normalizeNativeMicLabel(status.micLabel, route)
+      } else if (
+        typeof status.micLabel === 'string' &&
+        status.micLabel.trim().length > 0
+      ) {
+        this.micLabel = status.micLabel.trim()
+      }
 
       if (this.session) {
         this.session = {
@@ -894,6 +917,9 @@ export class ClassroomRecorderEngine {
     this.bytes = this.nativeBaseBytes
     this.activeSincePerf = performance.now()
     this.nativeLevel = 0
+    const resolvedRoute = normalizeNativeMicRoute(started.micRoute)
+    this.micRoute = resolvedRoute
+    this.micLabel = normalizeNativeMicLabel(started.micLabel, resolvedRoute)
     this.audioContextUnavailable = false
     this.wakeLockState = 'active'
     this.softLimitWarned = this.accumulatedMs >= SOFT_LIMIT_MS
@@ -1275,6 +1301,8 @@ export class ClassroomRecorderEngine {
           this.nativeMode = false
           this.nativeSessionId = null
           this.nativeLevel = null
+          this.micRoute = 'default'
+          this.micLabel = '系统默认麦克风'
           this.stopTimers()
           this.detachLifecycleListeners()
           this.releaseLock()
@@ -1329,13 +1357,24 @@ export class ClassroomRecorderEngine {
         )
       }
 
-      const stream = await requestClassroomStream()
+      const preferredMicId = await resolvePreferredBuiltInMicDeviceId()
+      if (isStale()) {
+        this.cleanupStaleStart(localStream)
+        return
+      }
+
+      const { stream, usedPreferredBuiltInMic } =
+        await requestClassroomStreamWithMeta(preferredMicId)
       localStream = stream
       if (isStale()) {
         this.cleanupStaleStart(localStream)
         return
       }
       this.stream = stream
+      this.micRoute = usedPreferredBuiltInMic ? 'builtin_mic' : 'default'
+      this.micLabel = usedPreferredBuiltInMic
+        ? '机身麦克风'
+        : '系统默认麦克风'
 
       for (const track of stream.getAudioTracks()) {
         track.onended = () => {
@@ -1525,6 +1564,8 @@ export class ClassroomRecorderEngine {
       this.releaseLock()
 
       this.error = mapGetUserMediaError(error)
+      this.micRoute = 'default'
+      this.micLabel = '系统默认麦克风'
       this.state = 'error'
       this.emit()
     }
@@ -1546,6 +1587,11 @@ export class ClassroomRecorderEngine {
           }
           if (typeof res?.bytesWritten === 'number') {
             this.bytes = this.nativeBaseBytes + Math.max(0, res.bytesWritten)
+          }
+          if (typeof res?.micRoute === 'string') {
+            const route = normalizeNativeMicRoute(res.micRoute)
+            this.micRoute = route
+            this.micLabel = normalizeNativeMicLabel(res.micLabel, route)
           }
           if (this.session) {
             void updateSession(this.session.id, {
@@ -1883,6 +1929,8 @@ export class ClassroomRecorderEngine {
       this.nativeBaseMs = 0
       this.nativeBaseBytes = 0
       this.nativeLevel = null
+      this.micRoute = 'default'
+      this.micLabel = '系统默认麦克风'
 
       for (const sid of idsToDiscard) {
         await discardNativeRecording(sid)
@@ -1912,6 +1960,8 @@ export class ClassroomRecorderEngine {
     this.bytes = 0
     this.warning = null
     this.error = null
+    this.micRoute = 'default'
+    this.micLabel = '系统默认麦克风'
     this.state = 'idle'
     this.emit()
   }
@@ -1948,6 +1998,8 @@ export class ClassroomRecorderEngine {
     }
     this.nativeMode = false
     this.nativeLevel = null
+    this.micRoute = 'default'
+    this.micLabel = '系统默认麦克风'
 
     this.stopMediaStream()
     this.closeAudioAnalyser()
